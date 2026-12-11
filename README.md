@@ -1,61 +1,64 @@
 # GL.iNet Utilities Script for OpenWrt Routers
 
 ```
-   _____ _          _ _    _      _   
-  / ____| |        (_) \\ | |    | |  
- | |  __| |  ______ _|  \\| | ___| |_ 
- | | |_ | | |______| | . \` |/ _ \\ __|
- | |__| | |____    | | |\\  |  __/ |_ 
- \\_____|______|   |_|_| \\_|\\___|\\__|
+   _____ _          _ _   _      _
+  / ____| |        (_) \ | |    | |
+ | |  __| |  ______ _|  \| | ___| |_
+ | | |_ | | |______| | . ` |/ _ \ __|
+ | |__| | |____    | | |\  |  __/ |_
+  \_____|______|   |_|_| \_|\___|\__|
 
-         GL.iNet Utilities Toolkit
+         GL.iNet Router Toolkit
 
 ```
 
-> 🛠️ A growing collection of practical utilities for managing and tuning GL.iNet routers via a single interactive script.
+> 🛠️ One script for monitoring, tuning and maintaining GL.iNet routers. Use it two ways: as menus in an SSH terminal, or as **Router Toolkit** pages inside GL.iNet's own Admin Panel. Both show the same checks, settings and wording.
 
 ---
 
 ## Features
 
-- 🖥️ **Deep Hardware Insights**
-  - **Real-time Monitoring:** Total visibility into CPU load/frequency, a full RAM breakdown (free/used/available/cache), storage, uptime, temperatures, and fan speeds — with one-key masking of MAC/serial/device IDs for safe screen-sharing.
-  - **Network Topology:** Paged navigation for network interfaces and wireless radio details (Link speeds, MIMO, Channel bandwidth).
-  - **VPN Crypto Audit:** Instantly verify if your hardware acceleration (AES-CE, NEON) is active at the kernel level for optimized OpenVPN and WireGuard performance.
-- 🛠️ **AdGuardHome Control Center**
-  - **Service Management:** A central hub to enable/disable AGH (or restart or recover it when it's down), switch between the firmware's Stable build and the Beta channel, manage UI updates, and bulk-import pre-set blocklists/allowlists — with a Memory Impact meter, and list changes that still work while AGH is off.
-  - **Industrial Self-Healing:** Fail-safe logic that pulls pristine binaries or init scripts from /rom if your current installation becomes corrupted.
-  - **Surgical Backups:** Precision tracking of configurations, binaries, and scripts with automated timestamping and integrity checks that persist through firmware upgrades.
-- ⚙️ **System Tweaks**
-  - **Zram Tuning:** Essential for low-RAM devices (e.g., Beryl 7/MT3600BE). Easily install and tune compressed RAM swap to reduce OOM (Out-of-Memory) crashes.
-  - **Advanced Fan Control:** Granular management of Min/Max thresholds, "Fan-on" triggers, and thermal warnings with direct UI integration.
-  - **Web-UI Terminal:** Embeds a fully functional Linux terminal directly into the GL.iNet Admin Panel. Adds a `>_` icon to the navigation bar that opens a draggable, resizable, minimizable terminal modal powered by ttyd. Supports both HTTP and HTTPS modes.
-  - **Package and Persistence Manager:** Installs essential CLI tools and chooses what survives a firmware update — packages (re-installed after the update, keeping only their config) and the toolkit's own features and settings (Web Terminal, fan, switch indicator, bandwidth limits, OpenSpeedTest, SSH keys, backups). Each package's size includes the dependencies it pulls in, and the Storage and Persist lines project the result before you commit.
-  - **Firmware Update:** Updates from GL.iNet's own download catalogue — check for an update or choose any build GL.iNet offers the router (upgrade, downgrade, channel switch or reinstall), with release notes. Before flashing it lists what may not survive and offers to persist it, measures whether the update fits in memory (and can stop services to make room), verifies the download, checksum, signature and image, then counts down. After the update, the next start checks that everything that was meant to persist came back.
-  - **Switch Position Indicator:** Shows which side the physical toggle switch is on, right in the Admin Panel's button settings.
-  - **Package System Repair:** Detects and repairs a corrupted package database.
-  - **Toolkit Management:** Install the toolkit as a system command — copies it to `/usr/sbin/glinet_utils` so you can launch it from any directory by just typing `glinet_utils`, with optional `sysupgrade.conf` persistence so it (and its self-updates) survive firmware upgrades.
-- 📊 **Performance Benchmarks**
-  - **Cross-Device Leaderboards:** A VPN & Crypto benchmark (WireGuard/ChaCha20, OpenVPN/AES-GCM, and RSA handshake), plus CPU thermal stress and raw Disk/Memory I/O — each ranked against saved reference routers instead of a single baseline — alongside DNS latency.
-  - **Network Probing:** Integrated support for Ookla Speedtest, LibreSpeed, and OpenSpeedTest server environments. (Ookla publishes no MIPS build, so on MIPS routers the Ookla Internet Speedtest transparently uses speedtest-go — a maintained client on the same speedtest.net servers — for a real internet speed test there too.)
-- 🔐 **Network and VPN Tools**
-  - **Network Bandwidth Limiter:** Sets a download/upload speed ceiling on any network the router actually has — LAN, guest, IoT, a VLAN, or a VPN tunnel — discovered automatically. A grid shows each network's limits, whether it can reach the router's own services (a red/amber/green dot: reachable / partial / blocked, measured live from the firewall), and whether the limit persists across firmware upgrades. Shaping needs the software forwarding path, so applying a limit turns hardware acceleration off (with a confirm); `[R]` resets everything to defaults. Replaces — and automatically migrates — the old guest-only limiter.
-  - **SSH Key Management:** Add, view, and delete authorized SSH keys, with optional persistence so your keys survive firmware upgrades.
-  - **MTU Optimizer:** Finds your active WireGuard and OpenVPN tunnels — client or server — and recommends the right MTU (the underlay link MTU minus that protocol's exact overhead), so tunnelled traffic stops fragmenting and silently losing throughput. Apply it with one keypress, set a value by hand, run an optional active probe, or reset to the router's default. On routers with more than one tunnel, Optimize and Reset can act on all of them at once, each with its own correct value.
-  - **Written where the router expects it:** the MTU goes into GL.iNet's own VPN configuration rather than a generic network setting, so it appears in the Admin Panel under that tunnel's Options and survives a reboot. On older firmware, where the web UI can set an MTU but not clear it again, Reset is the only way back to the default.
-  - **Remote LAN Access** — shows every traffic combination across the tunnel in
-    both directions, marked Active / Inactive / Remote only, with the reason and
-    the option that changes it. Detects the remote LAN subnet (config, SSH, or
-    probe — guessed values are flagged), writes routes and per-peer
-    authorisation into GL's own config so they appear in the web UI, and applies
-    firewall changes under a 30-second auto-revert so a wrong toggle cannot lock
-    you out.
-- 🧭 **Admin Panel Page:** Adds a Router Toolkit group to the GL.iNet Admin Panel's own menu, with the toolkit's screens as pages — the same checks and wording as the terminal menus, protected by the Admin Panel's login, and following its light or dark theme. Offered at startup, and switched on or off in System Tweaks → Toolkit Management.
-- 📋 **Secure UCI Viewer:** Quick, read-only access to your system config. Audit SSIDs, Wi-Fi keys, network and firewall settings, VPN tunnels, and GoodCloud settings without digging through the CLI.
-- 🔄 **Native Self-Updater:** Stay current with zero effort. The script checks GitHub on launch and can perform an in-place update.
-- 🆓 **GPL-3.0 Licensed:** Free, open, and community-driven.
+Every feature below is in the terminal menus and on the Admin Panel page, unless it says otherwise.
 
-Tested on various GL.iNet models (Beryl, Beryl AX, Beryl 7, Slate 7, Flint 3, Flint 3e, Flint 4, etc.) running recent firmware.
+- 🩺 **Router Health** *(new)*
+  - **Health checks in the background:** memory, storage, temperature, services, the last boot, the internet and every uplink in GL.iNet's Multi-WAN list, plus firmware, AdGuardHome and toolkit updates. Every 15 minutes by default, anywhere from 1 minute to 7 days.
+  - **Warning before it runs out:** memory and every disk are tracked over time. A steady fall that will reach a critical level within 2 hours shows as LOW with an estimate ("out in ~1 h") before anything falls over.
+  - **Push notifications** through Pushover, ntfy or PagerDuty. Choose the events, the days and hours they may send, and immediate messages, a daily summary or both. Urgent events can bypass the schedule, and a problem's end sends a "back" message.
+  - **Remote Monitoring:** the router checks in with an outside service, which alerts you when it goes silent (an outage, a power cut or a crash). Healthchecks.io is built in, Uptime Kuma works too, and so does any other check-in URL.
+  - **Event History:** what the checks found and what happened to each notification. After a firmware update it also names anything set to persist that didn't come back.
+  - When something needs a look, the main menu says so in one line above the menu.
+- 🖥️ **Hardware Information**
+  - CPU load and frequency, a full RAM breakdown (free, used, available, cache), storage, uptime, temperatures and fan speed.
+  - Network ports with link speeds, and each Wi-Fi radio's band, protocol, MIMO and channel.
+  - Hardware crypto acceleration (AES-CE, NEON) checked at the kernel level, for OpenVPN and WireGuard.
+  - MAC, serial and device ID are masked until you reveal them, so it's safe to screen-share.
+- 🛠️ **AdGuardHome Control Center**
+  - Enable, disable, restart or recover AdGuardHome, and switch between the firmware's Stable build and the Beta channel.
+  - Curated allow/blocklists with a Memory Impact meter, so you can see what a list costs before you add it.
+  - Storage limits, Zram Swap, direct access to AdGuardHome's own web UI, and updates through it.
+  - Backups that survive firmware updates, and a repair that restores missing files from the firmware itself.
+- ⚙️ **System Tweaks**
+  - **Fan Control:** fan-on temperature, speed range and a static speed, shown in the Admin Panel.
+  - **Zram Swap:** compressed RAM swap for routers with 512 MB or less, to keep AdGuardHome and friends from running out of memory.
+  - **Web Terminal:** a `>_` button in the Admin Panel that opens a full Linux terminal (ttyd) you can drag, resize and minimise. Works over HTTP and HTTPS.
+  - **Switch Position Indicator:** shows which way the router's side switch is set, on the Admin Panel's button settings.
+  - **Package and Persistence Manager:** install common command-line tools and choose what survives a firmware update: packages, and the toolkit's own features and settings. Sizes include dependencies, and it shows the free space you'll have before you apply.
+  - **Package System Repair:** finds and fixes a corrupted package database or index, on opkg and apk.
+  - **Firmware Update:** update, downgrade, switch channel or reinstall from GL.iNet's own catalogue. Before flashing it lists what won't survive, checks there's enough memory, and verifies the download, checksum, signature and image. After the update it checks that everything meant to persist came back. Experimental support for routers that use GL.iNet's A/B updater (Mudi 7).
+  - **Access Point Support** *(new)*: in Access Point mode, GL.iNet hides pages that still work there (WireGuard and OpenVPN Server, Tailscale, ZeroTier, AdGuard Home, DNS, LAN). The toolkit brings them back and fixes what breaks on an access point: VPN server clients can reach the network, Tailscale advertises the access point's network, and Guest and IoT can travel to the main router on VLANs. Switching back to Router mode turns back on what GL.iNet's switch turned off.
+  - **Toolkit Management:** install the toolkit as the `glinet_utils` command, keep it across firmware updates, switch the Admin Panel page on or off, view the change log, and choose the display style for your terminal.
+- 📊 **System Benchmarks**
+  - VPN and crypto (WireGuard ChaCha20, OpenVPN AES-256-GCM, RSA), CPU thermal stress, disk and memory speed, each ranked on a leaderboard of GL.iNet routers. Plus DNS latency.
+  - Ookla Speedtest (speedtest-go on MIPS routers, which Ookla doesn't support), and LibreSpeed, iPerf3 and OpenSpeedTest servers for testing from your own devices.
+- 🔐 **Network and VPN Tools**
+  - **VPN MTU Optimizer:** finds your WireGuard and OpenVPN tunnels and recommends the right MTU for each, so tunnel traffic stops fragmenting. The value is written into GL.iNet's own VPN settings, so it shows in the Admin Panel and survives a reboot.
+  - **Remote LAN Access:** shows which devices can reach which across a tunnel, in both directions, and why. Detects the remote network, adds routes, and applies firewall changes with a 30-second automatic undo, so a wrong setting can't lock you out.
+  - **Network Bandwidth Limiter:** download and upload limits on any network the router has (LAN, guest, IoT, a VLAN or a VPN tunnel), with whether each one can reach the router itself. It steps aside where GL.iNet's own client speed limits or QoS are in use.
+  - **SSH Key Management:** add, view and remove authorised keys, and keep them across firmware updates.
+- 📋 **System Configuration Viewer:** read-only views of Wi-Fi, network, firewall, VPN, system and GoodCloud settings. Terminal only.
+- 🔄 **Self-updater:** checks GitHub when it starts and updates in place. The Admin Panel page updates with it.
+
+Tested on the Beryl (MT1300), Beryl AX, Beryl 7, Brume 3, Flint 2, Flint 3, Flint 4, Mango 2 and Slate 7, on GL.iNet firmware 4.3 through 4.11 and the OpenWrt 25 betas. Every release runs about 4,300 automated checks on real routers first.
 
 ---
 
@@ -73,41 +76,52 @@ ssh root@192.168.8.1
 wget -O glinet_utils.sh https://raw.githubusercontent.com/phantasm22/GL-iNet_utils/main/glinet_utils.sh && chmod +x glinet_utils.sh
 ```
 
-3. Run the script:
+3. Run it:
 
 ```
 ./glinet_utils.sh
 ```
 
-> 💡 Once it's running, open **System Tweaks → Toolkit Management** to install it as a system command — it copies to `/usr/sbin/glinet_utils` so you can launch it from any directory by just typing `glinet_utils`, and can persist across firmware upgrades.
+The first time it starts, it offers three things. You can say no to any of them and turn it on later:
+
+- **Install it as a system command**, so you can type `glinet_utils` from anywhere (System Tweaks → Toolkit Management).
+- **Add the Router Toolkit page to the Admin Panel** (System Tweaks → Toolkit Management).
+- **Turn on Router Health** checks (Router Health → Health Checks).
 
 ---
 
-## 📸 Screenshots / Usage
+## 🧭 Admin Panel page
 
-### Admin Panel page
-
-With the Admin Panel page on, the toolkit's screens sit in the GL.iNet Admin Panel under **Router Toolkit**:
+With the page on, a **Router Toolkit** group appears in the Admin Panel's menu, with one page per toolkit screen. It uses the Admin Panel's login and follows its light or dark theme. Settings work like GL.iNet's own pages: switches and values in each card, with one Apply under them. Long tasks show their progress in a banner, with the full log a click away.
 
 <table>
   <tr>
-    <td><img src=".github/screenshots/01-hardware.png" alt="Hardware Information in the Admin Panel"><br><sub>Hardware Information (serial, MAC and device ID masked until Reveal)</sub></td>
-    <td><img src=".github/screenshots/02-agh-control-center.png" alt="AdGuardHome Control Center status"><br><sub>AdGuardHome Control Center</sub></td>
+    <td><img src=".github/screenshots/01-router-health.png" alt="Router Health overview"><br><sub>Router Health: everything at a glance</sub></td>
+    <td><img src=".github/screenshots/02-notification-events.png" alt="Router Health notification events"><br><sub>Choose which events notify, and which bypass the schedule</sub></td>
   </tr>
   <tr>
-    <td><img src=".github/screenshots/03-vpn-benchmark.png" alt="VPN and Crypto Benchmark leaderboard"><br><sub>VPN &amp; Crypto Benchmark leaderboard</sub></td>
-    <td><img src=".github/screenshots/04-bandwidth-limiter.png" alt="Network Bandwidth Limiter grid"><br><sub>Network Bandwidth Limiter</sub></td>
+    <td><img src=".github/screenshots/03-notifications.png" alt="Router Health notifications and push service"><br><sub>Notifications and the push service</sub></td>
+    <td><img src=".github/screenshots/04-notification-schedule.png" alt="Router Health notification schedule"><br><sub>When notifications may send, day by day</sub></td>
   </tr>
   <tr>
-    <td><img src=".github/screenshots/05-firmware-update.png" alt="Firmware Update status and available builds"><br><sub>Firmware Update</sub></td>
-    <td><img src=".github/screenshots/06-package-manager.png" alt="Package and Persistence Manager"><br><sub>Package and Persistence Manager</sub></td>
+    <td><img src=".github/screenshots/05-hardware.png" alt="Hardware Information"><br><sub>Hardware Information (MAC, serial and device ID masked)</sub></td>
+    <td><img src=".github/screenshots/06-agh-control-center.png" alt="AdGuardHome Control Center"><br><sub>AdGuardHome Control Center</sub></td>
+  </tr>
+  <tr>
+    <td><img src=".github/screenshots/07-vpn-benchmark.png" alt="VPN and Crypto Benchmark leaderboard"><br><sub>VPN &amp; Crypto Benchmark leaderboard</sub></td>
+    <td><img src=".github/screenshots/08-firmware-update.png" alt="Firmware Update"><br><sub>Firmware Update</sub></td>
+  </tr>
+  <tr>
+    <td><img src=".github/screenshots/09-packages.png" alt="Package and Persistence Manager"><br><sub>Packages: install and persist in one place</sub></td>
+    <td><img src=".github/screenshots/10-ap-support.png" alt="Access Point Support"><br><sub>Access Point Support on a router in Access Point mode</sub></td>
   </tr>
 </table>
 
-### Terminal menus
+---
 
-When launched, the script presents an interactive menu system.  
-Options may vary as new utilities are added, but generally include:
+## 💻 Terminal menus
+
+Run `glinet_utils` (or `./glinet_utils.sh`) over SSH. Every menu has `[?]` Help, and `0` goes back. The web terminal (`>_` in the Admin Panel) works too.
 
 Main Menu
 
@@ -118,10 +132,21 @@ Main Menu
 4️⃣  System Benchmarks
 5️⃣  Network and VPN Tools
 6️⃣  View System Configuration (UCI)
+7️⃣  Router Health
 0️⃣  Exit
 ❓  Help
+```
 
+Router Health
 
+```
+1️⃣  Health Checks
+2️⃣  Notifications
+3️⃣  Remote Monitoring
+4️⃣  Event History
+5️⃣  Enable Persistence
+0️⃣  Main Menu
+❓  Help
 ```
 
 AdGuardHome Control Center
@@ -148,6 +173,7 @@ System Tweaks
 6️⃣  Package System Repair
 7️⃣  Toolkit Management
 8️⃣  Firmware Update
+9️⃣  Access Point Support
 0️⃣  Main Menu
 ❓  Help
 ```
@@ -166,8 +192,6 @@ System Benchmarks
 9️⃣  OpenSpeedTest Server
 0️⃣  Main Menu
 ❓  Help
-
-
 ```
 
 Network and VPN Tools
@@ -178,24 +202,6 @@ Network and VPN Tools
 3️⃣  Network Bandwidth Limiter
 4️⃣  SSH Key Management
 0️⃣  Main Menu
-❓  Help
-```
-
-VPN MTU Optimizer
-
-```
-WireGuard Server: wgserver
-   Current MTU:  1391   (override)
-   Underlay:     eth2 (MTU 1500)
-   Overhead:     -60 (WireGuard / IPv4)
-   Recommended:  1440   (can raise)
-   Basis:        Calculated from link MTU - verify with an active probe: opt 3
-
-1️⃣  Optimize a tunnel (apply recommended)
-2️⃣  Set MTU manually
-3️⃣  Verify with an active probe
-4️⃣  Reset MTU (remove override)
-0️⃣  Back
 ❓  Help
 ```
 
@@ -212,29 +218,24 @@ System Configuration Viewer
 ❓  Help
 ```
 
-
-
-Most sections include built-in help text and confirmation prompts for safety.
+The menus adapt to your terminal: emoji and colour in modern terminals (macOS Terminal, iTerm, Windows Terminal, Termius, the web terminal), and plain symbols that line up in PuTTY. You can pick the style yourself in System Tweaks → Toolkit Management → Display Settings.
 
 ---
-
 
 ## 🔧 Requirements
 
-- GL.iNet router running OpenWrt-based firmware (most models supported)
-- SSH access (root login enabled)
-- Internet connection for updates, package installs & benchmarks
-- Optional: extra packages (lscpu, stress, etc.) are installed automatically when
-  needed, via whichever package manager the router has — `opkg`, or `apk` on
-  OpenWrt 25 and later
-  
+- A GL.iNet router running GL.iNet firmware (4.x) or OpenWrt-based firmware
+- SSH access as root
+- An internet connection for updates, package installs and benchmarks
+- Extra packages (lscpu, stress and so on) are installed when a feature needs them, with whichever package manager the router has: `opkg`, or `apk` on firmware 4.11 / OpenWrt 25 and later
+
 ---
 
-## ⚙️ Updating the Script
+## ⚙️ Updating
 
-The toolkit includes a built-in update checker (automatic on start, or via System Tweaks → Toolkit Management).
+The toolkit checks for updates when it starts. You can also update from System Tweaks → Toolkit Management, or from the Admin Panel page.
 
-To force an update manually:
+To update by hand:
 
 ```bash
 wget -O glinet_utils.sh https://raw.githubusercontent.com/phantasm22/GL-iNet_utils/main/glinet_utils.sh
@@ -246,45 +247,40 @@ chmod +x glinet_utils.sh
 
 ## 🗑️ Uninstall / Cleanup
 
-Simply delete the script file:
+Turn off what the toolkit added to the Admin Panel first, so GL.iNet's pages go back to how they were:
+
+- **System Tweaks → Toolkit Management:** disable the Admin Panel page and the toolkit's persistence.
+- **System Tweaks → Web-UI Terminal Interface:** uninstall the Web Terminal.
+- **System Tweaks → Access Point Support:** disable it, if you turned it on.
+- **Router Health:** disable health checks and Remote Monitoring.
+
+Then delete the script and the system command:
 
 ```bash
-rm glinet_utils.sh
-```
-
-If you used features that install additional components, remove them manually as desired:
-
-```bash
-# Web-UI Terminal
-opkg remove ttyd
-rm -f /etc/config/ttyd /etc/ttyd.crt /etc/ttyd.key
-
-# Zram / stress tools
-opkg remove zram-swap stress
-
-# System-command install (or remove it via System Tweaks → Toolkit Management)
-rm -f /usr/sbin/glinet_utils
+rm -f glinet_utils.sh /usr/sbin/glinet_utils
 sed -i '\|/usr/sbin/glinet_utils|d' /etc/sysupgrade.conf
+rm -rf /etc/glinet_utils     # the toolkit's settings, history and backups (AdGuardHome backups too)
 ```
+
+Packages the toolkit installed (zram-swap, stress, ttyd and so on) can be removed in the Package and Persistence Manager before you delete the script, or by hand with `opkg remove` (or `apk del` on newer firmware).
 
 ---
 
 ## ❤️ Credits & Author
 
-Created by **phantasm22**  
-https://github.com/phantasm22  
+Created by **phantasm22**
+https://github.com/phantasm22
 
-Inspired by the need for a simple, powerful toolkit tailored for GL.iNet routers. 
+Inspired by the need for a simple, powerful toolkit tailored for GL.iNet routers.
 If you have a utility you run on every GL.iNet router you touch, it probably belongs here.
 
 Contributions, bug reports & feature suggestions welcome!
 
 Star ⭐ the repo if you find it useful!
 
-
 ---
 
 ## 📜 License
 
-This project is licensed under the **GNU GPL v3.0 License**.  
+This project is licensed under the **GNU GPL v3.0 License**.
 See the [LICENSE](https://www.gnu.org/licenses/gpl-3.0.en.html) file for details.

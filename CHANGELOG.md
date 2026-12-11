@@ -4,6 +4,447 @@ All notable changes to the GL.iNet Utilities toolkit. Newest first. Versions
 match the `# Version:` line in the script — `YYYY-MM-DD`, or `YYYY-MM-DD_HH:MM`
 for multiple releases on the same day.
 
+## 2026-12-11
+### What's New
+#### Router Health
+- A new screen (main menu, option 7, and the first entry on the Admin Panel page) for what keeps the
+  router healthy: memory, storage, temperature, its services, how it last booted, the internet and
+  every uplink in GL's Multi-WAN list, firmware / AdGuardHome / toolkit updates, and what a firmware
+  update would remove.
+- Health Checks: check the router now, or let health checks run in the background (1 minute to 7
+  days; 15 minutes by default); the toolkit offers once at startup to turn them on, and remembers
+  the answer through toolkit and firmware updates. Turning them off
+  pauses notifications too, and turning them back on brings them back as they were. With health
+  checks off, opening Router Health checks the router first, so the screen is never an old reading.
+- Remote Monitoring (its own switch): the router checks in with an outside service, which tells you
+  when it goes silent - an outage, a power cut or a crash. Healthchecks.io is built in: with an API
+  key the toolkit creates a check such as "Beryl AX internet" with the right Period and Grace Time, and
+  pauses it when remote monitoring is turned off. Uptime Kuma gets the internet round-trip time with
+  each check-in; any other check-in URL works too. Router Health's help walks through adding
+  Healthchecks.io's Pushover or ntfy integration, so its alert reaches your phone.
+- Warning time before critical: memory and every disk (the flash, /tmp, an SD card or USB drive) are
+  read once a minute, and a steady fall that will reach a critical level within the warning time (2
+  hours by default) shows as LOW with when ("out in ~1 h"). Limits are measured on real routers (Set
+  Thresholds shows them; you can enter your own).
+- Event History: what the checks found, newest first, with each problem's status (ONGOING,
+  RECOVERED) and what happened to its notification. A restart the router didn't plan (a power cut, a
+  crash) stays a warning until you acknowledge it there; out-of-memory kills and failed writes are
+  recorded too.
+- Notifications through Pushover, ntfy or PagerDuty: choose the events, the days and hours they may
+  send, and immediate messages, a daily summary, or both. Urgent events can bypass the schedule; an
+  alert that can't go out is held and sent later, and a problem's end sends "... back".
+- Persistence lost: after a firmware update, an alert names whatever was set to persist but didn't
+  come back, such as a package the new firmware's feed doesn't offer.
+- On the Admin Panel page, Router Health has the menu's items as tabs: Overview (the summary),
+  Health Checks, Notifications, Notification Events (a Notify and a Bypass switch per event, with
+  all / none under the column names), Notification Schedule (Delivery, then each day's Send, All Day
+  and hours, with Copy to Other Days), Remote Monitoring and Event History. Settings work like GL's
+  own pages: a switch or a value per row with one Apply at the bottom (health checks, the check
+  interval, persistence, notifications) - a switch that does more says so under it ("Notifications
+  will stop too") - and a gear at a card's top right that opens a panel from the right for Set
+  Thresholds (an Auto switch per metric), Set Up Push Service and Set Up Remote Monitoring - each
+  showing only the chosen service's fields, filled in with what's saved (a saved key or token is
+  never shown; left empty, it's kept). Check Router Health Now is the circular arrow at the Health
+  Checks card's top right.
+- Planned Action words follow the other editors: a schedule day says > Enable All Day, > Enable
+  08:00-22:00, > Change to ... or > Disable, and an event > Add Notify, > Remove Bypass and so on.
+- The page's schedule times use GL's own time box (as on Scheduled Tasks): always 24-hour, whatever
+  the browser's region, typed (730 is 07:30) or picked from an hour and a minute column. Hours can
+  cross midnight: 23:00-22:00 sends from 23:00 until 22:00 the next day, and To says "(next day)" (the
+  menu says so when you enter them).
+- On the page's Notification Schedule, All Day has its own switch in its heading, like Send: every day
+  that sends goes all day at once, or back to its own hours.
+- While notifications are off, Delivery, Schedule and Events read grey in the menu, and the page shows
+  them only while the Notifications switch is on - they no longer read as if alerts were going out.
+  Events now reads "13 of 13 (2 bypass)". In the same way, Health Checks keeps its Check every row
+  while health checks are off, in grey, instead of hiding it, and Set Check Interval stays in the menu
+  so the interval can be set before turning them on.
+- On an access point or mesh node (GL's Access Point mode, or a mesh node), which has no uplink of its
+  own, Internet reads UP "through the main router" while the internet answers, without WAN / Repeater
+  / Tethering rows, and the router's DNS isn't counted as a service when GL's Access Point mode turns
+  it off.
+- Set Up Push Service says where to find what it asks for: Pushover's User Key (top right after you
+  log in) and API Token (create an application at pushover.net/apps/build), and an ntfy access token
+  (the ntfy web app's Account > Access tokens, set to never expire - the phone app can't make one).
+- PagerDuty: with a service's Events API V2 Integration Key, a problem opens an incident and its end
+  closes it; one-off events (a reboot, an update, the daily summary) open and close at once. Who is
+  alerted, and how (PagerDuty's app, SMS, email), is set in PagerDuty.
+
+#### Main Menu
+- When something needs a look, one line above the menu says so: "Router Health (option 7):
+  1 critical, 2 warnings, 1 update (checked ...)". Updates alone leave it once you open any screen,
+  and come back only when there's a new one (or a newer version, or after a reboot); warnings and
+  critical problems stay until they're fixed.
+
+#### Admin Panel Page
+- Tables have a bold header row with a heavier line under it, like GL's own tables, and group headings
+  (such as the Lists Manager's sections) are bold.
+- The Packages tab's Packages and Features cards have all / none switches under their column names,
+  like the menu's [A] All and [Z] None: Persist on marks every package for install and persistence,
+  Install off marks every package for removal. Nothing changes until Apply.
+- An all / none switch sits under its column's name, over the switches it sets.
+- Apply works as on GL's own pages: one Apply, centred under what it applies, pale until something
+  changes - on every editor (Packages, Features, Allow/Blocklists, Notification Events, Notification
+  Schedule) and settings card. The change count and Discard went; the Planned Action column says
+  what will change.
+- Actions that only check again are GL's circular arrow at a card's top right, named in GL's dark
+  tooltip on hover: Check Router Health Now, Check for Updates (Toolkit Management, Firmware Update),
+  AdGuardHome's Refresh and the VPN MTU Optimizer's Recalculate Recommended MTU.
+- Help on the page describes the page - its switches, buttons and tabs - where it differs from the
+  menu.
+- Settings work the GL way on every screen: a card's settings are in the card itself - a switch for
+  anything on or off (named after what turning it on does), and a drop-down, a slider with a box, or a
+  text box for a value - with one Apply under them. A setting that belongs to a switch or a choice
+  appears under it once it applies, as on GL's own pages; one that something else is blocking stays
+  in place, greyed, with the reason.
+  A card with an Apply never opens a dialog of its own; a gear opens one only where there's no Apply.
+  Install, Reinstall, Uninstall, Update and anything that runs a job stay buttons, and the terminal
+  menus keep their Enable / Disable items.
+  - Zram Swap, Web Terminal, LibreSpeed and OpenSpeedTest: the feature's switch and Persistence's;
+    Install and Enable while it isn't installed, a red Uninstall once it is. While its service is
+    down the switch is greyed, with Reinstall and Uninstall.
+  - Fan: Static Fan Speed is a switch with the speed under it, and the four setpoints are sliders
+    with a box each (Max warns under it when changed); Persistence is a switch, greyed until there's
+    something to keep.
+  - Direct UI Access: the Direct UI Access and Web UI Login switches, with the username and password
+    under Web UI Login.
+  - Updates & Channel: Beta Channel, Updates via UI and Persistence are switches; Persistence also
+    answers "keep this build across firmware updates?" for a channel change. Update to vX stays a
+    button, and with no update the circular arrow checks again.
+  - Bandwidth Limiter: each network's gear opens all its settings in one dialog (limits, router
+    access, persistence, and up / down or its Wi-Fi bands); HW Acceleration is a switch.
+  - Remote LAN Access: each tunnel's card has its Remote LAN box (left empty, Apply detects it) and
+    its Routing, IP Masquerading and Inbound Access switches. VPN MTU Optimizer: the Current MTU
+    row's gear sets it by hand.
+  - Switch Indicator: its switches and the Toggle function drop-down; SSH Keys, Toolkit Management
+    and AdGuardHome's Filter Space Limit: switches.
+  - Router Health: Set Up Push Service is the gear on its own Push Service card, beside the
+    Notifications card's switch.
+  - Package Repair: Check for Package System Issues is the circular arrow at the Status card's top
+    right.
+- Every change shows one banner under the page title, however long it takes - Apply, Install,
+  Reinstall, Uninstall, Restore, Delete, a backup, a restart: "Install - working" with its current step
+  under it, then one line saying what changed. Details at the banner's right opens the log under it,
+  while it runs or after; a failure, or a question that needs an answer, opens it by itself. The Log
+  card stays for what you run to read its output: benchmarks, Diagnostics, Check Reachability and live
+  logs.
+- Scrolled down the page, that banner floats at the top of the window until the change is done, then
+  shows its result for a few seconds. A warning or failure stays until it's closed or scrolled to.
+- The banner's line is the change's result; a warning that came with it turns the banner yellow and
+  shows under it ("1 list still downloading: ...").
+- A log has a drag bar under it to make it taller or shorter (up to most of the window), and keeps
+  that height while you stay on the tab.
+
+#### Package System Repair
+- A database backup is only offered for the firmware it was taken on: after a firmware update an
+  older backup lists packages the new firmware doesn't have, so the backup list shows each one's
+  firmware (THIS FIRMWARE / OTHER) and Restore refuses one from another firmware. Backups from
+  before this version are matched by their kernel package.
+
+#### Toolkit-wide
+- Installing a package reuses the package lists if they were downloaded in the last 3 days, instead
+  of downloading them again (half a minute on some routers). If the install then fails, the lists are
+  downloaded again and the install is tried once more.
+- The window-size check asks for 34 rows: Hardware Information needs 34 on a router with three storage
+  devices.
+- Typed answers work the same way everywhere: the question shows what to enter and its range, 0
+  cancels, and an answer that isn't valid says why and asks again. A default is a question answered
+  with Enter ("Set check-ins to every 5 minutes? [Y/n]"); intervals take decimals (1.5h = 90 minutes).
+
+#### Hardware Information
+- On the Admin Panel page, the System Information card's eye (as on GL's Wi-Fi password) shows the full
+  MAC, serial and device ID in place, and the crossed eye masks them again; it replaces the Reveal
+  button.
+- The Model row shows the model with its common name, as GL's own pages name it: GL-MT3000 (Beryl AX).
+  Firmware Update's Model row reads the same. On firmware older than 4.10 the name comes from GL.iNet's
+  product list (a "Looking up the model name" step, a few seconds at most).
+
+#### System Benchmarks
+- The leaderboards name each router model from GL.iNet's own lists instead of a table kept in the
+  toolkit, so a new model is named without a toolkit update.
+
+#### Web Terminal
+- The Admin Panel's >_ button shows GL's tooltip, "Web Terminal", like the Reboot and Logout icons
+  beside it. After a toolkit update the button (and the switch indicator and fan range) are rebuilt
+  from the new version the next time the toolkit starts.
+
+#### Network Bandwidth Limiter
+- With both a download and an upload limit set, Disable Limit asks which one to remove (or both).
+- On an access point (GL.iNet's Access Point mode) the LAN limit is set on the uplink port to the main
+  router, marked † with what it covers - Wi-Fi clients only where the router's ports share one switch
+  chip, otherwise all clients: there the LAN bridge carries only the access point's own traffic. A LAN
+  limit moves with a switch between the two modes.
+- A network shaped by GL.iNet's own client speed limits (Clients page) or QoS reads GL.iNet‡: a limit
+  from the toolkit stays off there instead of fighting GL's.
+
+#### Package & Persistence Manager
+- Router Health is listed as a feature: persist it to keep its settings and Event History across a
+  firmware update.
+- Remote SSH Key is listed as a feature when the router has a key for logging in to remote routers
+  (Remote LAN Access uses it to read a remote router's LAN without a password). A firmware update
+  removes it unless it's persisted.
+- A package that comes with the firmware but isn't in GL.iNet's online feed (iperf3 on a Beryl 7
+  with 4.11) can be installed again after it's removed: when the feed can't install it, it comes
+  back from the firmware itself ("Installed: iperf3 (from the firmware)") - straight away when the feed
+  doesn't have it. It checks for free space first, as an install from the feed does.
+- A package built into the firmware (which ones depends on the router and its firmware - Tailscale,
+  openssl-util, zram-swap on a Beryl 7 with 4.11) shows N/A for its size, with a note under the list:
+  it runs from the firmware itself, so removing it would free no space. It stays installed - its
+  Install can't change, in the menu or on the page - and its persistence can still be changed.
+- Removing a package shows its own step ("Removing tailscale"), as installing one does.
+
+#### Zram Swap
+- Where zram-swap is built into the firmware (Beryl 7 and Mango 2 with 4.11), Zram Swap offers no
+  Uninstall, in the menu or on the page: removing it would free no space. It can still be turned off.
+
+#### Access Point mode and mesh nodes
+- In GL.iNet's Access Point mode or on a mesh node, the toolkit follows GL's own Admin Panel, which hides
+  AdGuard Home and the VPN pages outside Router mode: the AdGuardHome Control Center reads NOT AVAILABLE
+  (Router mode only), and the VPN MTU Optimizer and Remote LAN Access say VPN tunnels run only in Router
+  mode instead of asking to start a VPN client first.
+- Back in Router mode after Access Point mode, Router Health offers Restore Settings. GL.iNet's switch to
+  Access Point mode turns off AdGuardHome, the VPN servers, Tailscale, ZeroTier, Tor, the guest and IoT
+  networks, repeater links, some firewall rules, the local domain and DNS for VPN clients, and switching
+  back leaves them off. The toolkit keeps a copy of those settings while the router is in Router mode
+  and turns back on, in one go, only what was on before - each checked to be back. VPN client tunnels are
+  listed, with GL.iNet's VPN Client page as the way back. The switch back is also an event (Back in
+  Router mode) that can send a notification.
+- Access Point Support (System Tweaks, option 9, and its own tab on the System Tweaks page): in Access
+  Point mode it shows GL.iNet's own pages that still work on an access point - WireGuard Server, OpenVPN
+  Server, Tailscale, ZeroTier, AdGuard Home, DNS, LAN (Subnet on firmware 4.9.2 to 4.10) and Ethernet
+  Port - and fixes only what breaks there: devices on the network can answer VPN server clients, the DNS
+  service stays on (its DHCP server held off, so the main router keeps handing out addresses), Tailscale
+  is allowed outside Router mode and advertises the access point's network, and the access point can keep
+  a fixed address (the one it had), changed on GL.iNet's LAN page. Turn Back On restores the services
+  GL.iNet's switch turned off. The fixes follow every mode switch on their own - on in Access Point mode,
+  off in Router mode, where the router's own address comes back - and Disable puts GL.iNet's pages and
+  settings back exactly as they were. In Router mode it stays on for the next time the router is an
+  access point (AP mode only), and its switch turns it off there; off, the screen says Access Point mode
+  is required.
+- GL.iNet's LAN page on an access point (firmware 4.9.2 and later): the main network's VLAN ID, DHCP
+  server and address reservations are hidden - the main router hands out addresses. With an address
+  from the main router, the page shows the real address, read-only, instead of GL.iNet's default
+  192.168.8.1. Guest and IoT stay as GL.iNet has them. On older firmware the page shows only with a
+  fixed address.
+- Guest and IoT VLANs (Access Point Support, firmware 4.9.2 and later): GL.iNet's Guest and IoT
+  networks go to the main router on the access point's WAN port, tagged with the VLAN IDs from GL.iNet's
+  LAN page, and their Wi-Fi shows again on GL.iNet's Wireless page. The access point gives them no
+  address or DHCP of its own - the main router serves them (a GL.iNet router: the same VLAN IDs, and
+  Ethernet Port set to Multiple VLANs on the port to the access point). GL.iNet's Guest and IoT
+  settings are read-only while it's on. Off puts them back as GL.iNet had them.
+- Access Point Support warns when AdGuardHome's own DHCP server is on: it would hand out addresses
+  beside the main router's.
+- The toolkit now notices a switch to Access Point mode and back by itself (a network hook), so Restore
+  Settings is offered even when the toolkit wasn't opened in between.
+
+#### Firmware Update
+- Experimental: a Mudi 7 - or any router GL.iNet updates through its A/B updater - can now update from
+  the toolkit, the way GL's own Upgrade page does: the image goes to the updater's storage, GL's own test
+  checks it first, and the updater writes the copy of the system that isn't running and switches to it.
+  It hasn't been tested on a real Mudi 7 yet, so a warning at the top of Firmware Update says so.
+- On these routers the update history records which copy of the system (A/B slot) the router ran from
+  before the update, and the check afterwards confirms it switched. That also proves a reinstall of
+  the same version took. When the update doesn't take, the history keeps the end of the updater's own
+  log. Thanks to a Mudi 7 owner for the suggestion.
+
+### Bug Fixes
+#### Admin Panel Page
+- While a change waited for another install, the countdown on the page froze and jumped (94s, then
+  77s), and the change could end still showing an old count, with its result lines missing. The page
+  read the change's log more slowly the longer the waiting line grew - 41 seconds a read after a
+  minute. It now takes a few milliseconds, and a finished change's log is always read to the end.
+- On a slower router (a Beryl OG), a change on the Packages tab showed "Apply Changes - working" with
+  no step for over a minute: the page first waited for the tab to measure every package again. It now
+  follows the change straight away; the list is measured again once the change is done.
+- On a Brume 3, every change made from the page filled its Details with "sh: write error: Broken
+  pipe" lines: its firmware leaves out the library the page uses to run them cleanly. Turning the
+  page on now installs it (luci-lib-nixio) where it's missing, and it comes back after a firmware
+  update.
+- While a change ran, the line under "- working" stayed on its first step instead of following
+  what it was doing, and could show a status row such as "Persist: 2K" (a size, not a step). It now
+  shows the latest step.
+- On firmware 4.3, the page showed Zram Swap as SERVICE DOWN (with no Swap Capacity) while it was
+  swapping: the page started the toolkit without /usr/sbin, where 4.3 keeps swapon. The toolkit now
+  finds its tools there, and zram's check reads the swap table directly.
+- Updates & Channel: turning off "Keep the Beta build across firmware updates" left Persistence on -
+  the page asked a question the menu only asks while Persistence is off, and its answer changed
+  nothing. The Persistence switch now answers it.
+- On an iPad or phone, a dialog with a text box (such as a network's settings) raised the keyboard as it
+  opened, pushing the dialog up and leaving a blank band under the page. A dialog now opens with
+  nothing selected, as GL's do; opened from the keyboard, its first box still takes the cursor.
+- After a toolkit update, a panel opened without reloading the Admin Panel was drawn with the previous
+  version's styles: a centred box instead of a panel from the right, the close button a wide pill, and
+  the Auto switches invisible. The styles are now replaced whenever they changed.
+- A toolkit update from the Admin Panel page left the toolkit's additions to GL.iNet's own pages (the
+  Web Terminal button, the switch position indicator, the fan range, Access Point Support's changes to
+  the LAN and Wireless pages) on the previous version until the toolkit was next started in a
+  terminal. They now update with it.
+- AdGuardHome's page help said lists, backups and logs were only in the terminal; it now lists the
+  page's tabs.
+- A result no longer shows a progress line's frames run together ("Adding the scheduled check
+  -Adding the scheduled check \...") or points to a menu option number that only the terminal has.
+- A change that restarts the router's network (Access Point Support's fixed address) could say
+  "working" for minutes after it was done: its answer was lost while the network restarted. The page
+  now stops waiting after 12 seconds and reads the result from the router.
+- A change's Details could fill with "sh: write error: Broken pipe" (21 lines in each Access Point
+  Support change): GL.iNet's web server starts the toolkit's work in a mode a shell can't undo. The
+  toolkit now starts it the way a terminal does.
+- A change that reloads GL.iNet's menu (Access Point Support) lost its result line and Details in the
+  reload. They show again once the page is back.
+- Switching tabs shrank the page for a moment; on an iPad the bottom of a long tab (AdGuardHome's
+  Lists) could stay out of reach until it caught up. The page now keeps its height while a tab loads.
+- On an iPad, the tab arrows could scroll past the first or last tab, leaving a blank stretch.
+- Double-clicking a switch also selected the row's text.
+- A quick change could finish while its tab was still being drawn and then show no result line at all
+  (Persistence's switch on a slow router). Its result now always shows.
+- On a screen that refreshes itself (Fan, Switch Indicator), a switch flipped just as a refresh was on
+  its way sometimes flipped back - Static Fan Speed wouldn't stay off. A change in hand, or a box being
+  typed in, now holds the refresh until it's applied or undone.
+
+#### Toolkit-wide
+- On firmware 4.11 (apk) with many persisted packages, starting the toolkit paused about 4 seconds
+  after "Checking for updates" with nothing on screen. That step now reads the package database once
+  instead of once per package, and takes well under a second.
+- On firmware 4.11 (OpenWrt 25.12, apk), every install stopped at "Updating package lists": GL.iNet's
+  package list names some feeds that don't exist, and the toolkit took that as a failure though the
+  rest of the list loaded. Without the terminal support it installs at first start, menus also showed
+  [1] [2] instead of keycaps. A list that loads packages now counts, as it already did on opkg.
+- Right after a firmware update, GL.iNet's firmware installs packages of its own for several minutes
+  (about 6 on a Flint 4 with 4.11 beta7), and every toolkit install, removal or package list update
+  failed meanwhile, with "Package index update failed" over an empty list of errors. The toolkit now
+  waits up to 2 minutes for the package manager ("Waiting for the package manager to finish another
+  install (max wait 120s)", counting down), then says "The package manager is busy with another
+  install - try again in a few minutes". Persistence waits up to 10 minutes after the update. A real
+  failure on apk now lists apk's own errors.
+- Two messages that ran onto a second line (the window-size notice, and Speedtest's note that Ookla
+  has no MIPS build) now indent that line like every other message.
+- Plainer wording for 20 messages that ran two thoughts together, e.g. "Static fan speed set: 50%"
+  instead of "Fan held at 50% - kept across reboots", and "Firewall change failed: reverting".
+- Uninstalling Zram Swap, the Web Terminal or LibreSpeed said it was uninstalled even when the package
+  couldn't be removed (another install was running). Uninstall and Reinstall now wait for the other
+  install with the countdown, and a package that's still there is said plainly.
+
+#### Hardware Information
+- The Model row showed the hostname, so a renamed router showed its new name as the model.
+- Page 1 flickered on every refresh: the bottom half of the screen went blank for a moment. It now
+  redraws in place.
+- With a long mount path on Filesystem Usage, the dividers widen to fit it.
+- Page 1: the longest model names ran up against Device MAC. The right-hand column moved over, and
+  CPU and Memory now line up with it.
+- Page 4 listed a Wi-Fi HaLow radio on routers that only support GL.iNet's USB HaLow dongle (Beryl 7,
+  MT3000, and Flint 2 on firmware 4.11), with its band as "s1g" and Protocol N/A. It's now listed only
+  while the dongle is plugged in, as Sub-1 GHz (Wi-Fi HaLow), 802.11ah and its channel width.
+- Page 4: on firmware with MediaTek's own Wi-Fi driver (Flint 2 on 4.9), Protocol read N/A and the Wi-Fi
+  generation was missing. They now show, such as 802.11b/g/n/ax (Wi-Fi 6).
+- Page 4: with every SSID on a radio turned off, Protocol and MIMO read N/A (MT3000, Flint 2 on the
+  OpenWrt 25.12 beta). They're now read from the radio itself, on the Admin Panel page too.
+- Page 4: MIMO could read one antenna too many: 3x3 for the MT3000's 2x2 5 GHz radio. It now takes the
+  smaller of the antenna counts the driver reports.
+- Page 4: with every SSID on a radio turned off, Interface reads "wlan0 (off)" in grey instead of naming an
+  interface that isn't there, on the Admin Panel page too.
+- Page 1: Buff/Cache could read below zero (-5 MB on a Beryl). It now matches what `free` shows, on the
+  Admin Panel page too.
+- Page 3, in Access Point mode or on a mesh node: the WAN port read WAN though it joins the LAN, and the
+  WAN address line showed "-" or the router's own LAN address. The port now reads LAN, and a Main router
+  line gives the address of the router it reaches the internet through.
+
+#### Toolkit Management
+- The Change Log viewer broke lines in odd places ("one of / GL.iNet's / package feeds"): each line of
+  the file was wrapped on its own. An item's lines are now joined and wrapped as one paragraph.
+
+#### Firmware Update
+- The firmware catalogue could write a marker file at the top of the router's filesystem
+  (/products.none). Its files now always go in a temporary folder.
+- When an update didn't take (the router came back on its current firmware), the check afterwards
+  still listed the persisted packages as re-installed and a Web-UI tweak as pending - they had never
+  left. It now just says the update didn't take.
+- View Update History on the page: copied as text, an attempt's result ran into its version ("4.10.3
+  (beta1)FAILED"), and a long step that wrapped showed its last words as a separate step.
+- On a Mudi 7, an update from the toolkit restarted the router on its current firmware: GL.iNet
+  updates this model through its own A/B updater. When that updater stops, the check afterwards now
+  quotes its reason.
+- Router Health always read as Not Persisted, even when it was kept: Firmware Update showed "Not
+  Persisted 1 ITEM" and a flash with Persist ticked ended with "Changes applied, with exceptions".
+- With one item, the Not Persisted notice now says "will remove it", not "them".
+- During an update, the check of what persists could list kept items as not persisted - zram-swap,
+  or the toolkit itself: two readings of the router's keep list at the same moment spoiled each
+  other. They now take turns, and a reading cut short is read again.
+
+#### Package & Persistence Manager
+- On firmware 4.11 (apk), diffutils still read as installed after it was removed: removing it puts
+  busybox's own diff back, and that counted as the package. Firmware Update could also list it as
+  something an update would lose. Only the package's own program counts now.
+- On the Admin Panel page, a Packages tab read while an Apply was running could keep the list from
+  before the change. The list is now kept only when nothing changed while it was read.
+- A Mudi 7's firmware updater ignores /etc/sysupgrade.conf, so a firmware update - from GL.iNet's
+  Upgrade page too - removed the toolkit and everything set to persist. The toolkit now also adds its
+  keep list where that updater reads it.
+- Removing a package while another install was running waited up to 2 minutes with nothing said - the
+  page showed "Collecting package sizes" the whole time. Every change now waits once, with the
+  countdown, before anything is added or removed.
+- When another install started in the middle of a change and outlasted the wait, its packages were
+  reported as failed, and a removal that didn't happen still lost its persistence. They're now listed
+  as "Not changed because the package manager is busy with another install (try again in a few
+  minutes)", and a package that's still installed keeps its persistence.
+
+#### Package System Repair
+- On the Admin Panel page, the repairs waited for another install with nothing shown, and Check for
+  Package System Issues and Save a Backup Now didn't wait at all (a backup could copy the database in
+  the middle of a change). The repairs now wait with the countdown, as the menu does, and the quick
+  actions say the package manager is busy. A repair still waiting after 2 minutes ends NO CHANGE, not
+  FAILED - nothing was changed.
+- While another install was running, the page's Package Repair tab could read a healthy database as
+  CORRUPT (it read the database in the middle of a change) or keep the page waiting. The database rows
+  now read WAITING (another install is running), and the tab reads them again by itself once it's over.
+
+#### AdGuardHome Control Center
+- Switching channels when the channel's current build is older than the installed one (AdGuard's Beta
+  can lag behind a new stable release) now says so before asking. When that older build can't read the
+  config.yaml the newer one updated, the message says exactly that.
+- While AdGuardHome is disabled or down, the STATUS keeps its Direct UI Access row, in grey (it applies
+  once AdGuardHome runs), instead of hiding it. The Direct URL still shows only while it runs.
+- Opened for the first time on a router that had been busy, the screen could sit on a finished
+  spinner line for 2-3 seconds; a "Reading AdGuardHome status" step now shows while it reads.
+- Lists still downloading after a change are named in one line ("1 list still downloading: ...")
+  instead of a line saying AdGuardHome keeps retrying.
+
+#### Fan Control
+- On a router without a fan whose CPU speed limiter looks like one to the system (such as Brume 3),
+  Fan Control read the fan as set to a static speed and offered to set one - which would have
+  throttled the processor instead. It now says the model has no fan to control, in the menu and on
+  the page.
+- The same on OpenWrt 25 firmware (op25), where a Wi-Fi radio's heat limiter can look like a fan (the
+  Flint 2): Fan Control offered a static speed that would have slowed the 2.4 GHz Wi-Fi. A fan is now
+  only what GL.iNet's hardware list names, or a device the system calls a fan, so real fans (Beryl 7,
+  Flint 4, MT3000) are still found, and a static speed is set on the fan itself.
+- Fan Control's Admin Panel change also altered a chart-drawing helper in GL.iNet's own page code
+  (how chart labels line up) and fixed nothing there: no GL.iNet firmware has the setting it was
+  looking for. It now leaves that code exactly as GL.iNet shipped it, and the next start puts it back.
+  The fan's range on GL.iNet's Overview page is set as before.
+
+#### System Configuration
+- DHCP Pools lists every pool on older firmware when an interface's address is written with a prefix
+  (such as 192.168.8.1/24); the list came back empty.
+
+#### VPN MTU Optimizer
+- With no VPN tunnel up, VPN MTU Optimizer and Remote LAN Access paused on "Press any key". They now
+  open like other screens whose feature can't be used here: why (start a WireGuard or OpenVPN client or
+  server first), then STATUS with Tunnels: NONE, then Back and Help. The Admin Panel page says the same.
+- A tunnel's Status keeps its detail in brackets, as other status rows do: "UP (no peer)" and
+  "CONNECTED (58s ago)" instead of "UP  no peer". Remote LAN Access reads the same.
+
+#### Network Bandwidth Limiter
+- Limits on the LAN, guest and IoT networks could stop working after a reboot while the Limiter still
+  read ACTIVE: the lock the toolkit puts on GL.iNet's HW Acceleration switch also starts GL's client speed
+  limiter, which replaced the toolkit's limits with its own unlimited ones. The toolkit's limits now
+  replace those, and the once-a-minute repair puts back any limit that isn't the toolkit's own.
+- Opening the Limiter (menu or Admin Panel) could clear GL.iNet's own client speed limits: it now only
+  ever clears what it set up itself.
+
+#### System Benchmarks
+- OpenSpeedTest couldn't install on GL.iNet firmware 4.9.3 (Flint 4): that firmware's built-in download
+  tool times out on secure connections to GitHub. The download now uses curl when the router has it.
+
 ## 2026-11-10_13:01
 ### Bug Fixes
 #### Firmware Update

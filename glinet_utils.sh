@@ -2,7 +2,7 @@
 # GL.iNet Router Toolkit
 # Author: phantasm22
 # License: GPL-3.0
-# Version: 2026-11-10_13:01
+# Version: 2026-12-11
 #
 # ── Versioning (bump the line above before every push to GitHub) ─────────────
 # The self-updater compares this value as a plain string (test's \> operator),
@@ -78,8 +78,18 @@
 # [0] label by depth
 #   root -> Exit ;  depth-1 child -> Main Menu ;  depth-2+ -> Back ;
 #   pending/discard screen -> Cancel  (tie-break: does [0] discard pending state?)
-#   free-text entry -> advertise cancel inline ("(1280-1500, 0 to cancel)"); a
-#   deliberate backout (0 or empty) returns quietly - never an error.
+#   free-text entry (ratified 2026-11-13) -> the FIRST ask is clean: "Enter" + what
+#   + its range ("Enter check-in frequency (1m to 24h): "). 0 cancels at any ask,
+#   silently. A blank, invalid or rejected answer prints ONE error line, then
+#   re-asks the same prompt with ", 0 to cancel" added - never "Try again?" (it
+#   reads as retrying the rejected value). Error forms only: "Invalid entry: valid
+#   values are <range>" / "<Service> didn't accept the <thing>" / "Couldn't reach
+#   <host>". A DEFAULT is never a blank or a [bracketed] value: it is a y/N question
+#   naming it ("Set check-ins to every 5 minutes? [Y/n]", n -> the text prompt); a
+#   menu item that sets just that one value skips the question. Off / none / auto
+#   and branches are never typed values (0 included, so 0 is never "no limit"):
+#   they are a menu item or a y/N question. Intervals take decimals, rounded to the
+#   minute; the success line states the value saved.
 #
 # Prompt & flow rules
 # 1. Disclose-then-ask, in exactly two parts: a disclosure and a terse prompt.
@@ -198,6 +208,19 @@
 #   NOT INSTALLED, NOT DETECTED on a model without that hardware, NONE - e.g. no backups
 #   yet - No Change). DISABLED went yellow -> grey 2026-09-24 after a readability test;
 #   NONE followed 2026-09-25 (an empty list isn't "worth a look").
+#   A SETTING THAT ONLY TAKES EFFECT WHILE A FEATURE IS ON (2026-11-19, Notifications' Delivery /
+#   Schedule / Events): its STATUS value reads grey while the feature is off - the row stays (the
+#   screen keeps its shape, and the items that edit it keep their context); a row that's true either
+#   way (the push Service, the Router name) keeps its colour. The page hides such rows instead (GL's
+#   pattern) - the same fact, each in its own convention. A kept setting is never dropped from the
+#   STATUS while its feature is off (Health Checks' Check every, AdGuardHome's Direct UI Access); a
+#   LIVE value (a Direct URL - a dead link greyed is no use) still shows only while it's live. The e2e
+#   (kept_setting_grey) fails an on/off STATUS block whose off branch drops the on branch's sub-rows -
+#   a block where nothing is kept says so on its else line ("# kept-setting rule: nothing kept ...").
+#   A READING CHECKED AGAINST LIMITS (2026-11-11, first used by Router Health): OK (green) inside
+#   them; past Warn the direction word - LOW (storage, memory: less is worse) or HIGH (temperature:
+#   more is worse) - yellow; past Critical, CRITICAL red; the reading itself goes in the bracket
+#   ("LOW (39M free)", "HIGH (88°C)"). A reading the router can't take is NO SENSOR, grey.
 #   Not status values, but fixed here so they stay put: explanatory FOOTNOTES under a table
 #   are grey (de-emphasised prose, not a state); a COMMAND the user copies (iperf3 -c ...) is
 #   cyan like a URL; a key hint that EXPOSES sensitive data ([*] Reveal / Hide on Hardware
@@ -300,6 +323,9 @@
 # Progress indicators
 #   spin_run (gear/⚙) = indeterminate wait - duration unknown until the command
 #   finishes (opkg, openssl, a dd test whose throughput we're measuring).
+#   spin_wait (gear/⚙ + "(max wait Ns)") = length unknown, LIMIT known - waiting
+#   on something else that may finish any moment but is given up on at N s
+#   (another install holding the package manager). The limit counts down.
 #   countdown_run (hourglass/⏳) = determinate wait - the caller already knows
 #   and told the user the total duration (e.g. a fixed-length stress test); it
 #   counts down instead of spinning. Pick by determinacy, not by "which looks
@@ -379,8 +405,14 @@ SPLASH="
 # Global Variables
 # -----------------------------
 AGH_INIT="/etc/init.d/adguardhome"
-AGH_DISABLED=0  # 0 = available, 1 = not in this firmware (NOT SUPPORTED), 2 = in /rom but its startup script is missing
+AGH_DISABLED=0  # 0 = available, 1 = not in this firmware (NOT SUPPORTED), 2 = in /rom but its startup script is missing,
+                # 3 = not in this network mode (GL hides it outside Router mode: NOT AVAILABLE)
 SPIN_LOG="/tmp/.glnet-op.$$"   # scratch log captured from spin_run output
+# the system tools in every OpenWrt place: the Admin Panel page starts the toolkit with a short PATH, and on 4.3
+# firmware swapon (and others) live in /usr/sbin - zram read SERVICE DOWN on the page while it swapped (2026-11-18)
+case ":$PATH:" in *:/usr/sbin:*) ;; *) PATH="$PATH:/usr/sbin" ;; esac
+case ":$PATH:" in *:/sbin:*) ;; *) PATH="$PATH:/sbin" ;; esac
+export PATH
 opkg_updated=0
 SCRIPT_URL="https://raw.githubusercontent.com/phantasm22/GL-iNet_utils/refs/heads/main/glinet_utils.sh"
 CHANGELOG_URL="${SCRIPT_URL%glinet_utils.sh}CHANGELOG.md"
@@ -515,16 +547,82 @@ pkg_is_installed() {   # <pkg> -> 0 if installed
 }
 
 pkg_install() {        # <pkg>
-    if [ "$(pkg_mgr)" = apk ]; then apk add "$1"; else opkg install "$1"; fi
+    _pkg_wait_free || { printf '%s\n' "$PKG_BUSY_MSG"; return 1; }
+    if [ "$(pkg_mgr)" = apk ]; then apk --wait 30 add "$1"; else opkg install "$1"; fi
 }
 
 pkg_remove() {         # <pkg>  - removes dependencies too where the manager can
-    if [ "$(pkg_mgr)" = apk ]; then apk del "$1"; else opkg remove --autoremove "$1"; fi
+    _pkg_wait_free || { printf '%s\n' "$PKG_BUSY_MSG"; return 1; }
+    if [ "$(pkg_mgr)" = apk ]; then apk --wait 30 del "$1"; else opkg remove --autoremove "$1"; fi
 }
 
+# Only one package-manager run can change packages at a time; another one fails at once (apk: "Unable to lock
+# database", exit 99; opkg: "Could not lock /var/lock/opkg.lock"). The first boot after a firmware update holds it
+# for minutes - GL's 4.11 beta7 installs netifyd for ~6 min (gl_dpi, 2026-12-07 Flint 4) - and so can GL's Plug-ins
+# page or apk/opkg in another session. So every install / remove / index update first waits for the other run to
+# finish: our own loop, nothing queued - a Ctrl-C while waiting leaves no install to happen later. Up to PKG_WAIT s
+# (2 min; the boot-time persistence run waits 10). apk's own --wait covers the moment between the check and the start.
+PKG_WAIT="${PKG_WAIT:-120}"
+PKG_BUSY_MSG="The package manager is busy with another install - try again in a few minutes"
+_pkg_busy() {   # 0 while another apk / opkg run that changes packages (or the index) is going
+    ps w 2>/dev/null | awk '
+        / awk / { next }
+        { c = ""; for (i = 5; i <= NF; i++) c = c " " $i }
+        c ~ /[ \/]apk( +-[^ ]+( +[0-9]+)?)* +(add|del|update|upgrade|fix|cache)( |$)/ && c !~ /--simulate/ { f = 1 }
+        c ~ /[ \/]opkg( +-[^ ]+)* +(install|remove|update|upgrade)( |$)/ { f = 1 }
+        END { exit !f }'
+}
+_pkg_wait_free() {   # [max s] - 0 once no other run is going, 1 if one still is after max
+    # by the clock, not a count of sleeps (each check takes time too), so it gives up when spin_wait's countdown ends
+    local max="${1:-$PKG_WAIT}" t0 t x
+    read -r t0 x < /proc/uptime; t0=${t0%%.*}
+    while _pkg_busy; do
+        read -r t x < /proc/uptime; [ $((${t%%.*} - t0)) -ge "$max" ] && return 1
+        sleep 2
+    done
+    return 0
+}
+# Before a package step the user waits on: the wait gets its own named spinner, and running out says so plainly
+# (instead of a failed install with an empty error list)
+pkg_wait_ui() {
+    _pkg_busy || return 0
+    if spin_wait "$PKG_WAIT" "Waiting for the package manager to finish another install" _pkg_wait_free; then
+        rm -f "$SPIN_LOG" 2>/dev/null; return 0
+    fi
+    rm -f "$SPIN_LOG" 2>/dev/null
+    PKG_BUSY_HIT=1   # the caller's summary says "not changed because ... busy", not "failed" (manage_packages)
+    print_warning "$PKG_BUSY_MSG"
+    return 1
+}
+
+# The package lists are good for 3 days: an install skips the slow index download (32 s on a MIPS router) while the
+# lists are younger than that. The stamp lives in /tmp, so a reboot - which also empties the lists - forces a fresh
+# download; a clock that went backwards (a router that booted before its time sync) counts as stale too. If an install
+# then fails on a skipped download, install_package refreshes the lists and tries once more.
+PKG_LISTS_STAMP=/tmp/glinet_utils/pkg_lists_updated PKG_LISTS_MAX_AGE=259200
+_pkg_lists_stamp() { mkdir -p "${PKG_LISTS_STAMP%/*}" 2>/dev/null; date +%s > "$PKG_LISTS_STAMP" 2>/dev/null; return 0; }
+_pkg_lists_fresh() {
+    local t now; t=$(cat "$PKG_LISTS_STAMP" 2>/dev/null); now=$(date +%s)
+    case "$t" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$now" -ge "$t" ] && [ $((now - t)) -lt "$PKG_LISTS_MAX_AGE" ] || return 1
+    # opkg keeps its lists in /var/opkg-lists (RAM): nothing there = nothing to install from, whatever the stamp says
+    if [ "$(pkg_mgr)" != apk ]; then ls /var/opkg-lists/* >/dev/null 2>&1 || return 1; fi
+    return 0
+}
 pkg_update() {         # refresh the package index; silently self-heals a corrupted (re-fetchable) feed cache
-    if [ "$(pkg_mgr)" = apk ]; then apk update; return; fi
-    local out; out=$(opkg update 2>&1); printf '%s\n' "$out"
+    local out rc=0
+    _pkg_wait_free || { printf '%s\n' "$PKG_BUSY_MSG"; return 1; }
+    if [ "$(pkg_mgr)" = apk ]; then
+        out=$(apk --wait 30 update 2>&1); rc=$?; printf '%s\n' "$out"
+        [ "$rc" = 0 ] && { _pkg_lists_stamp; return 0; }
+        # apk exits non-zero when ANY feed is unreachable - GL's 4.11 firmware (OpenWrt 25.12) lists feeds that don't
+        # exist ("9 unavailable, 0 stale; 10317 distinct packages available", exit 9), which stopped every install,
+        # coreutils-stty included (no keycaps). Like opkg, which exits 0 when one feed fails: an index that loaded
+        # packages is usable. Only a clean run is stamped fresh, so the next session refreshes it again.
+        printf '%s\n' "$out" | grep -qE '(^|[^0-9])[1-9][0-9]* distinct packages available' && return 0
+        return "$rc"
+    fi
+    out=$(opkg update 2>&1); printf '%s\n' "$out"
     # A truncated feed Packages file makes opkg choke with "parse_from_stream_nomalloc: Missing new line
     # character at end of file", which then breaks installs and removes. The feed-index cache under
     # /var/opkg-lists is fully re-fetchable, so clearing + retrying it is non-destructive and safe to do
@@ -534,8 +632,11 @@ pkg_update() {         # refresh the package index; silently self-heals a corrup
     if printf '%s' "$out" | pkg_parse_sig; then
         PKG_INDEX_HEALED=1
         rm -rf /var/opkg-lists/* /tmp/opkg-lists/* 2>/dev/null
-        opkg update 2>&1
+        out=$(opkg update 2>&1); rc=$?; printf '%s\n' "$out"
     fi
+    # opkg update's exit code: 0 even when one feed failed, so only a clean run is stamped as fresh
+    printf '%s' "$out" | grep -qiE 'failed|error|wget returned' || _pkg_lists_stamp
+    return "$rc"
 }
 
 # ── Package-system corruption detection & repair ────────────────────────────────────────────────
@@ -570,6 +671,111 @@ pkg_db_broken() { [ "$(pkg_mgr)" = opkg ] && _file_missing_final_nl "$(pkg_db_pa
 # can un-stick a badly corrupted database without a re-flash. Restoring it is LOSSY (opkg forgets
 # post-factory package records; the files stay on disk).
 pkg_db_rom() { printf '/rom%s' "$(pkg_db_path)"; }
+
+# ── The firmware image as the second package source (Vincent 2026-12-08) ─────────────────────────
+# A package built into the firmware whose feed doesn't carry it (iperf3 on a Beryl 7 with GL's 4.11 firmware - GL
+# built it from a feed it doesn't publish) could be removed and then never installed again: "no such package". Its
+# files are still in the read-only image (/rom), so when the feed can't install it, it comes back from there - as
+# AdGuardHome's Reset to Factory Settings does: its files (any still on the router are left as they are, like a
+# kept config), its package-database record, and its startup script enabled and started when the image has it
+# enabled. Packages it needs that went with it come back first. The feed stays the first source (it may carry a
+# newer build). PKG_ROM / PKG_ROOT / APK_DB_INSTALLED / APK_WORLD / APK_PKGS / OPKG_STATUS / OPKG_INFO = e2e.
+_pkg_rom_block() {   # <pkg> -> its record in the image's package database (empty = not built in)
+    local db k
+    if [ "$(pkg_mgr)" = apk ]; then db="${PKG_ROM:-/rom}/lib/apk/db/installed" k="P:$1"
+    else db="${PKG_ROM:-/rom}/usr/lib/opkg/status" k="Package: $1"; fi
+    awk -v k="$k" 'BEGIN { RS = "" } { n = split($0, l, "\n"); for (i = 1; i <= n; i++) if (l[i] == k) { print; exit } }' "$db" 2>/dev/null
+}
+_pkg_in_rom() { [ -n "$(_pkg_rom_block "$1")" ]; }
+_pkg_rom_files() {   # <pkg> [record] -> its files, one absolute path per line
+    if [ "$(pkg_mgr)" = apk ]; then
+        printf '%s\n' "${2:-$(_pkg_rom_block "$1")}" | awk '/^F:/ { d = "/" substr($0, 3) } /^R:/ { print d "/" substr($0, 3) }'
+    else cut -f1 "${PKG_ROM:-/rom}/usr/lib/opkg/info/$1.list" 2>/dev/null | grep '^/'; fi
+}
+_pkg_rom_restore() {   # <pkg> [depth] - 0 when it's installed afterwards
+    local p="$1" n="${2:-0}" r="${PKG_ROM:-/rom}" t="${PKG_ROOT:-}" b f dep db
+    b=$(_pkg_rom_block "$p"); [ -n "$b" ] || return 1
+    # what it needs and lost with it (a removal takes the packages nothing else needs) - three levels at most
+    if [ "$n" -lt 3 ]; then
+        for dep in $(printf '%s\n' "$b" | sed -n 's/^D://p; s/^Depends: //p' | tr ', ' '\n\n' | sed 's/[<>=~].*//' \
+                     | grep -E '^[A-Za-z0-9][A-Za-z0-9._+-]*$' | sort -u); do
+            pkg_is_installed "$dep" || { _pkg_in_rom "$dep" && _pkg_rom_restore "$dep" $((n + 1)); }
+        done
+    fi
+    _pkg_rom_files "$p" "$b" | while read -r f; do
+        { [ -e "$r$f" ] || [ -L "$r$f" ]; } || continue
+        { [ -e "$t$f" ] || [ -L "$t$f" ]; } && continue
+        mkdir -p "$t${f%/*}" && cp -a "$r$f" "$t$f"
+    done
+    if [ "$(pkg_mgr)" = apk ]; then
+        db="${APK_DB_INSTALLED:-/lib/apk/db/installed}"
+        grep -qx "P:$p" "$db" 2>/dev/null || printf '%s\n\n' "$b" >> "$db"
+        for f in "$r/lib/apk/packages/$p".*; do
+            [ -e "$f" ] && [ ! -e "${APK_PKGS:-/lib/apk/packages}/${f##*/}" ] && cp -a "$f" "${APK_PKGS:-/lib/apk/packages}/"
+        done
+        db="${APK_WORLD:-/etc/apk/world}"
+        if grep -qx "$p" "$r/etc/apk/world" 2>/dev/null && ! grep -qx "$p" "$db" 2>/dev/null; then
+            _file_missing_final_nl "$db" && printf '\n' >> "$db"
+            printf '%s\n' "$p" >> "$db"
+        fi
+    else
+        db="${OPKG_STATUS:-/usr/lib/opkg/status}"
+        grep -qx "Package: $p" "$db" 2>/dev/null || printf '\n%s\n\n' "$b" >> "$db"
+        for f in "$r/usr/lib/opkg/info/$p".*; do
+            [ -e "$f" ] && [ ! -e "${OPKG_INFO:-/usr/lib/opkg/info}/${f##*/}" ] && cp -a "$f" "${OPKG_INFO:-/usr/lib/opkg/info}/"
+        done
+    fi
+    # its service, as the image has it: enabled there -> enabled and started here
+    _pkg_rom_files "$p" "$b" | grep '^/etc/init\.d/' | while read -r f; do
+        ls "$r/etc/rc.d/"S*"${f##*/}" >/dev/null 2>&1 || continue
+        "$t$f" enable >/dev/null 2>&1; "$t$f" start >/dev/null 2>&1
+    done
+    pkg_is_installed "$p"
+}
+_pkg_rom_kb() {   # <pkg> [depth] -> KB a restore copies: its files the router lacks, and those of what it needs
+    local p="$1" n="${2:-0}" r="${PKG_ROM:-/rom}" t="${PKG_ROOT:-}" b f dep kb
+    b=$(_pkg_rom_block "$p"); [ -n "$b" ] || { echo 0; return; }
+    kb=$(_pkg_rom_files "$p" "$b" | while read -r f; do
+        [ -f "$r$f" ] && [ ! -L "$r$f" ] && [ ! -e "$t$f" ] && [ ! -L "$t$f" ] && du -k "$r$f" 2>/dev/null
+    done | awk '{ s += $1 } END { print s + 0 }')
+    if [ "$n" -lt 3 ]; then
+        for dep in $(printf '%s\n' "$b" | sed -n 's/^D://p; s/^Depends: //p' | tr ', ' '\n\n' | sed 's/[<>=~].*//' \
+                     | grep -E '^[A-Za-z0-9][A-Za-z0-9._+-]*$' | sort -u); do
+            pkg_is_installed "$dep" || kb=$((kb + $(_pkg_rom_kb "$dep" $((n + 1)))))
+        done
+    fi
+    echo "$kb"
+}
+# install_package's fallback: the feed couldn't install it and the image has it. 0 = installed from the image,
+# 1 = not built in (nothing said), 2 = it didn't happen and the reason has been shown (busy, no space, failed)
+_pkg_from_rom() {   # <pkg> <name>
+    local kb
+    _pkg_in_rom "$1" || return 1
+    # it's a copy out of the image (the image itself can't be used again): Tailscale's is 30 MB - room first
+    kb=$(_pkg_rom_kb "$1"); case "$kb" in ''|*[!0-9]*) kb=0 ;; esac
+    [ "$kb" -gt 0 ] && { space_preflight / 0 "$kb" "$2" || return 2; }
+    pkg_wait_ui || return 2
+    spin_run "Installing $2 from the firmware" _pkg_rom_restore "$1"
+    if ! pkg_is_installed "$1"; then
+        fail_report "Failed to install $2 from the firmware" "$(tail -n 5 "$SPIN_LOG" 2>/dev/null)"
+        rm -f "$SPIN_LOG" 2>/dev/null; return 2
+    fi
+    print_success "Installed: $2 (from the firmware)"
+    rm -f "$SPIN_LOG" 2>/dev/null
+}
+# Built in: a package that runs from the image itself. Removing it only hides its files - the image can't shrink - so
+# it frees no space, and the Package & Persistence Manager doesn't offer it: Size N/A, Install fixed (Vincent
+# 2026-12-08). Which packages these are depends on the router and its firmware (Tailscale, iperf3, zram-swap...).
+# Built in = the image's package database lists it AND its program is the image's copy: one updated from the feed
+# lives in the overlay, and removing that does free space. PKG_UPPER = e2e
+_pkg_rom_names() {   # every package the image's database lists, one per line
+    if [ "$(pkg_mgr)" = apk ]; then sed -n 's/^P://p' "${PKG_ROM:-/rom}/lib/apk/db/installed" 2>/dev/null
+    else sed -n 's/^Package: //p' "${PKG_ROM:-/rom}/usr/lib/opkg/status" 2>/dev/null; fi
+}
+_pkg_runs_from_rom() {   # <program path> - the file in use is the image's own copy
+    local r="${PKG_ROM:-/rom}" u="${PKG_UPPER:-/overlay/upper}"
+    { [ -e "$r$1" ] || [ -L "$r$1" ]; } && [ ! -e "$u$1" ] && [ ! -L "$u$1" ]
+}
 
 # Safe, reversible repair of the installed database: append the missing end-of-file newline. Never trims
 # or deletes; deeper corruption is escalated by _pkg_db_repair_flow (rebuild-from-metadata, then factory
@@ -608,7 +814,8 @@ pkg_db_reconstruct() {
 # Explicit, forced rebuild of the re-fetchable feed-index cache (non-destructive: the cache is a mirror
 # of the online feeds). Used by the standalone tool; the silent per-session heal lives in pkg_update.
 pkg_cache_rebuild() {
-    if [ "$(pkg_mgr)" = apk ]; then apk update; return; fi
+    _pkg_wait_free || { printf '%s\n' "$PKG_BUSY_MSG"; return 1; }
+    if [ "$(pkg_mgr)" = apk ]; then apk --wait 30 update; return; fi
     rm -rf /var/opkg-lists/* /tmp/opkg-lists/* 2>/dev/null
     opkg update 2>&1
 }
@@ -620,20 +827,34 @@ pkg_cache_rebuild() {
 # the caller then falls back to Compatible mode.
 ensure_stty() {
     stty --version 2>&1 | grep -qi coreutils && return 0
-
-    local log="/tmp/.stty-install.$$" pid spin='-\|/' c
+    local log="/tmp/.stty-install.$$"
+    # another install holding the package manager (GL's first boot after an update): wait it out first, under its
+    # own line - checked BEFORE ours starts, so our own update is never taken for another install. Still busy after
+    # the wait: no terminal support this start (the caller falls back to Compatible mode), asked again next start
+    if _pkg_busy; then
+        _stty_spin "Waiting for the package manager to finish another install" _pkg_wait_free || return 1
+    fi
     ( pkg_update && pkg_install coreutils-stty ) >"$log" 2>&1 &
-    pid=$!
-    while kill -0 "$pid" 2>/dev/null; do
-        c=${spin%"${spin#?}"}                  # first character
-        spin=${spin#?}$c                       # rotate frames
-        printf '\rSetting up terminal support %s' "$c" >/dev/tty
-        usleep 100000 2>/dev/null || sleep 1
-    done
-    wait "$pid"
-    printf '\r\033[K' >/dev/tty                # erase the spinner line
+    _stty_spin_pid "Setting up terminal support" $!
     rm -f "$log"
     stty --version 2>&1 | grep -qi coreutils
+}
+# ensure_stty's spinner: it runs before the colours and icons are set up, so a plain line on the terminal, erased after
+# _stty_spin is only the package-manager wait: its limit counts down beside the label, like spin_wait's
+_stty_spin() { local l="$1"; shift; "$@" >/dev/null 2>&1 & _stty_spin_pid "$l" $! "$PKG_WAIT"; }
+_stty_spin_pid() {   # <label> <pid> [max s] - spins until it ends; its exit code. With max: "(max wait Ns)" counts down
+    local spin='-\|/' c t0 t x m=""
+    read -r t0 x < /proc/uptime; t0=${t0%%.*}
+    while kill -0 "$2" 2>/dev/null; do
+        c=${spin%"${spin#?}"}; spin=${spin#?}$c
+        if [ -n "${3:-}" ]; then
+            read -r t x < /proc/uptime; t=$(($3 - ${t%%.*} + t0)); [ "$t" -lt 0 ] && t=0; m=" (max wait ${t}s)"
+        fi
+        printf '\r%s%s %s\033[K' "$1" "$m" "$c" >/dev/tty
+        usleep 100000 2>/dev/null || sleep 1
+    done
+    printf '\r\033[K' >/dev/tty                # erase the spinner line
+    wait "$2"
 }
 
 # Cursor advance probe: prints sym at col 1, queries cursor via ESC[6n,
@@ -959,7 +1180,7 @@ detect_output_mode() {
 # given sequence just ignore it (PuTTY ignores the OSC colors; non-xterm ignore
 # the resize), so this is safe everywhere.
 TERM_MIN_COLS=110
-TERM_MIN_ROWS=33      # measured: Hardware Information page 1 renders 33 visible
+TERM_MIN_ROWS=34      # measured: Hardware Information page 1 renders 34 with three storage devices (its cap)
                       # lines - a leading blank line, then the header box 3 +
                       # rule + 27 body + rule + nav. The blank line above the
                       # header is easy to miss when counting and is why this was
@@ -1008,6 +1229,38 @@ fail_report() {
     [ -n "${2:-}" ] && { print_info "Details:"; printf '%s\n' "$2" | sed 's/^/   /'; }
     [ -n "${3:-}" ] && print_info "$3"
     [ -n "${4:-}" ] && print_warning "$4"
+}
+
+# A typed answer, by the standard (ratified 2026-11-13; the header's "[0] label by depth"): a clean first ask - "Enter"
+# + what + its range; 0 cancels, silently; a blank or invalid answer prints ONE error line and asks again with
+# "0 to cancel" added (never "Try again?"). <label> <range or ""> [check fn] [rule for the error]. The check gets the
+# answer and prints the value to keep (it may clean it, such as 1.5h -> 90); a refusal returns non-zero. The value lands
+# in TEXT_ANS; 1 = cancelled. A caller that skips its pause on a cancel returns 3 (pause_unless_cancelled).
+ask_text() {
+    local label="$1" range="$2" chk="${3:-}" rule="${4:-}" hint="$2" a v
+    [ -z "$rule" ] && [ -n "$range" ] && rule="valid values are $range"
+    while :; do
+        printf '%s%s: ' "$label" "${hint:+ ($hint)}"; read -r a || return 1
+        a=$(printf '%s' "$a" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+        [ "$a" = 0 ] && return 1
+        if [ -n "$a" ]; then
+            if [ -z "$chk" ]; then TEXT_ANS=$a; return 0; fi
+            if v=$("$chk" "$a"); then TEXT_ANS=$v; return 0; fi
+        fi
+        printf '\n'; print_error "Invalid entry${rule:+: $rule}"; printf '\n'
+        hint="${range:+$range, }0 to cancel"
+    done
+}
+pause_unless_cancelled() { [ "$1" = 3 ] || press_any_key; }   # <the step's return code>
+ask_yes_default() {   # <question> - a default named as a question (the typed-answer standard): 0 = yes (the default),
+    local a               # 1 = no (the caller asks for the value), 2 = 0 typed: No and cancel, and it says "No change"
+    printf '%s [Y/n]: ' "$1"; read -r a
+    case "$a" in 0) printf "\n"; print_info "No change"; return 2 ;; n|N) return 1 ;; *) return 0 ;; esac
+}
+ask_chk_num() {   # ask_text's check for a whole number from ASK_LO to ASK_HI (leading zeros dropped, never octal)
+    local n=$1; case "$n" in ''|*[!0-9]*) return 1 ;; esac
+    while [ "${n#0}" != "$n" ] && [ -n "${n#0}" ]; do n=${n#0}; done
+    [ "$n" -ge "$ASK_LO" ] && [ "$n" -le "$ASK_HI" ] && printf '%s' "$n"
 }
 
 # ---- Download / install pre-flight: will it fit on the filesystem it lands on? --------------------
@@ -1237,8 +1490,7 @@ terminal_size_advisory() {
             print_info "Too narrow by $((TERM_NEED_COLS - c)) columns - wide tables will wrap and lose their alignment"
         [ "$r" -lt "$TERM_MIN_ROWS" ] && \
             print_info "Too short by $((TERM_MIN_ROWS - r)) rows - full screens will scroll"
-        print_info "This toolkit asks the terminal to resize itself, but some terminals"
-        print_info "ignore that. Widen the window by hand, then recheck."
+        print_info "This toolkit asks the terminal to resize itself, but some terminals\nignore that. Widen the window by hand, then recheck."
         printf '\n [R] Recheck size   [C] Continue anyway: '
         read -r _tsz_ans
         printf '\n'
@@ -1270,6 +1522,7 @@ _stale_session_sweep() {
     return 0
 }
 _session_cleanup() {
+    _ab_keep_sync 2>/dev/null   # a persistence change this session reaches GL's A/B updater's keep list
     # a firmware update stopped before the flash (Ctrl-C, the page's Stop): its image leaves RAM and its record
     # reads CANCELLED, not STARTED (_fw_end also starts any services stopped for it again)
     if [ -n "${FW_STATE:-}" ] && [ "${FW_FLASHING:-}" != 1 ] && [ "$(_fw_st "$FW_STATE" status)" = started ]; then
@@ -1309,7 +1562,7 @@ terminal_restore() {
 # SKIP the interactive terminal setup, self-installer, self-update and menu - run the
 # requested task from the dispatch block at the very bottom instead.
 case "${1:-}" in
-    --webui-persist-run|--api|--webui-refresh) __GL_HEADLESS=1 ;;
+    --webui-persist-run|--api|--webui-refresh|--health-check) __GL_HEADLESS=1 ;;
 esac
 
 if [ -z "${__GL_HEADLESS:-}" ]; then
@@ -1391,6 +1644,12 @@ wifi_protocol() {
     printf '%s\n' "$wp_info" | grep -q  'VHT Capabilities'            && wp_vht=1
     printf '%s\n' "$wp_info" | grep -q  'HE Iftypes'                  && wp_he=1
     printf '%s\n' "$wp_info" | grep -q  'EHT Iftypes'                 && wp_eht=1
+    _wifi_proto_compose "$wp_band" "$wp_ht" "$wp_vht" "$wp_he" "$wp_eht"
+}
+# The band-aware standards list + generation from the four capability flags (HT VHT HE EHT, 1/0) - shared by
+# wifi_protocol (iw) and wifi_protocol_iwinfo (MediaTek's own driver, which iw can't see)
+_wifi_proto_compose() {
+    local wp_band="$1" wp_ht="$2" wp_vht="$3" wp_he="$4" wp_eht="$5" wp_std wp_gen=""
     case "$wp_band" in
         2.4GHz)
             wp_std="b/g"
@@ -1408,6 +1667,21 @@ wifi_protocol() {
             [ "$wp_eht" = 1 ] && { wp_std="$wp_std/be"; wp_gen="Wi-Fi 7"; } ;;
     esac
     printf '802.11%s|%s' "$wp_std" "$wp_gen"
+}
+# wifi_protocol_iwinfo <iface> <band> - the same answer for a radio iw can't see: MediaTek's own Wi-Fi driver (the Flint 2
+# on 4.9.0: no phy80211, so Protocol read N/A - 2026-12-10). iwinfo still reports the chip's modes as one run of
+# letters - "HW Mode(s): 802.11bgnax", "802.11anacax" - translated to the capability flags: n = HT, ac = VHT, ax = HE,
+# be = EHT (the two-letter ones are taken out before looking for n). IWINFO_OUT = the e2e's stand-in for iwinfo's answer.
+wifi_protocol_iwinfo() {
+    local m ht=0 vht=0 he=0 eht=0
+    m=$( { [ -n "${IWINFO_OUT+x}" ] && printf '%s\n' "$IWINFO_OUT" || iwinfo "$1" info 2>/dev/null; } \
+         | sed -n 's/.*HW Mode(s): *802\.11\([a-z]*\).*/\1/p' | head -n 1)
+    [ -n "$m" ] || { printf 'N/A|'; return; }
+    case "$m" in *be*) eht=1 ;; esac
+    case "$m" in *ax*) he=1 ;; esac
+    case "$m" in *ac*) vht=1 ;; esac
+    case "$(printf '%s' "$m" | sed 's/be//g; s/ax//g; s/ac//g; s/ad//g')" in *n*) ht=1 ;; esac
+    _wifi_proto_compose "$2" "$ht" "$vht" "$he" "$eht"
 }
 
 # Wait for a SINGLE keypress. busybox `read -rsn1` does not put the tty in raw mode on this
@@ -1551,8 +1825,12 @@ show_changelog() {
             }
             print kind "|" prefix line
         }
+        # CHANGELOG.md is hard-wrapped (~100 columns): an item and the indented lines under it are ONE paragraph,
+        # joined before wrapping - wrapping each source line on its own left ragged lines ("one of / GL.iNet")
+        function sp(k,   t) { t = ""; while (k-- > 0) t = t " "; return t }
+        function flush() { if (it != "") emit(ik, ip, it, ipad); it = "" }
         /^## / {
-            seen = 1
+            flush(); seen = 1
             if (behind && !marked && ($2 "") <= (local "")) {
                 print "H| " g "─────────────────────  your version: " local "  ─────────────────────" r
                 print "H|"
@@ -1561,12 +1839,16 @@ show_changelog() {
             print "H| " c $2 r; next
         }
         !seen { next }
-        /^### /  { print "H| " h substr($0, 5) r; next }
-        /^#### / { print "H|   " substr($0, 6); next }
+        /^### /  { flush(); print "H| " h substr($0, 5) r; next }
+        /^#### / { flush(); print "H|   " substr($0, 6); next }
         { gsub(/\*\*/, "") }
-        /^- /    { emit("S", "   - ", substr($0, 3), "     "); next }
-        /^$/     { print "C|"; next }
-        { match($0, /^ */); ind = "   " substr($0, 1, RLENGTH); emit("C", ind, substr($0, RLENGTH + 1), ind) }
+        /^ *- /  { flush(); match($0, /^ */); d = RLENGTH
+                   ik = (d == 0 ? "S" : "C"); ip = "   " sp(d) "- "; ipad = "   " sp(d + 2); ii = d + 2; it = substr($0, d + 3); next }
+        /^$/     { flush(); print "C|"; next }
+        { match($0, /^ */)
+          if (it != "" && RLENGTH == ii) { it = it " " substr($0, RLENGTH + 1); next }
+          flush(); ind = "   " substr($0, 1, RLENGTH); emit("C", ind, substr($0, RLENGTH + 1), ind) }
+        END { flush() }
     ' "$cl_file" > "$cl_rn"
     rm -f "$cl_file"
 
@@ -1724,7 +2006,7 @@ _pg_key() {
 show_paged() {
     local title="$1" exitlbl="${2:-Back}" body rows plines starts pages page start nstart end key i div total
     body=$(mktemp 2>/dev/null || echo "/tmp/.glpage.$$")
-    cat > "$body"
+    _help_for cli > "$body"        # a help text's {web}...{/web} lines are the page's: the menu shows its {cli} ones
     # strip whitespace first: BSD/macOS `wc -l` left-pads its count ("   13"), and the
     # non-numeric guard would then reset a valid total to 0 -> empty body. busybox does not
     # pad, so the fleet was unaffected, but keep it portable for the harness + other shells.
@@ -1837,14 +2119,47 @@ check_self_update() {
 # Run a command in the background with a "<label>... <spinner>" indicator, then
 # finalize the line (label, no spinner) and return the command's exit status.
 # Output is captured to $SPIN_LOG so the caller can inspect it on failure.
+# In a page job (GLU_JOB) the "terminal" is a log file the page reads: every spinner here writes its line only when
+# the text changes, without the turning character (the page shows its own running bar). Ten frames a second piled
+# about 1 KB a second onto one log line - a 2-minute wait was 120 KB the page had to read again on every poll
+# (2026-12-08)
 spin_run() {
     local label="$1"; shift
-    local pid rc c spin='-\|/'
+    local pid rc c spin='-\|/' job="${GLU_JOB:-}" shown=""
     "$@" </dev/null >"$SPIN_LOG" 2>&1 &
     pid=$!
     while kill -0 "$pid" 2>/dev/null; do
-        c=${spin%"${spin#?}"}; spin=${spin#?}$c
-        printf "\r${BOLD}${CYAN}${_S_ACT}${RESET}${CYAN}%s${RESET} %s" "$label" "$c"
+        if [ -n "$job" ]; then
+            [ -z "$shown" ] && printf "\r${BOLD}${CYAN}${_S_ACT}${RESET}${CYAN}%s${RESET}" "$label"; shown=1
+        else
+            c=${spin%"${spin#?}"}; spin=${spin#?}$c
+            printf "\r${BOLD}${CYAN}${_S_ACT}${RESET}${CYAN}%s${RESET} %s" "$label" "$c"
+        fi
+        usleep 100000 2>/dev/null || sleep 1
+    done
+    wait "$pid"; rc=$?
+    printf "\r${BOLD}${CYAN}${_S_ACT}${RESET}${CYAN}%s${RESET}\033[K\n" "$label"
+    return "$rc"
+}
+
+# Like spin_run, but for a wait with a known LIMIT and no known length (another install to finish): the spinner says
+# "length unknown" and the limit counts down beside the label - "(max wait 105s)" - so a long wait never looks hung.
+# The finished line drops the count. Counts DOWN, not up: the giving up at zero is the one certain thing, and how long
+# it could still take is what someone watching wants to know (Vincent 2026-12-07). <max s> <label> <command...>
+spin_wait() {
+    local max="$1" label="$2"; shift 2
+    local pid rc c spin='-\|/' t0 t x job="${GLU_JOB:-}" last=""
+    "$@" </dev/null >"$SPIN_LOG" 2>&1 &
+    pid=$!
+    read -r t0 x < /proc/uptime; t0=${t0%%.*}
+    while kill -0 "$pid" 2>/dev/null; do
+        read -r t x < /proc/uptime; t=$((max - ${t%%.*} + t0)); [ "$t" -lt 0 ] && t=0
+        if [ -n "$job" ]; then      # a page job: the line once a second, as the count changes (see spin_run)
+            [ "$t" != "$last" ] && printf "\r${BOLD}${CYAN}${_S_ACT}${RESET}${CYAN}%s (max wait %ds)${RESET}\033[K" "$label" "$t"; last=$t
+        else
+            c=${spin%"${spin#?}"}; spin=${spin#?}$c
+            printf "\r${BOLD}${CYAN}${_S_ACT}${RESET}${CYAN}%s (max wait %ds)${RESET} %s\033[K" "$label" "$t" "$c"
+        fi
         usleep 100000 2>/dev/null || sleep 1
     done
     wait "$pid"; rc=$?
@@ -1895,6 +2210,9 @@ check_connectivity() {
 # how to recover (it no longer exits the program).
 check_opkg_updated() {
     [ "$opkg_updated" -eq 1 ] && return 0
+    if [ "${1:-}" != --refresh ] && _pkg_lists_fresh; then opkg_updated=1; PKG_LISTS_SKIPPED=1; return 0; fi
+    PKG_LISTS_SKIPPED=0
+    pkg_wait_ui || return 1
     if spin_run "Updating package lists" pkg_update; then
         opkg_updated=1
         rm -f "$SPIN_LOG" 2>/dev/null
@@ -1912,10 +2230,14 @@ check_opkg_updated() {
         rm -f "$SPIN_LOG" 2>/dev/null
         return 1
     fi
+    if grep -qxF "$PKG_BUSY_MSG" "$SPIN_LOG" 2>/dev/null; then   # another install started meanwhile and outlasted the wait
+        PKG_BUSY_HIT=1; print_warning "$PKG_BUSY_MSG"; rm -f "$SPIN_LOG" 2>/dev/null; return 1
+    fi
     print_error "Package index update failed"
     check_connectivity
-    print_info "Collected errors:"
-    tail -n 20 "$SPIN_LOG" 2>/dev/null | grep -E '^(\*|\*\*\*|Collected errors:|wget returned)' | sed 's/^/  /'
+    # the manager's own error lines: opkg's "Collected errors:" block, apk's ERROR / WARNING lines
+    local errs; errs=$(tail -n 20 "$SPIN_LOG" 2>/dev/null | grep -E '^(\*|\*\*\*|wget returned|ERROR:|WARNING:)' | grep -v '^Collected errors:')
+    [ -n "$errs" ] && { print_info "Collected errors:"; printf '%s\n' "$errs" | sed 's/^/  /'; }
     printf "\n"
     rm -f "$SPIN_LOG" 2>/dev/null
     return 1
@@ -2039,11 +2361,24 @@ pkg_install_kb() {   # <pkg>
 install_package() {
     local pkg="$1" name="${2:-$1}" kb
     pkg_is_installed "$pkg" && return 0
-    check_opkg_updated || return 1
+    # no feed to install from (offline, a broken index): a package built into the firmware comes back from it
+    check_opkg_updated || { _pkg_from_rom "$pkg" "$name"; return; }
+    # built into the firmware and not in the feed (iperf3 on a Beryl 7 with 4.11): straight from the image - the feed
+    # was tried twice first (an install, a list refresh, another install: ~30 s on MIPS), only to fail. Only when every
+    # feed's list is there (a missing one could be the one that has it)
+    local rc
+    if _pkg_in_rom "$pkg" && _pkg_feeds_complete && ! _pkg_in_feed "$pkg"; then
+        _pkg_from_rom "$pkg" "$name"; rc=$?; [ "$rc" = 1 ] || return $((rc != 0))
+    fi
     # packages live on the overlay (the download itself goes to /tmp and is removed)
     kb=$(pkg_install_kb "$pkg")
     [ "$kb" -gt 0 ] && { space_preflight / 0 "$kb" "$name" || return 1; }
+    pkg_wait_ui || return 1
     spin_run "Installing $name" pkg_install "$pkg"
+    # the lists were reused (under 3 days old) and the install failed: a feed may have moved on since - refresh, retry once
+    if ! pkg_is_installed "$pkg" && [ "${PKG_LISTS_SKIPPED:-0}" = 1 ]; then
+        opkg_updated=0; check_opkg_updated --refresh && spin_run "Installing $name" pkg_install "$pkg"
+    fi
     if pkg_is_installed "$pkg"; then
         print_success "Installed: $name"
         rm -f "$SPIN_LOG" 2>/dev/null
@@ -2051,7 +2386,13 @@ install_package() {
     fi
     # Surface the actual opkg/apk error (was discarded with the log before this) so the user
     # sees WHY - no MIPS build, a missing dependency, ENOSPC, a feed error - not just "failed".
-    fail_report "Failed to install $name" "$(tail -n 5 "$SPIN_LOG" 2>/dev/null)"
+    if grep -qxF "$PKG_BUSY_MSG" "$SPIN_LOG" 2>/dev/null; then PKG_BUSY_HIT=1; print_warning "$PKG_BUSY_MSG"; rm -f "$SPIN_LOG" 2>/dev/null; return 1; fi
+    # the feed doesn't carry it (or failed): built into the firmware -> from the image instead
+    local err; err=$(tail -n 5 "$SPIN_LOG" 2>/dev/null)
+    _pkg_from_rom "$pkg" "$name"; rc=$?
+    [ "$rc" = 0 ] && return 0
+    [ "$rc" = 2 ] && return 1   # it said why itself
+    fail_report "Failed to install $name" "$err"
     check_connectivity
     rm -f "$SPIN_LOG" 2>/dev/null
     return 1
@@ -2279,15 +2620,17 @@ _mem_bucket() {
 }
 
 get_mem_stats() {
-    local t=0 a=0 f=0
+    local t=0 a=0 f=0 bc=0
     if [ -f /proc/meminfo ]; then
+        # Buff/Cache is what `free` shows: Buffers + Cached + SReclaimable (kB). Available - Free went negative
+        # when the kernel's reserve outweighs the cache (Beryl OG read -5 MB, 2026-12-09)
         while read -r label value unit; do
             case "$label" in
                 MemTotal:)     t=$((value / 1024)) ;;
                 MemAvailable:) a=$((value / 1024)) ;;
                 MemFree:)      f=$((value / 1024)) ;;
+                Buffers:|Cached:|SReclaimable:) bc=$((bc + value)) ;;
             esac
-            [ "$t" -gt 0 ] && [ "$a" -gt 0 ] && [ "$f" -gt 0 ] && break
         done < /proc/meminfo
     fi
     mem_rounded=$(_mem_bucket "$t")
@@ -2295,7 +2638,7 @@ get_mem_stats() {
     mem_avail=$a
     mem_free=$f
     mem_used=$((t - a))
-    mem_buffcache=$((a - f))
+    mem_buffcache=$((bc / 1024))
     local p_scaled=0
     if [ "$t" -gt 0 ]; then
         p_scaled=$(( (mem_used * 1000) / t ))
@@ -2550,9 +2893,15 @@ hwnet_grp_meta() {                      # grp label uplink -> record group once 
     _us=""; [ -n "$3" ] && _us=$(hwnet_spd "$(cat "/sys/class/net/$3/speed" 2>/dev/null)")
     printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$_us" >> "$NG"
 }
+# A WAN port bridged into the LAN carries no WAN: GL's Access Point mode and a mesh node put it there (the main router's
+# cable) - its role is LAN then (Vincent 2026-11-20). <role> <netdev> -> the role to show
+_hwnet_bridged_role() {
+    case "$1" in WAN*) [ -n "$_HWBR" ] && [ -e "${HWNET_NET:-/sys/class/net}/$_HWBR/brif/$2" ] && { echo LAN; return; } ;; esac
+    echo "$1"
+}
 hwnet_collect() {
     NT="/tmp/.glnet-net.$$"; NG="$NT.g"; TAB=$(printf '\t'); SRC=""
-    : > "$NT"; : > "$NG"
+    : > "$NT"; : > "$NG"; _HWBR=$(hwnet_bridge)
     if [ -f /etc/config/eth_ports_config_map ]; then
         SRC="GL port map"
         for _s in $(uci -q show eth_ports_config_map 2>/dev/null | sed -n 's/^eth_ports_config_map\.\([^.=]*\)=port$/\1/p'); do
@@ -2578,6 +2927,7 @@ hwnet_collect() {
                 *)   rs="nd:$prt"; mapsto="$prt"; grp="direct"; hwnet_grp_meta direct "Direct SoC" "" ;;
             esac
             [ "$role" = WAN ] && { _wr=$(hwnet_wan_role "$mapsto"); [ -n "$_wr" ] && role=$_wr; }
+            role=$(_hwnet_bridged_role "$role" "$mapsto")
             printf '%s\t%s\t%s\t%s\t%s\n' "$grp" "$silk" "$role" "$rs" "$mapsto" >> "$NT"
         done
     elif [ -n "$(swconfig list 2>/dev/null)" ] && uci -q show network 2>/dev/null | grep -q '=switch_vlan$'; then
@@ -2593,7 +2943,7 @@ hwnet_collect() {
             case "$_wd" in br-*|@*) continue ;; esac
             [ -e "/sys/class/net/$_wd" ] || continue
             hwnet_grp_meta wan "WAN" ""
-            printf 'wan\t%s\t%s\tnd:%s\t%s\n' "$_wl" "$_wl" "$_wd" "$_wd" >> "$NT"
+            printf 'wan\t%s\t%s\tnd:%s\t%s\n' "$_wl" "$(_hwnet_bridged_role "$_wl" "$_wd")" "$_wd" "$_wd" >> "$NT"
         done < "$NT.w"; rm -f "$NT.w"
         # LAN: untagged port numbers in a *lan* switch_vlan are real ports; the "Nt"
         # tag is the CPU/uplink (== the switch's cpu port), excluded. The owning switch
@@ -2655,7 +3005,7 @@ hwnet_collect() {
                     esac ;;
                 esac ;;
             esac
-            printf 'soc\t%s\t%s\tnd:%s\t%s\n' "$silk" "$role" "$_n" "$_n" >> "$NT"
+            printf 'soc\t%s\t%s\tnd:%s\t%s\n' "$silk" "$(_hwnet_bridged_role "$role" "$_n")" "$_n" "$_n" >> "$NT"
         done
     fi
 }
@@ -2663,21 +3013,28 @@ hwnet_collect() {
 # (WAN, WAN2, ...: its address, or "-"), Tethering when a phone / USB adapter is plugged in, then the LAN bridge.
 # With more than one internet connection listed, the one carrying the default route says "active".
 hwnet_addr_rows() {
-    local def r i d ip n=0 rows="" st
+    local def r i d ip n=0 rows="" st gw
     def=$(ip -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i=="dev"){print $(i+1);exit}}')
-    hwnet_wan_ifaces > "${TMPDIR:-/tmp}/.hwaddr.$$"
-    while read -r r i; do d=$(hwnet_if_dev "$i"); [ -n "$d" ] && [ -e "/sys/class/net/$d" ] || continue
-        case " $rows " in *"|$d|"*) continue ;; esac        # wan2 and secondwan naming the same device: list it once
-        ip=$(ip -4 -o addr show "$d" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)
-        rows="$rows
+    # an access point / mesh node has no WAN: its LAN reaches the internet through the main router - say that instead
+    if rhc_lan_uplink; then
+        gw=$(ip -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++)if($i=="via"){print $(i+1);exit}}')
+        rows="
+Main router|$def|${gw:--}"; n=1
+    else
+        hwnet_wan_ifaces > "${TMPDIR:-/tmp}/.hwaddr.$$"
+        while read -r r i; do d=$(hwnet_if_dev "$i"); [ -n "$d" ] && [ -e "/sys/class/net/$d" ] || continue
+            case " $rows " in *"|$d|"*) continue ;; esac        # wan2 and secondwan naming the same device: list it once
+            ip=$(ip -4 -o addr show "$d" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)
+            rows="$rows
 $r address|$d|${ip:--}"; n=$((n+1))
-    done < "${TMPDIR:-/tmp}/.hwaddr.$$"
-    rm -f "${TMPDIR:-/tmp}/.hwaddr.$$"
-    # the WAN line(s) normally come from the routing table even when uci names no WAN device (a few GL models)
-    if [ "$n" = 0 ] && [ -n "$def" ]; then
-        ip=$(ip -4 -o addr show "$def" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)
-        [ -n "$ip" ] && { rows="
+        done < "${TMPDIR:-/tmp}/.hwaddr.$$"
+        rm -f "${TMPDIR:-/tmp}/.hwaddr.$$"
+        # the WAN line(s) normally come from the routing table even when uci names no WAN device (a few GL models)
+        if [ "$n" = 0 ] && [ -n "$def" ]; then
+            ip=$(ip -4 -o addr show "$def" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)
+            [ -n "$ip" ] && { rows="
 WAN address|$def|$ip"; n=1; }
+        fi
     fi
     d=$(hwnet_if_dev tethering)
     if [ -n "$d" ] && [ -e "/sys/class/net/$d" ]; then
@@ -2762,7 +3119,9 @@ HELPEOF
    Every physical port, grouped by the chip it hangs off.
 
      Role     WAN or LAN - a WAN/LAN port shows its current job.
-              WAN2 = the second WAN (GL's "secondwan").
+              WAN2 = the second WAN (GL's "secondwan"). In Access
+              Point mode or on a mesh node the WAN port is LAN: it
+              joins the main router's network.
      Link     the speed it negotiated ( - when down ).
      Maps to  the Linux interface it appears as (as in ifconfig).
               Switch ports share one VLAN netdev; DSA ports each get
@@ -2772,6 +3131,8 @@ HELPEOF
               switch among themselves at full speed.
      WAN address  one line per WAN; with more than one internet
               connection, "active" marks the one in use.
+     Main router  an access point or mesh node has no WAN: the
+              address of the router it reaches the internet through.
      Tethering    a phone or USB adapter sharing its connection - not
               a port on the router, so it isn't in the table.
 {cli}
@@ -2806,13 +3167,17 @@ HELPEOF
 {/web}
    Device model, CPU, memory, storage and uptime. This page refreshes
    live once a second.
+   Model is GL.iNet's model with its everyday name, e.g. GL-MT3000 (Beryl AX).
+   Firmware older than 4.10 doesn't include the names: the toolkit asks
+   GL.iNet's product list once (until the router restarts).
 {cli}
    Press * to reveal or hide the serial and MAC.
 
  On the Hardware Info screen: [P]/[N] or [1-4] change pages, [0] exits.
 {/cli}
 {web}
-   Reveal shows the full MAC, serial and device ID; Hide masks them again.
+   The eye at the card's top right shows the full MAC, serial and device ID;
+   the crossed eye masks them again.
 {/web}
 HELPEOF
         ;;
@@ -2833,6 +3198,8 @@ hw_collect_static() {
     if command -v uci >/dev/null 2>&1; then
         hostname=$(uci get system.@system[0].hostname 2>/dev/null)
     fi
+    model_label=$(gl_model_label </dev/null)
+    [ -n "$model_label" ] || model_label=$hostname
 
     if [ -f /proc/gl-hw-info/device_mac ]; then
         mac=$(cat /proc/gl-hw-info/device_mac 2>/dev/null)
@@ -2969,8 +3336,42 @@ hw_crypto_rows() {
 
 # Wi-Fi radios, one "radio|iface|band|wgen|proto|htmode|mimo|channel" line each (UCI is the source of truth
 # for the radio list; the channel is the live one from iwinfo when it answers)
+# GL's 4.11 firmware defines a HaLow radio (halow0, type morse, SSID GL-Dongle-...-S1G) on routers that only support
+# GL's USB HaLow dongle - Beryl 7, Flint 2, MT3000 (2026-12-10). It's there only when the dongle is: its interface
+# exists, or a phy runs on the morse driver. WIFI_SYS = the e2e's stand-in for /sys/class.
+_halow_present() {   # <ifname>
+    local p
+    [ -n "$1" ] && [ -e "${WIFI_SYS:-/sys/class}/net/$1" ] && return 0
+    for p in "${WIFI_SYS:-/sys/class}"/ieee80211/*; do
+        case "$(basename "$(readlink "$p/device/driver" 2>/dev/null)" 2>/dev/null)" in *morse*) return 0 ;; esac
+    done
+    return 1
+}
+# The phy (wiphy) behind a radio. Through its interface while one is up; with every SSID on the radio off there is
+# none (MT3000 2026-12-09, Flint 2 op25 - Protocol and MIMO read N/A), so the radio's uci path is matched to a phy's
+# device instead, and of the phys on that device the one carrying the radio's band is taken (iw: Band 1 = 2.4 GHz,
+# 2 = 5 GHz, 4 = 6 GHz). With no band to go by, "+N" on the path is the Nth phy on the device. WIFI_SYS = the e2e's
+# stand-in for /sys/class.
+_wifi_radio_phy() {   # <radio> <ifname> <uci band: 2g|5g|6g>
+    local s="${WIFI_SYS:-/sys/class}" p path dev b phys="" n=0
+    if [ -n "$2" ]; then p=$(cat "$s/net/$2/phy80211/name" 2>/dev/null); [ -n "$p" ] && { echo "$p"; return 0; }; fi
+    path=$(uci -q get "wireless.$1.path"); [ -n "$path" ] || return 1
+    for p in "$s"/ieee80211/*; do
+        [ -e "$p" ] || continue
+        dev=$(readlink -f "$p/device" 2>/dev/null)
+        case "$dev" in */"${path%+*}") phys="$phys ${p##*/}"; n=$((n + 1)) ;; esac
+    done
+    [ "$n" -gt 0 ] || return 1
+    [ "$n" = 1 ] && { echo $phys; return 0; }
+    case "$3" in 2g) b=1 ;; 5g) b=2 ;; 6g) b=4 ;; *) b="" ;; esac
+    if [ -n "$b" ] && command -v iw >/dev/null 2>&1; then
+        for p in $phys; do iw phy "$p" info 2>/dev/null | grep -q "^[[:space:]]*Band $b:" && { echo "$p"; return 0; }; done
+    fi
+    n=0; case "$path" in *+*) n=${path##*+} ;; esac
+    p=$(echo $phys | cut -d' ' -f$((n + 1))); [ -n "$p" ] && echo "$p"
+}
 hw_wireless_rows() {
-    local radio iface iface_sec htmode band current_chan mimo phy ant tx rx txn rxn proto wgen wphy wp
+    local radio iface iface_sec htmode band current_chan mimo phy ant avail tx rx txn rxn proto wgen wp _bw
     for radio in $(uci show wireless | grep "=wifi-device" | cut -d. -f2 | cut -d= -f1); do
         
         # 1. Configuration from UCI
@@ -2986,6 +3387,9 @@ hw_wireless_rows() {
             fi
         done
 
+        # a HaLow radio without its USB dongle plugged in isn't hardware on this router - not listed
+        [ "$(uci -q get wireless.${radio}.type)" = morse ] && ! _halow_present "$iface" && continue
+
         # 3. Real-time Channel Extraction (The Fix)
         current_chan="N/A"
         if [ -n "$iface" ] && command -v iwinfo >/dev/null 2>&1; then
@@ -2998,20 +3402,25 @@ hw_wireless_rows() {
             current_chan=$(uci -q get wireless.${radio}.channel)
         fi
 
-        # 4. MIMO from the driver's *configured* antenna chainmask
-        #    (popcount of TX/RX): 0x3=2x2, 0x7=3x3, 0xf=4x4. This is
-        #    the operating config, not the chip's max ("Available").
+        # 4. MIMO = the antenna count of the SMALLER of the two masks iw reports, per direction
+        #    (popcount: 0x3=2x2, 0x7=3x3, 0xf=4x4). Neither mask alone is right on every chip:
+        #    "Configured" is a chain-position bitmap on MediaTek dual-band chips (MT3000 5 GHz
+        #    0x1c = 3 bits, really 2x2) and "Available" is the chip's maximum on the mt7990
+        #    driver (Flint 4 0xf, really 2x2/3x3). A missing or zero mask doesn't count.
         #    N/A when the driver can't report it.
+        #    The phy comes from the interface, or from the radio itself when all its SSIDs are off.
         mimo="N/A"
-        if [ -n "$iface" ] && command -v iw >/dev/null 2>&1; then
-            phy=$(cat "/sys/class/net/$iface/phy80211/name" 2>/dev/null)
-            if [ -n "$phy" ]; then
-                ant=$(iw phy "$phy" info 2>/dev/null | grep -i 'Configured Antennas')
-                tx=$(printf '%s' "$ant" | sed -n 's/.*TX \(0x[0-9a-fA-F]*\).*/\1/p')
-                rx=$(printf '%s' "$ant" | sed -n 's/.*RX \(0x[0-9a-fA-F]*\).*/\1/p')
-                txn=$(popcount_hex "$tx"); rxn=$(popcount_hex "$rx")
-                [ "$txn" -gt 0 ] && [ "$rxn" -gt 0 ] && mimo="${txn}x${rxn}"
-            fi
+        phy=$(_wifi_radio_phy "$radio" "$iface" "$band")
+        if [ -n "$phy" ] && command -v iw >/dev/null 2>&1; then
+            avail=$(iw phy "$phy" info 2>/dev/null | grep -i 'Antennas:')
+            ant=$(printf '%s\n' "$avail" | grep -i 'Configured'); avail=$(printf '%s\n' "$avail" | grep -i 'Available')
+            txn=$(popcount_hex "$(printf '%s' "$ant" | sed -n 's/.*TX \(0x[0-9a-fA-F]*\).*/\1/p')")
+            rxn=$(popcount_hex "$(printf '%s' "$ant" | sed -n 's/.*RX \(0x[0-9a-fA-F]*\).*/\1/p')")
+            tx=$(popcount_hex "$(printf '%s' "$avail" | sed -n 's/.*TX \(0x[0-9a-fA-F]*\).*/\1/p')")
+            rx=$(popcount_hex "$(printf '%s' "$avail" | sed -n 's/.*RX \(0x[0-9a-fA-F]*\).*/\1/p')")
+            [ "$tx" -gt 0 ] && [ "$tx" -lt "$txn" ] && txn=$tx
+            [ "$rx" -gt 0 ] && [ "$rx" -lt "$rxn" ] && rxn=$rx
+            [ "$txn" -gt 0 ] && [ "$rxn" -gt 0 ] && mimo="${txn}x${rxn}"
         fi
 
         # 5. Band Display
@@ -3019,20 +3428,29 @@ hw_wireless_rows() {
             2g) band="2.4GHz" ;;
             5g) band="5GHz" ;;
             6g) band="6GHz" ;;
+            s1g) band="Sub-1 GHz" ;;   # Wi-Fi HaLow (802.11ah): 902-928 MHz in the US, 863-868 MHz in Europe
         esac
 
         # 6. Supported standards + Wi-Fi generation (band-aware chip
         #    capability). The generation rides the Band line in parens;
         #    the 802.11 letters get their own Protocol line below it.
         proto="N/A"; wgen=""
-        if [ -n "$iface" ] && command -v iw >/dev/null 2>&1; then
-            wphy=$(cat "/sys/class/net/$iface/phy80211/name" 2>/dev/null)
-            if [ -n "$wphy" ]; then
-                wp=$(wifi_protocol "$wphy" "$band")
-                proto=${wp%|*}; wgen=${wp#*|}
-            fi
+        if [ -n "$phy" ] && command -v iw >/dev/null 2>&1; then
+            wp=$(wifi_protocol "$phy" "$band")
+            proto=${wp%|*}; wgen=${wp#*|}
+        fi
+        # no phy for iw (MediaTek's own driver): iwinfo's mode letters, the same band-aware answer
+        if [ "$proto" = "N/A" ] && [ -n "$iface" ] && command -v iwinfo >/dev/null 2>&1; then
+            wp=$(wifi_protocol_iwinfo "$iface" "$band"); proto=${wp%|*}; wgen=${wp#*|}
         fi
 
+        # HaLow: iw doesn't describe it, so take the standard and channel width from its UCI settings
+        if [ "$band" = "Sub-1 GHz" ]; then
+            wgen="Wi-Fi HaLow"; proto="802.11ah"
+            _bw=$(uci -q get "wireless.${radio}.s1g_chanbw"); [ -n "$_bw" ] && htmode="$_bw MHz"
+        fi
+        # an interface named in the config but not there now (every SSID on the radio off) reads "wlan0 (off)"
+        [ -n "$iface" ] && [ ! -e "${WIFI_SYS:-/sys/class}/net/$iface" ] && iface="$iface (off)"
         printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$radio" "${iface:-N/A}" "$band" "$wgen" "$proto" "${htmode:-N/A}" "$mimo" "${current_chan:-Auto}"
     done
 }
@@ -3087,6 +3505,173 @@ hw_live_json() {   # [fs] - add filesystem usage (asked every 10 s, like the men
     printf '}\n'
 }
 
+# Hardware Information's pieces: a page's body and the footer (the title + divider are drawn by show_hardware_info). Page 1 refreshes every second, so it is
+# built whole in memory and written over the old frame in one go (_hw_paint) - clearing first and drawing line by line
+# left the screen half empty for a moment on every refresh (the flicker, back since 2026-03-12)
+_hw_body() {   # <page>
+    page=$1
+    case $page in
+        1)  
+            printf " %b%bPage 1 of $total_pages: System Overview%b\n\n" "${BOLD}" "${CYAN}" "${RESET}"
+            
+            if [ "$reveal_ids" -eq 1 ]; then
+                reveal_label="${YELLOW}[*] Hide${RESET}"; mac_disp="$mac"; sn_disp="$sn"
+            else
+                reveal_label="${YELLOW}[*] Reveal${RESET}"; mac_disp=$(mask_mac "$mac"); sn_disp=$(mask_keep_tail "$sn")
+            fi
+            printf " %b%-42s%b%b\n" "${CYAN}" "System Information:" "${RESET}" "$reveal_label"
+
+            # GL-<MODEL> (common name) - the longest is 27 characters: 30 leaves a 3-space gap.
+            # Every right-hand column on this page (CPU, Memory) starts at the same column (43) - Vincent 2026-11-19
+            [ -n "$model_label" ] && printf "   Model:    %b%-30s%b" "${BLUE}" "$model_label" "${RESET}"
+            [ -n "$mac" ] && printf "Device MAC: %b%s%b" "${BLUE}" "$mac_disp" "${RESET}"
+            printf "\n"
+
+            if [ -f /etc/glversion ]; then
+                firmware=$(cat /etc/glversion 2>/dev/null)
+                [ -n "$firmware" ] && printf "   Firmware: %b%-30s%b" "${BLUE}" "$firmware" "${RESET}"
+            fi
+
+            [ -n "$sn" ] && printf "Device SN:  %b%s%b" "${BLUE}" "$sn_disp" "${RESET}"
+            printf "\n"
+
+            if [ -f /proc/uptime ]; then
+                # Pad the WHOLE value to the left column's width (like Model/Firmware): padding
+                # only the time let a 2-digit day count push Device ID one column right.
+                printf "   Uptime:   %b%-30s%b" "${BLUE}" "$(hw_uptime_text)" "${RESET}"
+            else
+                printf "   Uptime:   %b%-30s%b" "${YELLOW}" "UNKNOWN" "${RESET}"
+            fi
+
+            ddns_disp="$ddns"; [ "$reveal_ids" -ne 1 ] && ddns_disp=$(mask_keep_tail "$ddns")
+            [ ! -z "$ddns" ] && printf "Device ID:  %b%s%b" "${BLUE}" "$ddns_disp" "${RESET}"
+            
+            printf "\n\n"
+            printf " %b\n" "${CYAN}CPU:${RESET}"
+            printf "   Vendor/Model:    %b%s%b\n" "${BLUE}" "$cpu_vendor_model" "${RESET}"
+            [ -n "$cpu_cores" ] && printf "   Cores:           %b%-20s%b" "${BLUE}" "$cpu_cores" "${RESET}"
+            [ -n "$cpu_freq" ] && printf "   Frequency:  %b%.0f MHz%b" "${BLUE}" "$cpu_freq" "${RESET}"
+            printf "\n"
+            
+            cpu_temp=$(hw_temp_text)
+            # %-Ns pads by BYTES and "°" is 2 bytes in 1 column - one more byte of field keeps Fan Speed at column 43
+            case "$cpu_temp" in *°*) _tw=21 ;; *) _tw=20 ;; esac
+            if [ "$cpu_temp" = UNKNOWN ]; then
+                printf "   CPU Temperature: %b%-20s%b\033[K" "${YELLOW}" "UNKNOWN" "${RESET}"
+            else
+                printf "   CPU Temperature: %b%-${_tw}s%b\033[K" "${BLUE}" "$cpu_temp" "${RESET}"
+            fi
+            
+            fan_speed=$(hw_fan_text)
+            [ -n "$fan_speed" ] && printf "   Fan Speed:  %b%s%b\033[K" "${BLUE}" "$fan_speed" "${RESET}"
+            printf "\n"
+
+            # CPU usage: worked out before the frame (_hw_cpu_usage) - the frame is drawn in a subshell
+            [ -n "$cpu_percentage" ] && printf "   CPU Usage:       %b%-5s%b %-14s" "${BLUE}" "$cpu_percentage%" "${RESET}" ""
+            
+            cpu_load=$(hw_load_text)
+            [ -n "$cpu_load" ] && printf "   Load Avg:   %b%s%b\033[K" "${BLUE}" "$cpu_load" "${RESET}"
+            printf "\n\n"
+
+            printf " %b\n" "${CYAN}Memory:${RESET}"
+            
+            get_mem_stats
+            mem_display=$(
+            printf "   Soldered RAM:    %b%-9s %-10s%b" "${BLUE}" "$mem_rounded MB" "" "${RESET}"
+            printf "   Free RAM:   %b%s%b\n" "${BLUE}" "$mem_free MB" "${RESET}"
+            printf "   Total Usable:    %b%-9s %-10s%b" "${BLUE}" "$mem_total MB" "" "${RESET}"
+            printf "   Used RAM:   %b%d MB (%d.%d%%)%b\n" "${BLUE}" "$mem_used" "$mem_p_whole" "$mem_p_decimal" "${RESET}"
+            printf "   Available RAM:   %b%-9s %-10s%b" "${BLUE}" "$mem_avail MB" "" "${RESET}"
+            printf "   Buff/Cache: %b%s MB%b\033[K\n" "${BLUE}" "$mem_buffcache" "${RESET}"
+            )
+            printf "%b\n" "$mem_display\n"
+
+            printf " %b\n" "${CYAN}Storage:${RESET}"
+            printf "$storage_info\n"
+            
+            printf "\n %b\n" "${CYAN}Filesystem Usage:${RESET}"
+            printf "%b\n" "$fsall"
+            ;;
+            
+        2)
+            printf " %b%bPage 2 of $total_pages: Hardware Crypto Acceleration%b\n\n" "${BOLD}" "${CYAN}" "${RESET}"
+            
+            # the rows come from hw_crypto_rows - the Admin Panel page shows the same ones
+            hw_crypto_rows > "/tmp/.glhw.$$"
+            [ -n "$cpu_features" ] && printf " %bCPU Features:%b %s\n\n" "${CYAN}" "${RESET}" "${cpu_features% }"
+            _hsec=""
+            while IFS='|' read -r _sec _lbl _val _tone; do
+                if [ "$_sec" != "$_hsec" ]; then
+                    [ -n "$_hsec" ] && printf "\n"
+                    printf " %b\n" "${CYAN}${_sec}:${RESET}"; _hsec=$_sec
+                fi
+                printf "   %-43s%b%s%b\n" "$_lbl:" "$(_tone_color "$_tone")" "$_val" "${RESET}"
+            done < "/tmp/.glhw.$$"
+            rm -f "/tmp/.glhw.$$"
+            ;;
+            
+        3)
+            printf " %b%bPage 3 of $total_pages: Network Interfaces%b\n\n" "${BOLD}" "${CYAN}" "${RESET}"
+            hwnet_collect </dev/null
+            hwnet_render </dev/null
+            ;;
+        4)
+            printf " %b%bPage 4 of $total_pages: Wireless Interfaces%b\n\n" "${BOLD}" "${CYAN}" "${RESET}"
+            
+            radio_count=0
+            hw_wireless_rows > "/tmp/.glhw.$$"
+            while IFS='|' read -r radio iface band wgen proto htmode mimo current_chan; do
+                radio_count=$((radio_count + 1))
+                printf " %bRadio %d:%b %s\n" "${CYAN}" "$radio_count" "${RESET}" "$radio"
+                case "$iface" in *" (off)") printf "   Interface: %b%s%b\n" "${GREY}" "$iface" "${RESET}" ;;   # inactive = grey
+                    *) printf "   Interface: %b%s%b\n" "${BLUE}" "$iface" "${RESET}" ;; esac
+                if [ -n "$wgen" ]; then
+                    printf "   Band:      %b%s  (%s)%b\n" "${BLUE}" "$band" "$wgen" "${RESET}"   # Wi-Fi generation is a fact -> follows its value
+                else
+                    printf "   Band:      %b%s%b\n" "${BLUE}" "$band" "${RESET}"
+                fi
+                printf "   Protocol:  %b%s%b\n" "${BLUE}" "$proto" "${RESET}"
+                printf "   HT Mode:   %b%s%b\n" "${BLUE}" "$htmode" "${RESET}"
+                printf "   MIMO:      %b%s%b\n" "${BLUE}" "$mimo" "${RESET}"
+                printf "   Channel:   %b%s%b\n" "${BLUE}" "$current_chan" "${RESET}"
+                printf "\n"
+            done < "/tmp/.glhw.$$"
+            rm -f "/tmp/.glhw.$$"
+            ;;
+    esac
+}
+_hw_footer() {
+    printf " %s\n" "$hw_div"
+    printf " [P] Previous   "
+    i=1
+    while [ $i -le $total_pages ]; do
+        if [ $i -eq $page ]; then
+            printf "%b[%d]%b " "${BOLD}" "$i" "${RESET}"
+        else
+            printf "%b[%d]%b " "${GREY}" "$i" "${RESET}"
+        fi
+        i=$((i + 1))
+    done
+    printf "  [N] Next   [0] Main Menu   [?] Help  "
+}
+_hw_cpu_usage() {   # CPU usage = the change between two readings (the page computes it the same way); keeps prev_*
+    set -- $(hw_cpu_counters); total=$1; idle=$2
+    diff_total=$((total - prev_total))
+    diff_idle=$((idle - prev_idle))
+    if [ "$diff_total" -gt 0 ]; then
+        cpu_percentage=$(( (diff_total - diff_idle) * 100 / diff_total ))
+    fi
+    prev_total=$total
+    prev_idle=$idle
+}
+_hw_divider() {   # the divider is as wide as the widest line (a long mount path on Filesystem Usage), never under 78
+    local w; w=$(printf '%s\n' "$fsall" | awk '{ if (length($0) - 1 > m) m = length($0) - 1 } END { print m + 0 }')
+    [ "$w" -ge 78 ] 2>/dev/null || w=78
+    hw_div=$(awk -v n="$w" 'BEGIN { for (i = 0; i < n; i++) printf "─" }')
+}
+_hw_paint() {   # <frame> -> home, then each line over the old one (cleared to its end), then the rest of the screen cleared
+    printf '\033[H%s\033[J' "$(printf '%s\n' "$1" | awk -v e="$(printf '\033')" '{ printf "%s%s%s[K", (NR > 1 ? "\n" : ""), $0, e }')"
+}
 show_hardware_info() {
     page=1
     reveal_ids=0
@@ -3095,173 +3680,30 @@ show_hardware_info() {
     
     clear
     hash -r
-    if ! command -v lscpu >/dev/null 2>&1; then
+    if ! command -v lscpu >/dev/null 2>&1 || gl_model_name_needs_net; then
         print_centered_header "Hardware Information"
-        install_package lscpu "lscpu (enhanced CPU info)"
+        command -v lscpu >/dev/null 2>&1 || install_package lscpu "lscpu (enhanced CPU info)"
+        # firmware before 4.10 has no model-name file: GL's product list names the model (a few seconds at most)
+        gl_model_name_needs_net && spin_run "Looking up the model name" _gl_products_fetch
         clear
     fi
 
     hw_collect_static
 
-    refresh_counter=0
+    refresh_counter=0   # page 1 comes first: its first refresh reads the filesystems and sizes the divider
 
     while true; do
-        if [ "$page" -eq 1 ]; then 
-            printf '\033[H\033[J'
+        if [ "$page" -eq 1 ]; then
             printf '\033[?25l'
             if [ $((refresh_counter % 10)) -eq 0 ]; then
-                fsall=$(hw_fs_rows | sed 's/^/   /')   # every 10th refresh, like the page
+                fsall=$(hw_fs_rows | sed 's/^/   /'); _hw_divider   # every 10th refresh, like the page
             fi
-            else 
-                clear
+            _hw_cpu_usage
+            _hw_paint "$(print_centered_header "Hardware Information"; printf " %s\n" "$hw_div"; _hw_body 1; _hw_footer)"
+        else
+            clear
+            print_centered_header "Hardware Information"; printf " %s\n" "$hw_div"; _hw_body "$page"; _hw_footer
         fi
-        print_centered_header "Hardware Information"
-        printf " ──────────────────────────────────────────────────────────────────────────────\n"
-        case $page in
-            1)  
-                printf " %b%bPage 1 of $total_pages: System Overview%b\n\n" "${BOLD}" "${CYAN}" "${RESET}"
-                
-                if [ "$reveal_ids" -eq 1 ]; then
-                    reveal_label="${YELLOW}[*] Hide${RESET}"; mac_disp="$mac"; sn_disp="$sn"
-                else
-                    reveal_label="${YELLOW}[*] Reveal${RESET}"; mac_disp=$(mask_mac "$mac"); sn_disp=$(mask_keep_tail "$sn")
-                fi
-                printf " %b%-38s%b%b\n" "${CYAN}" "System Information:" "${RESET}" "$reveal_label"
-
-                [ -n "$hostname" ] && printf "   Model:    %b%-26s%b" "${BLUE}" "$hostname" "${RESET}"
-                [ -n "$mac" ] && printf "Device MAC: %b%s%b" "${BLUE}" "$mac_disp" "${RESET}"
-                printf "\n"
-
-                if [ -f /etc/glversion ]; then
-                    firmware=$(cat /etc/glversion 2>/dev/null)
-                    [ -n "$firmware" ] && printf "   Firmware: %b%-26s%b" "${BLUE}" "$firmware" "${RESET}"
-                fi
-
-                [ -n "$sn" ] && printf "Device SN:  %b%s%b" "${BLUE}" "$sn_disp" "${RESET}"
-                printf "\n"
-
-                if [ -f /proc/uptime ]; then
-                    # Pad the WHOLE value to the left column's width (like Model/Firmware): padding
-                    # only the time let a 2-digit day count push Device ID one column right.
-                    printf "   Uptime:   %b%-26s%b" "${BLUE}" "$(hw_uptime_text)" "${RESET}"
-                else
-                    printf "   Uptime:   %b%-26s%b" "${YELLOW}" "UNKNOWN" "${RESET}"
-                fi
-
-                ddns_disp="$ddns"; [ "$reveal_ids" -ne 1 ] && ddns_disp=$(mask_keep_tail "$ddns")
-                [ ! -z "$ddns" ] && printf "Device ID:  %b%s%b" "${BLUE}" "$ddns_disp" "${RESET}"
-                
-                printf "\n\n"
-                printf " %b\n" "${CYAN}CPU:${RESET}"
-                printf "   Vendor/Model:    %b%s%b\n" "${BLUE}" "$cpu_vendor_model" "${RESET}"
-                [ -n "$cpu_cores" ] && printf "   Cores:           %b%-16s%b" "${BLUE}" "$cpu_cores" "${RESET}"
-                [ -n "$cpu_freq" ] && printf "   Frequency:  %b%.0f MHz%b" "${BLUE}" "$cpu_freq" "${RESET}"
-                printf "\n"
-                
-                cpu_temp=$(hw_temp_text)
-                if [ "$cpu_temp" = UNKNOWN ]; then
-                    printf "   CPU Temperature: %b%-17s%b\033[K" "${YELLOW}" "UNKNOWN" "${RESET}"
-                else
-                    printf "   CPU Temperature: %b%-17s%b\033[K" "${BLUE}" "$cpu_temp" "${RESET}"
-                fi
-                
-                fan_speed=$(hw_fan_text)
-                [ -n "$fan_speed" ] && printf "   Fan Speed:  %b%s%b\033[K" "${BLUE}" "$fan_speed" "${RESET}"
-                printf "\n"
-
-                # CPU usage = the change between two readings (the page computes it the same way)
-                set -- $(hw_cpu_counters); total=$1; idle=$2
-                diff_total=$((total - prev_total))
-                diff_idle=$((idle - prev_idle))
-                if [ "$diff_total" -gt 0 ]; then
-                    cpu_percentage=$(( (diff_total - diff_idle) * 100 / diff_total ))
-                fi
-                prev_total=$total
-                prev_idle=$idle
-                [ -n "$cpu_percentage" ] && printf "   CPU Usage:       %b%-5s%b %-10s" "${BLUE}" "$cpu_percentage%" "${RESET}" ""
-                
-                cpu_load=$(hw_load_text)
-                [ -n "$cpu_load" ] && printf "   Load Avg:   %b%s%b\033[K" "${BLUE}" "$cpu_load" "${RESET}"
-                printf "\n\n"
-
-                printf " %b\n" "${CYAN}Memory:${RESET}"
-                
-                get_mem_stats
-                mem_display=$(
-                printf "   Soldered RAM:    %b%-9s %-6s%b" "${BLUE}" "$mem_rounded MB" "" "${RESET}"
-                printf "   Free RAM:   %b%s%b\n" "${BLUE}" "$mem_free MB" "${RESET}"
-                printf "   Total Usable:    %b%-9s %-6s%b" "${BLUE}" "$mem_total MB" "" "${RESET}"
-                printf "   Used RAM:   %b%d MB (%d.%d%%)%b\n" "${BLUE}" "$mem_used" "$mem_p_whole" "$mem_p_decimal" "${RESET}"
-                printf "   Available RAM:   %b%-9s %-6s%b" "${BLUE}" "$mem_avail MB" "" "${RESET}"
-                printf "   Buff/Cache: %b%s MB%b\033[K\n" "${BLUE}" "$mem_buffcache" "${RESET}"
-                )
-                printf "%b\n" "$mem_display\n"
-
-                printf " %b\n" "${CYAN}Storage:${RESET}"
-                printf "$storage_info\n"
-                
-                printf "\n %b\n" "${CYAN}Filesystem Usage:${RESET}"
-                printf "%b\n" "$fsall"
-                ;;
-                
-            2)
-                printf " %b%bPage 2 of $total_pages: Hardware Crypto Acceleration%b\n\n" "${BOLD}" "${CYAN}" "${RESET}"
-                
-                # the rows come from hw_crypto_rows - the Admin Panel page shows the same ones
-                hw_crypto_rows > "/tmp/.glhw.$$"
-                [ -n "$cpu_features" ] && printf " %bCPU Features:%b %s\n\n" "${CYAN}" "${RESET}" "${cpu_features% }"
-                _hsec=""
-                while IFS='|' read -r _sec _lbl _val _tone; do
-                    if [ "$_sec" != "$_hsec" ]; then
-                        [ -n "$_hsec" ] && printf "\n"
-                        printf " %b\n" "${CYAN}${_sec}:${RESET}"; _hsec=$_sec
-                    fi
-                    printf "   %-43s%b%s%b\n" "$_lbl:" "$(_tone_color "$_tone")" "$_val" "${RESET}"
-                done < "/tmp/.glhw.$$"
-                rm -f "/tmp/.glhw.$$"
-                ;;
-                
-            3)
-                printf " %b%bPage 3 of $total_pages: Network Interfaces%b\n\n" "${BOLD}" "${CYAN}" "${RESET}"
-                hwnet_collect </dev/null
-                hwnet_render </dev/null
-                ;;
-            4)
-                printf " %b%bPage 4 of $total_pages: Wireless Interfaces%b\n\n" "${BOLD}" "${CYAN}" "${RESET}"
-                
-                radio_count=0
-                hw_wireless_rows > "/tmp/.glhw.$$"
-                while IFS='|' read -r radio iface band wgen proto htmode mimo current_chan; do
-                    radio_count=$((radio_count + 1))
-                    printf " %bRadio %d:%b %s\n" "${CYAN}" "$radio_count" "${RESET}" "$radio"
-                    printf "   Interface: %b%s%b\n" "${BLUE}" "$iface" "${RESET}"
-                    if [ -n "$wgen" ]; then
-                        printf "   Band:      %b%s  (%s)%b\n" "${BLUE}" "$band" "$wgen" "${RESET}"   # Wi-Fi generation is a fact -> follows its value
-                    else
-                        printf "   Band:      %b%s%b\n" "${BLUE}" "$band" "${RESET}"
-                    fi
-                    printf "   Protocol:  %b%s%b\n" "${BLUE}" "$proto" "${RESET}"
-                    printf "   HT Mode:   %b%s%b\n" "${BLUE}" "$htmode" "${RESET}"
-                    printf "   MIMO:      %b%s%b\n" "${BLUE}" "$mimo" "${RESET}"
-                    printf "   Channel:   %b%s%b\n" "${BLUE}" "$current_chan" "${RESET}"
-                    printf "\n"
-                done < "/tmp/.glhw.$$"
-                rm -f "/tmp/.glhw.$$"
-                ;;
-        esac
-        
-        printf " ──────────────────────────────────────────────────────────────────────────────\n"
-        printf " [P] Previous   "
-        i=1
-        while [ $i -le $total_pages ]; do
-            if [ $i -eq $page ]; then
-                printf "%b[%d]%b " "${BOLD}" "$i" "${RESET}"
-            else
-                printf "%b[%d]%b " "${GREY}" "$i" "${RESET}"
-            fi
-            i=$((i + 1))
-        done
-        printf "  [N] Next   [0] Main Menu   [?] Help  "
         
         if [ "$page" -eq 1 ]; then
             nav_choice=""
@@ -3472,11 +3914,23 @@ read. A firmware update puts that build back, so AdGuardHome won't start after
 it unless persistence is enabled. The Persistence row turns yellow when that
 applies, and you're offered persistence after an update or switch.
 
+{cli}
 In this menu you can:
 • Enable or disable Updates via UI (adds/removes the --no-check-update flag).
 • Enable or disable persistence, so an updated build survives firmware updates.
 • Switch between the Stable and Beta channels.
 • Update to the newest build of the channel, or check for updates.
+{/cli}
+{web}
+On this page every setting is a switch in the card - change them, then Apply:
+• Beta Channel: on installs AdGuard's latest Beta, off goes back to Stable. What
+  the change does shows under the switch before you apply; Apply downloads that
+  channel's build (its progress shows under Details while it downloads).
+• Updates via UI and Persistence. Persistence also answers "keep this build
+  across firmware updates?" for a channel change, so it's never asked twice.
+• Update to vX stays a button. When there's no update, the circular arrow at the
+  card's top right checks AdGuard's update server again.
+{/web}
 
 Note: Changing this setting restarts AdGuardHome automatically if already started. 
       Your filtering rules and stats are preserved.
@@ -3657,6 +4111,9 @@ _agh_persist_notice() {
 # A named answer: the web page answers its questions up front (AGH_ANS_* in the job's environment), so a
 # flow reads the given answer - echoed like a typed one - and only asks the terminal when there is none.
 read_ans() {   # <VAR> -> REPLY
+    # a page job records each question its flow actually asked (the e2e checks an Apply that changes nothing asks nothing,
+    # so the page never offers a control for a question the menu wouldn't ask - the keep-Beta switch, 2026-11-18)
+    [ -n "${GLU_JOB_DIR:-}" ] && printf '%s\n' "$1" >> "$GLU_JOB_DIR/asked" 2>/dev/null
     eval "REPLY=\${$1:-}"
     if [ -n "$REPLY" ]; then printf '%s\n' "$REPLY"; else read -r REPLY; fi
 }
@@ -3694,7 +4151,7 @@ _agh_bk_info() {   # <ts> -> "version|channel|schema" ("-" = unknown: older back
 # build held -> start + verify, rolling back on failure -> firmware-risk check. "recover" = Control
 # Center item 1 when the installed build can't read config.yaml (reinstall + start).
 _agh_channel_switch() {   # <beta|release> [recover]
-    local feed="$1" mode="${2:-}" name arch conf ts ver url c start=0 new rc
+    local feed="$1" mode="${2:-}" name arch conf ts ver url c start=0 new rc cur older
     [ "$feed" = beta ] && name=Beta || name=Stable
     new="$(dirname "$(_agh_bin)")/.AdGuardHome.new"
     conf=$(get_agh_config)
@@ -3713,6 +4170,11 @@ _agh_channel_switch() {   # <beta|release> [recover]
         press_any_key; return
     fi
     read -r ver url < "$(_agh_meta_file)"; rm -f "$(_agh_meta_file)"; ver=${ver#v}
+    # an OLDER build (a Beta feed still on the pre-release of the stable already installed): allowed - only the
+    # build's own config check decides (one schema_version, no older build reads a newer one) - but said up front
+    cur=$(_agh_cur_ver); older=""
+    [ "$mode" != recover ] && [ -n "$cur" ] && _agh_ver_newer "$ver" "$cur" && older=$cur
+    [ -n "$older" ] && print_info "The $name channel's current build (v$ver) is older than the installed v$older"
     case "$mode:$feed" in
         recover:*) print_info "The installed v$(_agh_cur_ver) can't read this config.yaml. Reinstall AdGuard's current\nstable release (v$ver), or restore a backup in Backup & Recovery instead."
                    printf "Reinstall AdGuardHome v%s? [y/N]: " "$ver" ;;
@@ -3735,8 +4197,13 @@ _agh_channel_switch() {   # <beta|release> [recover]
     fi
     if ! spin_run "Checking config.yaml against the $name build" _agh_cfg_ok_for "$new" "$conf"; then
         rm -f "$new"
-        fail_report "AdGuardHome v$ver can't read the current config.yaml, so nothing was changed" "" \
-            "To return to an earlier setup, restore a backup in Backup & Recovery"
+        if [ -n "$older" ]; then
+            fail_report "AdGuardHome v$ver is older than v$older and can't read the config.yaml v$older\nupdated, so nothing was changed" "" \
+                "To return to an earlier setup, restore a backup in Backup & Recovery"
+        else
+            fail_report "AdGuardHome v$ver can't read the current config.yaml, so nothing was changed" "" \
+                "To return to an earlier setup, restore a backup in Backup & Recovery"
+        fi
         press_any_key; return
     fi
     ts=$(bk_ts)
@@ -3762,7 +4229,7 @@ _agh_channel_switch() {   # <beta|release> [recover]
     rm -f "$(bk_dir agh)/.prebeta_ts" 2>/dev/null          # retired: switches keep config.yaml now
     if [ "$mode" = recover ]; then print_success "AdGuardHome reinstalled (v$ver) and running"
     else print_success "Switched to the $name channel (v$ver)"; fi
-    [ "$start" = 1 ] || print_info "AdGuardHome is disabled - the $name build runs once it's enabled"
+    [ "$start" = 1 ] || print_info "AdGuardHome is disabled: the $name build starts when enabled"
     _agh_fw_prompt
     press_any_key
 }
@@ -3941,16 +4408,25 @@ The status block
     so its free and total are the limit's.
   • Filter Space Limit - ACTIVE (with its size), INACTIVE, or NOT SUPPORTED.
 
+{cli}
 The menu
 ────────
-Item 1 is one toggle labelled with what it will do: Disable Filter Space Limit
+{item1} is one toggle labelled with what it will do: Disable Filter Space Limit
 while it's ACTIVE, Enable Filter Space Limit while it's INACTIVE. Models and
 firmware without GL.iNet's limit show NOT SUPPORTED and offer only Back.
+{/cli}
+{web}
+On this page
+────────────
+The Filter Space Limit row is a switch (on = ACTIVE): change it, then Apply. What
+removing or re-adding the limit means shows under the switch before you apply.
+Models and firmware without GL.iNet's limit show NOT SUPPORTED and no switch.
+{/web}
 
 Re-enabling the limit
 ─────────────────────
 If your installed lists are already larger than the cap, turning the limit back
-on will warn you (space used vs. available) and ask you to confirm - lists that
+on warns you first (space used vs. available) - lists that
 don't fit silently stop loading, so remove some first or leave the limit off.
 HELPEOF
 }
@@ -4017,7 +4493,7 @@ agh_remove_filter_limit() {
                 "A bad config.yaml is the usual cause - check it, then retry"
         fi
     fi
-    print_success "Filter space limit removed!"
+    print_success "Filter space limit removed"
     return 0
 }
 
@@ -4210,6 +4686,7 @@ two toggles:
   • Install  - the list is present in AdGuardHome's config
   • Enable   - AdGuardHome actually loads and uses it
 
+{cli}
 Typing a list's number cycles it through the sensible steps for its current
 state, and the Planned Action column shows exactly what will happen:
 
@@ -4218,6 +4695,13 @@ state, and the Planned Action column shows exactly what will happen:
   • an Inactive list  ->  Enable  ->  Remove  ->  no change
 
 Nothing is applied until you press [C] Confirm and approve the summary.
+{/cli}
+{web}
+Each list has an Installed and an Enabled switch; turning Enabled on installs it
+too, and turning Installed off disables it. The Planned Action column shows
+exactly what will happen. Nothing is applied until Apply, after a confirm;
+Apply stays pale until a switch changes.
+{/web}
 
 The screen
 ────────────────────────────────────────────────────────────────────────
@@ -4231,16 +4715,30 @@ The screen
     list loads nothing, so the meter doesn't count it.
   • AdGuardHome not running: the manager still opens, with a warning on top.
     Lists are part of its config, so they can be staged either way. If it's
+{cli}
     SERVICE DOWN, Confirm applies the lists and starts it; if it's DISABLED,
     Confirm asks whether to enable it - say no and the lists are saved for
     when it's enabled. Nothing downloads while it's stopped, so the
     "downloading" line is left out until it runs.
+{/cli}
+{web}
+    SERVICE DOWN, Apply applies the lists and starts it; if it's DISABLED,
+    the lists are saved for when it's enabled. Nothing downloads
+    while it's stopped, so the "downloading" line is left out until it runs.
+{/web}
   • Sections: Recommended (a curated, safe default set), General, Security,
     Allowlist, and Other (lists already in your config that aren't in this
     catalog).
+{cli}
   • On the Admin Panel page, the Allow/Blocklists tab stages lists the same
     way and its Apply runs this Confirm. The zram and storage-cap offers are
     skipped there - turn those on in Advanced Settings.
+{/cli}
+{web}
+  • The menu's Lists Manager stages lists the same way. Its zram and
+    storage-cap offers aren't made here - turn those on in the menu's Advanced
+    Settings (or the Zram Swap and Storage tabs).
+{/web}
 
 Staying safe on small boxes
 ────────────────────────────────────────────────────────────────────────
@@ -4255,7 +4753,7 @@ After applying, it waits for the newly-enabled lists to download - showing
 progress - so the screen doesn't look hung and the Memory Impact meter is
 accurate on return. Lists that finish are confirmed; any that could not fit
 (storage full) are reported and removed so nothing is left half-installed; any
-still downloading are noted as in-progress (AdGuardHome keeps retrying).
+still downloading are named, and the meter counts them until they arrive.
 HELPEOF
 }
 
@@ -4873,7 +5371,7 @@ EOF
                         agh_was_running=$agh_go
                     elif [ "$(agh_mem_fill "$(agh_proj_active_rules "$LISTS_DATA")" "$(agh_capacity_mb | awk '{print $3}')")" -gt 14 ]; then
                         # a start that fails with a heavy selection: memory is the likely cause
-                        print_info "Memory Impact is high for these lists - the likely cause; turn some off, then retry"
+                        print_info "Memory Impact is high: turn off some lists, then retry"
                     fi
 
                     # AGH fetches enabled lists asynchronously after the restart, so "config
@@ -4887,7 +5385,7 @@ EOF
                         # Spin smoothly at ~0.1s/frame (like spin_run) while re-checking the
                         # filter files only every ~2s, so the spinner animates instead of ticking
                         # once per file check.  Cap ~50s (500 frames).
-                        _spin='-\|/'; _frame=0; _prev=-1; _stall=0; _done=0; _failed=""
+                        _spin='-\|/'; _frame=0; _prev=-1; _stall=0; _done=0; _failed=""; _shown=""
                         while [ "$_frame" -lt 500 ]; do
                             if [ $((_frame % 20)) -eq 0 ]; then
                                 _done=0; _failed=""
@@ -4909,8 +5407,12 @@ EOF
                                 else _stall=0; fi
                                 _prev=$_done
                             fi
-                            _c=${_spin%"${_spin#?}"}; _spin=${_spin#?}$_c
-                            printf "\r${BOLD}${CYAN}${_S_ACT}${RESET}${CYAN}Downloading lists %s of %s${RESET} %s " "$_done" "$_pending" "$_c"
+                            if [ -n "${GLU_JOB:-}" ]; then   # a page job: only as the count changes (see spin_run)
+                                [ "$_done" != "${_shown:-}" ] && printf "\r${BOLD}${CYAN}${_S_ACT}${RESET}${CYAN}Downloading lists %s of %s${RESET}\033[K" "$_done" "$_pending"; _shown=$_done
+                            else
+                                _c=${_spin%"${_spin#?}"}; _spin=${_spin#?}$_c
+                                printf "\r${BOLD}${CYAN}${_S_ACT}${RESET}${CYAN}Downloading lists %s of %s${RESET} %s " "$_done" "$_pending" "$_c"
+                            fi
                             usleep 100000 2>/dev/null || sleep 1
                             _frame=$((_frame + 1))
                         done
@@ -4936,9 +5438,10 @@ EOF
                                 print_info "Free up filter storage (Advanced Settings → Filter Storage Space Limit), then add them again"
                             fi
                         else
-                            if [ "$_nf" = 1 ]; then print_warning "1 list still downloading:"; else print_warning "$_nf lists still downloading:"; fi
-                            printf "%s\n" "$_failed"
-                            print_info "AdGuardHome keeps retrying - check back shortly, or check the internet connection"
+                            # one line, the names in it: the page's banner shows it whole (Vincent 2026-11-25: no "keeps
+                            # retrying" story - AdGuardHome retries by itself; the Lists tab shows the list until it lands)
+                            _names=$(printf '%s' "$_failed" | sed 's/^  - //' | awk 'NF { printf "%s%s", (n++ ? ", " : ""), $0 }')
+                            if [ "$_nf" = 1 ]; then print_warning "1 list still downloading: $_names"; else print_warning "$_nf lists still downloading: $_names"; fi
                         fi
                     fi
 
@@ -4997,10 +5500,23 @@ are set on AdGuardHome itself (a secure bcrypt hash). Set one before leaving
 Direct Access on, or the dashboard is open to anyone on your LAN. Web UI Login
 reads SET, or NOT SET (yellow while Direct Access is on, grey while it's off).
 
+{cli}
 Remove Web UI Login
 ───────────────────
 Clears the AdGuardHome username and password, leaving the dashboard fully open
 on the LAN. Offered only while a login is set. Use only if you want no login.
+{/cli}
+{web}
+On this page
+────────────
+  • Everything is in the card, with one Apply. What a change does shows under
+    its switch before you apply.
+  • Direct UI Access turns the dashboard's own address on or off.
+  • Web UI Login on asks for a username and password, in the boxes that appear
+    under it. Once a login is set, leave the password empty to keep it. Off
+    clears the login, leaving the dashboard open to anyone on the LAN while
+    Direct UI Access is on.
+{/web}
 
 Notes
 ─────
@@ -5017,7 +5533,7 @@ HELPEOF
 # Returns 1 when the user cancels (or htpasswd can't be installed) - callers must treat that as
 # "nothing changed". Split out so Enable Direct UI Access can ask ONE question, not two.
 _agh_creds_prompt() {
-    local u_retry p_retry
+    local u_retry
     # Dependency Check
     if ! command -v htpasswd >/dev/null 2>&1; then
         install_package apache "apache utils" || { press_any_key; return 1; }
@@ -5026,35 +5542,23 @@ _agh_creds_prompt() {
     # the page's named answers (its form gathered both; a blank or mismatched one never gets this far)
     [ -n "${AGH_ANS_USER:-}" ] && { user_name=$AGH_ANS_USER; user_pass=${AGH_ANS_PASS:-}; }
 
-    # Input capture — username (suggest root; blank offers retry/cancel)
+    # the typed-answer standard: a blank or mismatched answer prints one error line and asks again, now with
+    # "0 to cancel"; 0 cancels quietly
+    if [ -z "${AGH_ANS_USER:-}" ]; then
+        ask_text "Enter Username" "such as root" "" "the username can't be blank" || return 1
+        user_name=$TEXT_ANS
+    fi
+    u_retry=""
     while [ -z "${AGH_ANS_USER:-}" ]; do
-        printf "Enter Username (e.g. root): "
-        read -r user_name
-        [ -n "$user_name" ] && break
-        printf "\n"
-        print_warning "Username cannot be blank"
-        printf "Try again? [Y/n]: "; read -r u_retry; printf "\n"
-        case "$u_retry" in n|N|0) print_info "Operation cancelled"; return 1 ;; esac
-    done
-
-    # Password with confirmation; blank or mismatch offers retry/cancel
-    while [ -z "${AGH_ANS_USER:-}" ]; do
-        user_pass=$(get_password "Enter Password: ")
+        user_pass=$(get_password "Enter Password${u_retry:+ ($u_retry)}: ")
+        [ "$user_pass" = 0 ] && return 1
         if [ -z "$user_pass" ]; then
-            printf "\n"
-            print_warning "Password cannot be blank"
-            printf "Try again? [Y/n]: "; read -r p_retry; printf "\n"
-            case "$p_retry" in n|N|0) print_info "Operation cancelled"; return 1 ;; esac
-            continue
+            printf "\n"; print_error "Invalid entry: the password can't be blank"; printf "\n"; u_retry="0 to cancel"; continue
         fi
-        user_pass_conf=$(get_password "Confirm Password: ")
-        if [ "$user_pass" = "$user_pass_conf" ]; then
-            break
-        fi
-        printf "\n"
-        print_warning "Passwords do not match"
-        printf "Try again? [Y/n]: "; read -r p_retry; printf "\n"
-        case "$p_retry" in n|N|0) print_info "Operation cancelled"; return 1 ;; esac
+        user_pass_conf=$(get_password "Confirm Password${u_retry:+ ($u_retry)}: ")
+        [ "$user_pass_conf" = 0 ] && return 1
+        [ "$user_pass" = "$user_pass_conf" ] && break
+        printf "\n"; print_error "Invalid entry: the passwords don't match"; printf "\n"; u_retry="0 to cancel"
     done
 
     BCRYPT_HASH=$(htpasswd -n -B -b "$user_name" "$user_pass" | cut -d: -f2)
@@ -5327,9 +5831,10 @@ The hub for AdGuardHome (the router's DNS ad-blocker): control the service,
 manage filter lists, run backups, and reach the dashboard.
 {web}
 
-This page shows the status and runs the service action. Filter lists, Advanced
-Settings, backups, logs and Reset to Factory Settings are in the toolkit's
-menus in a terminal (AdGuardHome Control Center).
+The Control Center's items are this page's tabs: Status (the service, and Reset
+to Factory Settings), Allow/Blocklists, Storage, Zram Swap, Direct UI Access,
+Updates & Channel, Backup & Recovery, and Logs & Maintenance. The circular arrow
+at the Status card's top right reads everything again.
 {/web}
 
 Status and actions
@@ -5337,10 +5842,13 @@ Status and actions
 STATUS: AdGuardHome reads ENABLED (running), DISABLED (you turned it off) or
    SERVICE DOWN (switched on but not running). Config reads MISSING when
    config.yaml is gone. Direct UI Access shows whether the dashboard has its own
-   address - when it does, the address is listed on the next row.
+   address (grey while AdGuardHome isn't running: it applies once it runs) -
+   when it does, the address is listed on the next row while it runs.
    On a router whose firmware has no AdGuardHome it reads NOT SUPPORTED, with no
-   actions; if its startup script is missing it reads MISSING, and Reset to
-   Factory Settings restores it.
+   actions; outside Router mode (Access Point, a mesh node) it reads NOT
+   AVAILABLE, as GL.iNet's Admin Panel hides AdGuard Home there too; if its
+   startup script is missing it reads MISSING, and Reset to Factory Settings
+   restores it.
 
 SERVICE: {item1} follows the state - Enable or Disable the daemon,
    Restart it when it is switched on but not running, or Recover Configuration
@@ -5444,7 +5952,7 @@ create_agh_backup() {
             n) b_cfg=N; b_bin=N; b_ini=N ;;
             1) [ "$b_cfg" = "Y" ] && b_cfg="N" || b_cfg="Y" ;;
             2) if [ "$bin_rom" = 1 ]; then
-                   printf "\n"; print_info "GL.iNet's build needs no copy - a restore takes it from /rom"; sleep 2
+                   printf "\n"; print_info "No backup needed: GL.iNet's build is built into the firmware"; sleep 2
                else [ "$b_bin" = "Y" ] && b_bin="N" || b_bin="Y"; fi ;;
             3) [ "$b_ini" = "Y" ] && b_ini="N" || b_ini="Y" ;;
             c)
@@ -6163,8 +6671,33 @@ _row_value() {
 }
 
 # AdGuardHome in this firmware? supported, unsupported (never shipped) or missing (startup script gone)
+# GL's Admin Panel shows each page only in the network modes its menu file lists (show_mode): in Access Point mode, on a
+# mesh node, as an extender, it hides AdGuard Home, the VPNs, QoS, Multi-WAN... The toolkit follows GL from GL's own
+# data (Vincent 2026-11-20, overnight best guess): <GL view> -> false when GL hides it in the router's current mode.
+# 4.3 puts the list on the page's group instead (parent_show_mode: its VPN pages). No menu file, or no list in it:
+# shown. GL_MENU_D = e2e.
+_gl_view_shown() {
+    local f="${GL_MENU_D:-/usr/share/oui/menu.d}/$1.json" modes m
+    [ -f "$f" ] || return 0
+    modes=$(jsonfilter -i "$f" -e '@.show_mode[*]' 2>/dev/null </dev/null)
+    [ -n "$modes" ] || modes=$(jsonfilter -i "$f" -e '@.parent_show_mode[*]' 2>/dev/null </dev/null)
+    [ -n "$modes" ] || return 0
+    m=$(uci -q get glconfig.general.mode 2>/dev/null); [ -n "$m" ] || m=router
+    printf '%s\n' "$modes" | grep -qx "$m"
+}
+# MTU Optimizer / Remote LAN Access with no tunnel: GL hides its VPN pages outside Router mode, so "start a client or
+# server first" can't be followed there - say why instead. -> the message, or nothing in Router mode
+_gl_vpn_view() {   # GL's VPN client page: vpn-client (4.5+), wgclient (4.3); none on a firmware without VPN pages
+    local v; for v in vpn-client wgclient ovpnclient; do [ -f "${GL_MENU_D:-/usr/share/oui/menu.d}/$v.json" ] && { echo "$v"; return; }; done
+}
+_vpn_mode_msg() { _gl_view_shown "$(_gl_vpn_view)" || printf '%s' "VPN tunnels run only in Router mode: this router is $(_gl_mode_label),\nwhere GL.iNet's Admin Panel hides the VPN pages too"; }
+_gl_mode_label() {   # the router's network mode, as words for a sentence: "in Access Point mode", "a mesh node"
+    case "$(uci -q get glconfig.general.mode 2>/dev/null)" in
+        ap) echo "in Access Point mode" ;; agent|mesh) echo "a mesh node" ;; wds) echo "in WDS mode" ;;
+        relay) echo "in Extender mode" ;; *) echo "not in Router mode" ;; esac
+}
 agh_presence() {
-    if [ -f "$AGH_INIT" ]; then echo supported
+    if [ -f "$AGH_INIT" ]; then if _gl_view_shown adguardhome; then echo supported; else echo notmode; fi
     elif [ -f "/rom$AGH_INIT" ]; then echo missing
     else echo unsupported; fi
 }
@@ -6173,6 +6706,7 @@ agh_presence_msg() {
     case "$1" in
         missing)     printf '%s' "AdGuardHome's startup script is missing: Reset to Factory Settings restores it" ;;
         unsupported) printf '%s' "AdGuardHome isn't supported: this router's firmware doesn't include it" ;;
+        notmode)     printf '%s' "AdGuardHome runs only in Router mode: this router is $(_gl_mode_label), where\nGL.iNet's Admin Panel hides it too" ;;
     esac
 }
 # The AdGuardHome lifecycle word for a run state (agh_run_state) or a presence -> AGH_WORD AGH_TONE AGH_NOTE
@@ -6183,6 +6717,7 @@ agh_life() {
         partial)     AGH_WORD="ENABLED";       AGH_TONE=yellow; AGH_NOTE="GL switch off" ;;
         down)        AGH_WORD="SERVICE DOWN";  AGH_TONE=red ;;
         unsupported) AGH_WORD="NOT SUPPORTED"; AGH_TONE=grey ;;
+        notmode)     AGH_WORD="NOT AVAILABLE"; AGH_TONE=grey;   AGH_NOTE="Router mode only" ;;
         missing)     AGH_WORD="MISSING";       AGH_TONE=red;    AGH_NOTE="startup script" ;;
         *)           AGH_WORD="DISABLED";      AGH_TONE=grey ;;
     esac
@@ -6190,17 +6725,18 @@ agh_life() {
 # The Control Center STATUS rows both interfaces show, in screen order (after get_agh_stats). The menus
 # add their own rows around these (Update, Persistence, storage, backups); the Web UI shows these.
 agh_rows() {
+    local dt
     agh_life "$agh_state"
     printf '%s|%s|%s|%s\n' "AdGuardHome" "$AGH_WORD" "$AGH_TONE" "$AGH_NOTE"
     # DISABLED hides Config - unless config.yaml is missing: a broken state is never hidden
     if [ "$agh_state" != off ] || [ "$agh_config_missing" = 1 ]; then
         if [ "$agh_config_missing" = 1 ]; then echo "Config|MISSING|red|"; else echo "Config|OK|green|"; fi
     fi
-    case "$agh_state" in
-        on|partial)   # the dashboard's own address only matters while it runs
-            if agh_direct_on; then echo "Direct UI Access|ENABLED|green|"; else echo "Direct UI Access|DISABLED|grey|"; fi
-            [ -n "$agh_ui_url" ] && echo "Direct URL|$agh_ui_url|link|" ;;
-    esac
+    # Direct UI Access is kept while AdGuardHome isn't running: grey then (it applies once it runs) - the
+    # kept-setting rule. The dashboard's own address is live, so it shows only while AdGuardHome runs.
+    case "$agh_state" in on|partial) dt=green ;; *) dt=grey ;; esac
+    if agh_direct_on; then echo "Direct UI Access|ENABLED|$dt|"; else echo "Direct UI Access|DISABLED|grey|"; fi
+    case "$agh_state" in on|partial) [ -n "$agh_ui_url" ] && echo "Direct URL|$agh_ui_url|link|" ;; esac
     if [ "$agh_chan" = BETA ]; then echo "Channel|BETA|yellow|"; else echo "Channel|STABLE|green|"; fi
     if [ -n "$v_num" ]; then echo "Version|v$v_num|fact|"; else echo "Version|N/A|fact|"; fi
 }
@@ -6277,6 +6813,7 @@ _agh_unavailable_screen() {
         clear; print_centered_header "AdGuardHome Control Center"
         # the reason is the screen's notice (title, notice, STATUS, menu); the row is just the status word
         if [ "$AGH_DISABLED" = 2 ]; then _cli_notice "error|$(agh_presence_msg missing)"
+        elif [ "$AGH_DISABLED" = 3 ]; then _cli_notice "warning|$(agh_presence_msg notmode)"
         else _cli_notice "warning|$(agh_presence_msg unsupported)"; fi
         printf " %b\n" "${CYAN}STATUS${RESET}"
         if [ "$AGH_DISABLED" = 2 ]; then
@@ -6286,7 +6823,8 @@ _agh_unavailable_screen() {
             printf "%s Help\n" "$NQ"
             printf "\nChoose [1/0/?]: "
         else
-            printf "   AdGuardHome:  %b\n\n" "$(_row_value "AdGuardHome|$(agh_life unsupported; echo "$AGH_WORD|$AGH_TONE|")")"
+            if [ "$AGH_DISABLED" = 3 ]; then printf "   AdGuardHome:  %b\n\n" "$(_row_value "AdGuardHome|$(agh_life notmode; echo "$AGH_WORD|$AGH_TONE|$AGH_NOTE")")"
+            else printf "   AdGuardHome:  %b\n\n" "$(_row_value "AdGuardHome|$(agh_life unsupported; echo "$AGH_WORD|$AGH_TONE|")")"; fi
             printf "%s%sMain Menu\n" "$N0" "$NSEP"
             printf "%s Help\n" "$NQ"
             printf "\nChoose [0/?]: "
@@ -6303,10 +6841,16 @@ _agh_unavailable_screen() {
     done
 }
 
+# the first open's reads (the filter files, the database sizes) take 2-3 s on a router with cold caches: that wait
+# belongs under a spinner (setup-screen flow). spin_run is a subshell, so the step can't hand its values back - it
+# reads everything once so the real read straight after is the warm one (0.4 s). Once per run of the toolkit
+_agh_cc_warm() { get_agh_stats; agh_status_rows; } >/dev/null 2>&1
 agh_control_center() {
-    if _agh_upd_unchecked; then
+    if _agh_upd_unchecked || [ -z "${AGH_CC_WARMED:-}" ]; then
         clear; print_centered_header "AdGuardHome Control Center"
-        spin_run "Checking for AdGuardHome updates" _agh_upd_check
+        _agh_upd_unchecked && spin_run "Checking for AdGuardHome updates" _agh_upd_check
+        [ -z "${AGH_CC_WARMED:-}" ] && spin_run "Reading AdGuardHome status" _agh_cc_warm
+        AGH_CC_WARMED=1
     fi
     while true; do
         get_agh_stats
@@ -6316,9 +6860,9 @@ agh_control_center() {
         # ONE vertical STATUS block of "Label:  VALUE" rows - the app's STATUS pattern (Toolkit
         # Management, the lifecycle screens), one fact per row. Rows with a state or control get a
         # coloured CAPS word; plain facts (version, counts, sizes, dates) are blue; the URL is a
-        # link, so cyan like every other Direct URL row. DISABLED shows only the service row plus the facts - unless
-        # config.yaml is missing, because a broken state is never hidden. SERVICE DOWN keeps Config
-        # (the likeliest cause) but drops Direct UI Access; the URL only appears while running.
+        # link, so cyan like every other Direct URL row. DISABLED drops Config - unless config.yaml is missing,
+        # because a broken state is never hidden; SERVICE DOWN keeps Config (the likeliest cause). Direct UI
+        # Access is a kept setting: grey while AdGuardHome isn't running; the URL only appears while running.
         _agh_row() { printf "   %-18s%b\n" "$1" "$2"; }
         printf " ${CYAN}STATUS${RESET}\n"
         # every row comes from agh_status_rows - the page shows the same list; a for loop, not a pipe, so
@@ -6419,6 +6963,7 @@ Swap Capacity (while ENABLED) is how much can be swapped into it, counted before
 compression - it lives compressed in RAM, so it isn't disk space. Persistence
 shows whether it's re-installed after a firmware update.
 
+{cli}
 Actions by state:
 • Install and enable - installs the zram-swap package, then enables and starts it.
   (Shown when NOT INSTALLED.)
@@ -6428,8 +6973,25 @@ Actions by state:
 • Reinstall - the fix for SERVICE DOWN: reinstalls the package and restarts it.
   (Shown only when SERVICE DOWN.)
 • Uninstall - removes the zram-swap package and its persistence entries entirely.
+  Not offered where zram-swap is built into the firmware: it can be disabled,
+  not uninstalled (removing it would free no space).
 • Enable/Disable Persistence - re-install zram swap automatically after a firmware
   update (adds it to the boot re-install list). Available once it is enabled.
+{/cli}
+{web}
+On this page:
+• NOT INSTALLED - Install and Enable installs the zram-swap package and turns it
+  on.
+• Installed - the Zram Swap switch turns it on or off, and the Persistence
+  switch keeps it across firmware updates (it appears once Zram Swap is on).
+  Change them, then Apply - it stays pale until something changes. Uninstall
+  (red) removes it and its settings.
+• SERVICE DOWN - the Zram Swap switch is greyed: Reinstall repairs it,
+  Uninstall removes it.
+• Built into this router's firmware: there's no Uninstall - it can be turned
+  off, not uninstalled (removing it would free no space). SERVICE DOWN then
+  offers Reinstall, or the switch turns it off.
+{/web}
 HELPEOF
 }
 
@@ -6458,8 +7020,11 @@ zram_install_enable() {
 # Accessor (not a top-level var) so it survives the e2e function-extraction and set -u.
 _zram_paths()         { printf '%s' "/etc/config/system"; }   # config only - zram-swap is re-installed
 _zram_pkg_installed() { pkg_is_installed zram-swap || [ -f /etc/init.d/zram ]; }
+# built into the firmware (Beryl 7, Mango 2 on 4.11): removing it would only hide it and free nothing, so Zram Swap
+# offers no Uninstall there - it's a service to turn on and off, like a feature with no package (Vincent 2026-12-09)
+_zram_builtin() { _pkg_runs_from_rom /etc/init.d/zram && _pkg_rom_names | grep -qx zram-swap; }
 _zram_enabled()       { [ -f /etc/init.d/zram ] && /etc/init.d/zram enabled 2>/dev/null; }
-_zram_service_up()    { swapon -s 2>/dev/null | grep -q zram; }
+_zram_service_up()    { grep -q zram /proc/swaps 2>/dev/null; }   # not swapon -s: no PATH needed
 _zram_persist_is_on() {
     local p c; c=$(_glpersist_keepconf)
     grep -qxF zram-swap "$(_lazlist)" 2>/dev/null || return 1
@@ -6497,6 +7062,7 @@ _zram_disable_flow() {
     print_success "Zram swap disabled (the package is kept - Enable is instant)"
 }
 _zram_reinstall_flow() {
+    pkg_wait_ui || return 0     # another install running: wait for it with the countdown (it waited silently under the step)
     spin_run "Reinstalling the zram-swap package" _zram_reinstall_pkg
     if spin_run "Starting zram swap" _zram_start_service; then
         print_success "Zram swap reinstalled and active"
@@ -6510,7 +7076,12 @@ _zram_uninstall_flow() {
     local ans
     printf "This removes the zram-swap package and its config. Uninstall? [y/N]: "; read -r ans; printf "\n"
     case "$ans" in y|Y) : ;; *) print_info "No change"; return ;; esac
+    pkg_wait_ui || return 0     # another install running: wait for it first - it waited silently under the step
     spin_run "Uninstalling the zram-swap package" _zram_uninstall
+    # said "uninstalled" whatever happened: the package still there is said plainly (2026-12-08)
+    if pkg_is_installed zram-swap; then
+        fail_report "The zram-swap package couldn't be removed" "" "Try Uninstall again in a few minutes"; return 0
+    fi
     print_success "Zram swap uninstalled"
 }
 _zram_toggle_persistence() {
@@ -6531,7 +7102,8 @@ _zram_do() {   # <action_key>
         install_enable|enable) _zram_enable_flow ;;
         disable)               _zram_disable_flow ;;
         reinstall)             _zram_reinstall_flow ;;
-        uninstall)             _zram_uninstall_flow ;;
+        uninstall)             if _zram_builtin; then print_warning "Zram Swap is built into the firmware, so it can't be uninstalled"; return 1; fi
+                               _zram_uninstall_flow ;;
     esac
 }
 
@@ -6558,7 +7130,8 @@ manage_zram() {
         printf "   %-15s %b\n" "Persistence:" "$per_status"
         printf "\n"
 
-        acts=$(_lc_actions "$state" 1); n=0
+        # built into the firmware: no Uninstall (the lifecycle's no-package actions)
+        acts=$(_lc_actions "$state" "$(_zram_builtin && echo 0 || echo 1)"); n=0
         for a in $acts; do
             n=$((n + 1)); eval "ZRAM_ACT_${n}=\"$a\""
             printf "%s%s%s\n" "$(_lc_num "$n")" "$NSEP" "$(_lc_label "$a")"
@@ -6622,11 +7195,24 @@ To prevent logic loops, the following rules are enforced:
   Warning must be between Minimum and Max.
 
 Dynamic vs. Manual Mode:
+{cli}
 • Dynamic: The system automatically adjusts RPM based on heat. Enable Dynamic
   Fan Control starts GL's fan service again and checks that it's running.
 • Static: Holds the fan at a set percentage (0-100%) and turns off GL's own
   fan service while it does. The speed is kept across reboots until you
   choose Enable Dynamic Fan Control.
+{/cli}
+{web}
+• Dynamic: The system automatically adjusts RPM based on heat. Choosing it
+  starts GL's fan service again and checks that it's running.
+• Static: Holds the fan at a set percentage (0-100%) and turns off GL's own
+  fan service while it does. The speed is kept across reboots until you
+  choose Dynamic again.
+On this page Static Fan Speed is a switch; turning it on shows the speed under
+it. The four setpoints are sliders with a box each - change them, then Apply.
+Max warns under it when you change it. Persistence stays greyed until there's
+something to keep: a static speed or an applied setpoint.
+{/web}
 
 Safety Warning:
 ────────────────
@@ -6646,8 +7232,8 @@ browser fetches it fresh).
 Persistence:
 ────────────
 Reboots are always fine. A firmware upgrade resets the Admin Panel, dropping
-the fan setpoint patch, and forgets a static speed. Turn on "Enable
-Persistence" (a setpoint or a static speed must be set first) and a small boot
+the fan setpoint patch, and forgets a static speed. Turn on Persistence (a
+setpoint or a static speed must be set first) and a small boot
 service re-applies both on the new firmware's first boot, reporting the result
 on the next launch. If the new panel changed so the patch no longer fits, it is
 left stock (never corrupted) and reported as unable to restore.
@@ -6764,7 +7350,7 @@ _fan_apply() {
 _proc_pids() { local p c; for p in /proc/[0-9]*; do read -r c 2>/dev/null < "$p/comm" && [ "$c" = "$1" ] && echo "${p#/proc/}"; done; return 0; }
 _proc_running() { [ -n "$(_proc_pids "$1")" ]; }
 FAN_STATIC_INIT="${FAN_STATIC_INIT:-/etc/init.d/glinet_fanstatic}"
-FAN_PWM="${FAN_PWM:-/sys/class/thermal/cooling_device0/cur_state}"
+FAN_PWM="${FAN_PWM:-}"   # the fan's PWM level file - empty = found by _fan_cdev (the e2e points it at a stub)
 FAN_STATIC_FILE="${FAN_STATIC_FILE:-/etc/glinet_utils/fan_static}"
 _fan_static_pct() { cat "${FAN_STATIC_FILE:-/etc/glinet_utils/fan_static}" 2>/dev/null | tr -dc '0-9'; }
 _fan_static_write_service() {
@@ -6774,13 +7360,26 @@ _fan_static_write_service() {
 # glinet_fanstatic - hold the fan at the static speed set in glinet_utils (/etc/glinet_utils/fan_static).
 # Generated by glinet_utils; Enable Dynamic Fan Control removes it.
 START=99
+# the fan's cooling device, found the way the toolkit finds it (never cooling_device0 blindly: on OpenWrt 25 that can
+# be a Wi-Fi radio's thermal throttle): GL's hardware table names it, else the device whose type says fan, else
+# cooling_device0 where GL's own fan daemon is installed and it isn't a CPU or radio limiter
+_pwm() {
+    local c d
+    c=$(awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^cooling_device[0-9]+$/) { print $i; exit } }' /proc/gl-hw-info/fan 2>/dev/null)
+    [ -n "$c" ] && [ -d "/sys/class/thermal/$c" ] && { echo "/sys/class/thermal/$c/cur_state"; return 0; }
+    for d in /sys/class/thermal/cooling_device*; do case "$(cat "$d/type" 2>/dev/null)" in *fan*) echo "$d/cur_state"; return 0 ;; esac; done
+    [ -x /usr/bin/gl_fan ] || return 1
+    case "$(cat /sys/class/thermal/cooling_device0/type 2>/dev/null)" in *cpufreq*|*phy*|'') return 1 ;; esac
+    echo /sys/class/thermal/cooling_device0/cur_state
+}
 start() {
-    local pct lvl i=0 pwm=/sys/class/thermal/cooling_device0/cur_state
+    local pct lvl i=0 pwm
     pct=$(cat /etc/glinet_utils/fan_static 2>/dev/null | tr -dc '0-9'); [ -n "$pct" ] || return 0
     /etc/init.d/gl_fan stop >/dev/null 2>&1
     # procd kills gl_fan seconds AFTER stop returns, and until then it writes its own level over ours
     _glfan_up() { local p c; for p in /proc/[0-9]*; do read -r c 2>/dev/null < "$p/comm" && [ "$c" = gl_fan ] && return 0; done; return 1; }
-    while { _glfan_up || [ ! -w "$pwm" ]; } && [ "$i" -lt 30 ]; do sleep 1; i=$((i + 1)); done
+    while { _glfan_up || ! pwm=$(_pwm) || [ ! -w "$pwm" ]; } && [ "$i" -lt 30 ]; do sleep 1; i=$((i + 1)); done
+    [ -n "$pwm" ] || { logger -t glinet_fanstatic "no fan found - the static speed was not applied"; return 0; }
     lvl=$(( (pct * 255 + 50) / 100 ))
     echo "$lvl" > "$pwm" 2>/dev/null; sleep 2
     [ "$(cat "$pwm" 2>/dev/null)" = "$lvl" ] || echo "$lvl" > "$pwm" 2>/dev/null
@@ -6802,14 +7401,15 @@ _fan_glfan_stop() {
 }
 # Set a static speed now AND for every boot. 0 only when the fan really is held there.
 _fan_static_set() {   # <pct>
-    local lvl=$(( ($1 * 255 + 50) / 100 ))
+    local lvl=$(( ($1 * 255 + 50) / 100 )) pwm
+    pwm=$(_fan_pwm); [ -n "$pwm" ] || return 1   # no fan: nothing stored, no boot service (a radio/CPU limiter isn't one)
     mkdir -p "$(dirname "${FAN_STATIC_FILE:-/etc/glinet_utils/fan_static}")"
     printf '%s\n' "$1" > "${FAN_STATIC_FILE:-/etc/glinet_utils/fan_static}"
     _fan_glfan_stop
-    echo "$lvl" > "${FAN_PWM:-/sys/class/thermal/cooling_device0/cur_state}" 2>/dev/null
+    echo "$lvl" 2>/dev/null > "$pwm"
     _fan_static_write_service
     glpersist_is_on fan 2>/dev/null && _glpersist_keep_add "${FAN_STATIC_FILE:-/etc/glinet_utils/fan_static}"
-    [ "$(cat "${FAN_PWM:-/sys/class/thermal/cooling_device0/cur_state}" 2>/dev/null)" = "$lvl" ] && ! _proc_running gl_fan \
+    [ "$(cat "$pwm" 2>/dev/null)" = "$lvl" ] && ! _proc_running gl_fan \
         && [ -x "${FAN_STATIC_INIT:-/etc/init.d/glinet_fanstatic}" ]
 }
 _fan_static_clear() {   # back to GL's dynamic control; the boot service goes too
@@ -6840,11 +7440,37 @@ _fan_sp_disp() {   # <°C value or empty> -> coloured setpoint
     case "$1" in ''|*[!0-9]*) printf '%bUNKNOWN%b' "$YELLOW" "$RESET" ;; *) printf '%b%s°C%b' "$BLUE" "$1" "$RESET" ;; esac
 }
 
+# The fan's cooling device (its folder), or 1 when the router has no fan. A cooling device isn't always a fan: on a
+# fan-less model it can be the CPU's frequency limiter (Brume 3 thermal-cpufreq-0, cpufreq-cpu0 - 2026-11-19), and on
+# OpenWrt 25 (kernel 6.12) the Wi-Fi radios' thermal throttles (mt7915_phy0/1: the fan-less Flint 2 op25 has them as
+# cooling_device0/1, the MT3000 as 1/2 beside its fan - 2026-12-10). A "static speed" written to either throttles the
+# CPU or the radio. So, in order - without missing a real fan:
+#   1. GL's hardware table names it (/proc/gl-hw-info/fan "hwmon0 cooling_device0": Beryl 7, Flint 4)
+#   2. a cooling device whose type says fan (pwm-fan: Beryl 7, Flint 4, MT3000; gpio-fan)
+#   3. GL's fan daemon is installed and cooling_device0 isn't a CPU or radio limiter (a fan model reporting another type)
+# FAN_CDEV (e2e) = check only that folder; GLHW_FAN / GLFAN_BIN = stubs for GL's table and daemon.
+_fan_cdev() {
+    local c d
+    if [ -n "${FAN_CDEV:-}" ]; then set -- "$FAN_CDEV"
+    else
+        c=$(awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^cooling_device[0-9]+$/) { print $i; exit } }' "${GLHW_FAN:-/proc/gl-hw-info/fan}" 2>/dev/null)
+        [ -n "$c" ] && [ -d "/sys/class/thermal/$c" ] && { echo "/sys/class/thermal/$c"; return 0; }
+        set -- /sys/class/thermal/cooling_device*
+    fi
+    for d in "$@"; do [ -d "$d" ] || continue; case "$(cat "$d/type" 2>/dev/null)" in *fan*) echo "$d"; return 0 ;; esac; done
+    d=${FAN_CDEV:-/sys/class/thermal/cooling_device0}
+    [ -d "$d" ] && [ -x "${GLFAN_BIN:-/usr/bin/gl_fan}" ] || return 1
+    case "$(cat "$d/type" 2>/dev/null)" in *cpufreq*|*phy*|'') return 1 ;; esac
+    echo "$d"
+}
+_fan_hw_present() { _fan_cdev >/dev/null; }
+# the fan's PWM level file (FAN_PWM = the e2e's stub); empty when there's no fan, so a write goes nowhere
+_fan_pwm() { local d; if [ -n "${FAN_PWM:-}" ]; then echo "$FAN_PWM"; elif d=$(_fan_cdev); then echo "$d/cur_state"; fi; }
 # Fan Management's readings and setpoints (the menu screen and the Admin Panel page): has_fan, c_mode(+_note,
 # _color), c_temp_fmt, c_fan_rpm, c_speed_pct, view_gz, u_min / u_cur / u_wrn / ui_max
 _fan_state() {
     has_fan=true
-    [ ! -d "/sys/class/thermal/cooling_device0" ] && has_fan=false
+    _fan_hw_present || has_fan=false
 
     c_mode="DYNAMIC"; c_mode_note="(system)"
     c_mode_color="${GREEN}"
@@ -6859,7 +7485,7 @@ _fan_state() {
     
     if [ "$has_fan" = "true" ]; then
         c_fan_rpm=$(get_fan_speed)
-        c_pwm=$(cat /sys/class/thermal/cooling_device0/cur_state 2>/dev/null)
+        c_pwm=$(cat "$(_fan_pwm)" 2>/dev/null)
         [ -z "$c_pwm" ] && c_pwm=0
         c_speed_pct=$(( (c_pwm * 100 + 127) / 255 ))
     fi
@@ -6984,7 +7610,7 @@ manage_fan_settings() {
                     pct=$(echo "$pct" | tr -dc '0-9')
                     if [ -n "$pct" ] && [ "$pct" -le 100 ]; then
                         if spin_run "Setting the fan to $pct%" _fan_static_set "$pct"; then
-                            print_success "Fan held at $pct% - kept across reboots"
+                            print_success "Static fan speed set: $pct%"
                         else
                             fail_report "The fan didn't take the $pct% setting" "" "Try again, or choose Enable Dynamic Fan Control (option 2)"
                         fi
@@ -7196,65 +7822,37 @@ NETLIMIT_HOTPLUG="${NETLIMIT_HOTPLUG:-/etc/hotplug.d/iface/60-netlimit}"   # re-
 NETLIMIT_GUEST_OLD="${NETLIMIT_GUEST_OLD:-/etc/init.d/guest_limiter}"
 NL_MAP="${NL_MAP:-/tmp/netlimit_map}"
 
-_netlimit_hash() {
-    awk 'function ord(c){return index(CH,c)}
-         BEGIN{ for(i=1;i<256;i++) CH=CH sprintf("%c",i);
-                s=ARGV[1]; h=5381;
-                for(i=1;i<=length(s);i++) h=(h*33+ord(substr(s,i,1)))%2000000011;
-                printf "%d", h }' "$1"
-}
-netlimit_ifbname() {
-    local iface="$1" name="${1}-ifb"
-    if [ "${#name}" -le 15 ]; then printf '%s' "$name"; else printf 'ifb%s' "$(_netlimit_hash "$iface")"; fi
-}
-netlimit_tc_apply_cmds() {   # <iface> <dl_mbit> <ul_mbit>
-    local iface="$1" dl="${2:-0}" ul="${3:-0}" ifb; ifb=$(netlimit_ifbname "$iface")
-    case "$dl" in ''|*[!0-9]*) dl=0 ;; esac; case "$ul" in ''|*[!0-9]*) ul=0 ;; esac
-    local dl_kbit=$(( dl * 1020 )) ul_kbit=$(( ul * 1040 ))
-    if [ "$ul" -gt 0 ]; then
-        echo "ip link add dev $ifb type ifb"
-        echo "ip link set dev $ifb up"
-        echo "tc qdisc add dev $ifb root handle 1: htb default 1"
-        echo "tc class add dev $ifb parent 1: classid 1:1 htb rate ${ul_kbit}kbit ceil ${ul_kbit}kbit burst 15k cbuffer 15k"
-        echo "tc qdisc add dev $iface clsact"
-        echo "tc filter add dev $iface ingress protocol ip u32 match u32 0 0 action mirred egress redirect dev $ifb"
-        echo "tc filter add dev $iface ingress protocol ipv6 u32 match u32 0 0 action mirred egress redirect dev $ifb"
-    fi
-    if [ "$dl" -gt 0 ]; then
-        echo "tc qdisc add dev $iface root handle 1: htb default 1"
-        echo "tc class add dev $iface parent 1: classid 1:1 htb rate ${dl_kbit}kbit ceil ${dl_kbit}kbit burst 15k cbuffer 15k"
-    fi
-}
-netlimit_tc_clear_cmds() {   # <iface>
-    local iface="$1" ifb; ifb=$(netlimit_ifbname "$iface")
-    echo "tc qdisc del dev $iface root 2>/dev/null"
-    echo "tc qdisc del dev $iface clsact 2>/dev/null"
-    echo "ip link set dev $ifb down 2>/dev/null"
-    echo "ip link del dev $ifb 2>/dev/null"
-}
-# Clear netlimit shaping left on ANY interface that has no configured limit - orphans from a
-# version change, an interrupted op, or a config that diverged from the kernel. Every teardown
-# path (stop(), reset) is config-scoped, so these otherwise persist forever and (before the
-# status fix) read as ACTIVE. Hazard-safe: netlimit_tc_clear_cmds removes the ingress filter
-# (clsact) BEFORE deleting the ifb, so no live redirect is left dangling ([[netlimit-ifb-delete-hazard]]).
+# Clear the limiter's own shapers that no configured limit wants any more - left by a removed limit, an interrupted
+# op, a switch to or from Access Point mode (the LAN's limit moves between br-lan and the uplink port), or GL's client
+# speed limits taking a device over. ONLY recorded shapers (NLX_OWNED) are touched: GL names its own the same way
+# ("br-lan-ifb"), so a name never proves a shaper is ours (it once cleared GL's client limits on every open). The
+# first run after an update - before any record exists - adopts the shapers on configured interfaces' own devices.
+# Hazard-safe: nlx_cleardev removes the ingress redirect BEFORE the ifb ([[netlimit-ifb-delete-hazard]]).
 netlimit_sweep_orphans() {
-    local dev d u
-    # Each netlimit ifb ("<base>-ifb") -> its base interface; if that base has no configured limit,
-    # the whole set (root + clsact + ifb) is an orphan. Catches br-guest-ifb, br-lan-ifb, eth0-ifb, ...
-    ip -o link show type ifb 2>/dev/null | awk -F': ' '{print $2}' | sed 's/@.*//' | while read -r dev; do
-        case "$dev" in *-ifb) dev=${dev%-ifb} ;; *) continue ;; esac
-        d=$(netlimit_conf_field "$dev" 2); u=$(netlimit_conf_field "$dev" 3)
-        { [ "${d:-0}" -gt 0 ] || [ "${u:-0}" -gt 0 ]; } && continue   # a real limit -> leave it alone
-        netlimit_tc_clear_cmds "$dev" | sh 2>/dev/null
-    done
-    # A download-only orphan can leave an htb root on a bridge with no ifb - sweep those too.
-    ip -o link show type bridge 2>/dev/null | awk -F': ' '{print $2}' | sed 's/@.*//' | while read -r dev; do
-        case "$dev" in br-*) ;; *) continue ;; esac
-        tc qdisc show dev "$dev" 2>/dev/null | grep -q htb || continue
-        d=$(netlimit_conf_field "$dev" 2); u=$(netlimit_conf_field "$dev" 3)
-        { [ "${d:-0}" -gt 0 ] || [ "${u:-0}" -gt 0 ]; } && continue
-        netlimit_tc_clear_cmds "$dev" | sh 2>/dev/null
-    done
+    local dev iface d u w
+    _nlx_load
+    # a boot service from another toolkit version is replaced, so the boot and the minute repair follow these rules
+    # (flash: written only when it differs)
+    if [ -f "$NETLIMIT_INIT" ]; then
+        ( NETLIMIT_INIT="/tmp/.nl_init.$$"; NETLIMIT_HOTPLUG="/tmp/.nl_hp.$$"; netlimit_service_write )
+        cmp -s "/tmp/.nl_init.$$" "$NETLIMIT_INIT" || netlimit_service_write
+        rm -f "/tmp/.nl_init.$$" "/tmp/.nl_hp.$$"
+    fi
+    if [ ! -f "$NLX_OWNED" ]; then
+        : > "$NLX_OWNED"
+        netlimit_conf_list | while IFS='|' read -r iface d; do
+            [ -n "$iface" ] && ! nlx_glqos "$iface" && nlx_shaped "$iface" && nlx_own "$iface" "$iface"
+        done
+    fi
+    w="$NLX_OWNED.sweep"; cp "$NLX_OWNED" "$w" 2>/dev/null || return 0
+    while IFS='|' read -r dev iface; do
+        [ -n "$dev" ] || continue
+        d=$(netlimit_conf_field "$iface" 2); u=$(netlimit_conf_field "$iface" 3)
+        nlx_glqos "$dev" && { nlx_disown "$dev"; continue; }   # GL's queues now - drop the record, leave them be
+        { [ "${d:-0}" -gt 0 ] || [ "${u:-0}" -gt 0 ]; } && [ "$(nlx_dev "$iface")" = "$dev" ] && continue
+        nlx_cleardev "$dev"
+    done < "$w"
+    rm -f "$w"
 }
 netlimit_zone_of() {   # <network-name> -> firewall zone
     local net="$1" i=0 zn nets m
@@ -7329,8 +7927,107 @@ netlimit_conf_del()   {
     [ -s "$NETLIMIT_CONF" ] || rm -f "$NETLIMIT_CONF"
 }
 netlimit_any_limited() { netlimit_conf_list | awk -F'|' '($2+0)>0||($3+0)>0{n++} END{exit !n}'; }
+# The shaping engine: written into the boot service (which runs without the toolkit) AND loaded by the toolkit
+# (_nlx_load), so both apply, clear and judge a limit the same way. Three rules live here and nowhere else:
+#  1. An access point (GL Access Point mode) bridges its LAN to the main router through the old WAN port, so br-lan
+#     carries only the access point's own traffic - the LAN's limit goes on that uplink port, its directions reversed.
+#  2. GL's own client speed limits (gl_eqos, the Clients page) and QoS priorities (gl_dpi_qos) shape the LAN / guest /
+#     IoT / VLAN bridges and the WAN, clearing whatever was there - the limiter stays off those devices then. The
+#     toolkit's own HW-acceleration padlock (a 00:00:00:00:00:00 "client") also starts gl_eqos, whose queues then limit
+#     nothing and took the limiter's place at boot (Flint 4, 2026-11-20) - those are replaced, and the minute repair
+#     re-applies any limit that isn't the limiter's own.
+#  3. Only shapers this limiter put up are ever cleared: each one is recorded in NLX_OWNED ("device|interface").
+_netlimit_lib() {
+    cat <<'NLXEOF'
+NLX_OWNED=${NLX_OWNED:-/tmp/netlimit.owned}
+NLX_SYS=${NLX_SYS:-/sys/class/net}
+nlx_ifb() {
+    local n="${1}-ifb"
+    if [ "${#n}" -le 15 ]; then printf '%s' "$n"; else
+        printf 'ifb%s' "$(awk 'function ord(c){return index(CH,c)} BEGIN{for(i=1;i<256;i++)CH=CH sprintf("%c",i);s=ARGV[1];h=5381;for(i=1;i<=length(s);i++)h=(h*33+ord(substr(s,i,1)))%2000000011;printf "%d",h}' "$1")"
+    fi
+}
+nlx_uplink() {   # GL Access Point mode -> the bridged uplink port (GL's WAN port, now a br-lan member)
+    local d p
+    [ "$(uci -q get glconfig.general.mode 2>/dev/null)" = ap ] || return 1
+    d=$(jsonfilter -i "${NLX_BOARD:-/etc/board.json}" -e '@.network.wan.device' 2>/dev/null)
+    [ -n "$d" ] && [ -e "$NLX_SYS/br-lan/brif/$d" ] && { printf '%s' "$d"; return 0; }
+    for p in "$NLX_SYS"/br-lan/brif/*; do
+        p=${p##*/}; case "$p" in wan|wan[0-9]*) printf '%s' "$p"; return 0 ;; esac
+    done
+    return 1
+}
+nlx_dev() { local u; [ "$1" = br-lan ] && u=$(nlx_uplink) && { printf '%s' "$u"; return 0; }; printf '%s' "$1"; }
+nlx_glqos() {   # <device> -> 0 when GL's OWN shaping is in use on it: client speed limits (gl_eqos) for a real device, or
+                # QoS priorities (gl_dpi_qos). The 00:00:00:00:00:00 "client" is the toolkit's own HW-acceleration padlock
+                # (set_hw_accel restrict): it makes gl_eqos put up queues that limit nothing - those the limiter replaces.
+    local w
+    if awk '/^[[:space:]]*#/ { next } /^config / { q = ($2 == "queue" || $2 == "client") }
+            q && $1 == "option" && $2 == "mac" { m = $3; gsub(/\047|"/, "", m); if (m != "00:00:00:00:00:00") f = 1 }
+            END { exit !f }' "${NLX_QOS:-/etc/config/qos}" 2>/dev/null; then
+        case "$1" in br-lan|br-guest|br-iot|br-vlan*) return 0 ;; esac
+        w=$(uci -q get board_special.hardware.wan 2>/dev/null); [ -n "$w" ] || w=$(cat /proc/gl-hw-info/wan 2>/dev/null)
+        [ -n "$w" ] && [ "$1" = "$w" ] && return 0
+    fi
+    [ "$(uci -q get gl_dpi_qos.qos.prio_enable 2>/dev/null)" = 1 ] && case "$1" in br-lan|br-guest) return 0 ;; esac
+    return 1
+}
+nlx_shaped() { tc qdisc show dev "$1" 2>/dev/null | grep -qE 'htb|clsact'; }
+nlx_owned()  { grep "|$1\$" "$NLX_OWNED" 2>/dev/null | cut -d'|' -f1; }   # <iface> -> the device(s) shaped for it
+nlx_own()    { { grep -v "^$1|" "$NLX_OWNED" 2>/dev/null; printf '%s|%s\n' "$1" "$2"; } > "$NLX_OWNED.$$" && mv "$NLX_OWNED.$$" "$NLX_OWNED"; }
+nlx_disown() { [ -f "$NLX_OWNED" ] || return 0; grep -v "^$1|" "$NLX_OWNED" > "$NLX_OWNED.$$"; mv "$NLX_OWNED.$$" "$NLX_OWNED"; }
+nlx_ours() {   # <device> <iface> -> 0 when the shaper on it is this limiter's: recorded - or, before any record exists
+               # (a toolkit update ahead of a reboot), one on the interface's own device that GL's limits don't own.
+               # Once GL's client speed limits own the device its queues are GL's (they replaced ours): never ours.
+    nlx_glqos "$1" && { nlx_disown "$1"; return 1; }
+    grep -q "^$1|" "$NLX_OWNED" 2>/dev/null && return 0
+    [ -f "$NLX_OWNED" ] && return 1
+    [ "$1" = "$2" ] && ! nlx_glqos "$1" && nlx_shaped "$1"
+}
+nlx_cleardev() {   # the queues and the ingress redirect BEFORE the ifb: never an ifb while a redirect into it is live
+    local ifb; ifb=$(nlx_ifb "$1")
+    tc qdisc del dev "$1" root   2>/dev/null
+    tc qdisc del dev "$1" clsact 2>/dev/null
+    ip link set dev "$ifb" down 2>/dev/null
+    ip link del dev "$ifb"      2>/dev/null
+    nlx_disown "$1"
+}
+nlx_clear() {   # <iface> -> every shaper put up for it (its own device, an access point's uplink port, or both)
+    local d
+    for d in $(nlx_owned "$1") "$1" "$(nlx_dev "$1")"; do nlx_ours "$d" "$1" && nlx_cleardev "$d"; done
+    return 0
+}
+nlx_apply() {   # <device> <egress mbit> <ingress mbit>: egress = an htb root, ingress = clsact -> ifb htb
+    local dev="$1" eg="$2" ing="$3" ifb ek ik; ifb=$(nlx_ifb "$dev"); ek=$((eg*1020)); ik=$((ing*1040))
+    if [ "$ing" -gt 0 ]; then
+        ip link add dev "$ifb" type ifb; ip link set dev "$ifb" up
+        tc qdisc add dev "$ifb" root handle 1: htb default 1
+        tc class add dev "$ifb" parent 1: classid 1:1 htb rate ${ik}kbit ceil ${ik}kbit burst 15k cbuffer 15k
+        tc qdisc add dev "$dev" clsact
+        tc filter add dev "$dev" ingress protocol ip   u32 match u32 0 0 action mirred egress redirect dev "$ifb"
+        tc filter add dev "$dev" ingress protocol ipv6 u32 match u32 0 0 action mirred egress redirect dev "$ifb"
+    fi
+    if [ "$eg" -gt 0 ]; then
+        tc qdisc add dev "$dev" root handle 1: htb default 1
+        tc class add dev "$dev" parent 1: classid 1:1 htb rate ${ek}kbit ceil ${ek}kbit burst 15k cbuffer 15k
+    fi
+}
+nlx_one() {   # <iface> <dl> <ul> -> 0 applied | 1 its device isn't up yet | 2 GL's client speed limits own the device
+    local dev; dev=$(nlx_dev "$1")
+    nlx_clear "$1"
+    [ -d "$NLX_SYS/$dev" ] || return 1
+    nlx_glqos "$dev" && return 2
+    # still shaped after clearing ours: gl_eqos's queues for the toolkit's padlock (they limit nothing) - replaced
+    nlx_shaped "$dev" && nlx_cleardev "$dev"
+    # a router's LAN bridge sends client downloads (egress); an access point's uplink port sends their uploads
+    if [ "$dev" = "$1" ]; then nlx_apply "$dev" "$2" "$3"; else nlx_apply "$dev" "$3" "$2"; fi
+    nlx_own "$dev" "$1"
+}
+NLXEOF
+}
+_nlx_load() { command -v nlx_one >/dev/null 2>&1 || eval "$(_netlimit_lib)"; }
 netlimit_service_write() {
-    cat > "$NETLIMIT_INIT" <<'INITEOF'
+    { cat <<'INITEOF'
 #!/bin/sh /etc/rc.common
 # netlimit - per-interface bandwidth limiter (generated by glinet_utils; do not edit).
 # Boot applies every limit whose interface already exists; /etc/hotplug.d/iface/60-netlimit re-applies
@@ -7342,47 +8039,27 @@ EXTRA_COMMANDS="reapply verify"
 EXTRA_HELP="	reapply <iface>	Re-apply the limit configured for one interface
 	verify		Re-apply any limit whose shaping has gone missing (run every minute from cron)"
 CONF=/etc/netlimit.conf
-_ifbname() {
-    local n="${1}-ifb"
-    if [ "${#n}" -le 15 ]; then printf '%s' "$n"; else
-        printf 'ifb%s' "$(awk 'function ord(c){return index(CH,c)} BEGIN{for(i=1;i<256;i++)CH=CH sprintf("%c",i);s=ARGV[1];h=5381;for(i=1;i<=length(s);i++)h=(h*33+ord(substr(s,i,1)))%2000000011;printf "%d",h}' "$1")"
-    fi
-}
-_apply() {
-    local iface="$1" dl="$2" ul="$3" ifb dk uk; ifb=$(_ifbname "$iface"); dk=$((dl*1020)); uk=$((ul*1040))
-    if [ "$ul" -gt 0 ]; then
-        ip link add dev "$ifb" type ifb; ip link set dev "$ifb" up
-        tc qdisc add dev "$ifb" root handle 1: htb default 1
-        tc class add dev "$ifb" parent 1: classid 1:1 htb rate ${uk}kbit ceil ${uk}kbit burst 15k cbuffer 15k
-        tc qdisc add dev "$iface" clsact
-        tc filter add dev "$iface" ingress protocol ip   u32 match u32 0 0 action mirred egress redirect dev "$ifb"
-        tc filter add dev "$iface" ingress protocol ipv6 u32 match u32 0 0 action mirred egress redirect dev "$ifb"
-    fi
-    if [ "$dl" -gt 0 ]; then
-        tc qdisc add dev "$iface" root handle 1: htb default 1
-        tc class add dev "$iface" parent 1: classid 1:1 htb rate ${dk}kbit ceil ${dk}kbit burst 15k cbuffer 15k
-    fi
-}
-_clear() {
-    local iface="$1" ifb; ifb=$(_ifbname "$iface")
-    tc qdisc del dev "$iface" root   2>/dev/null
-    tc qdisc del dev "$iface" clsact 2>/dev/null
-    ip link set dev "$ifb" down 2>/dev/null
-    ip link del dev "$ifb"      2>/dev/null
-}
+INITEOF
+    _netlimit_lib
+    cat <<'INITEOF'
 _flush() {
     [ -x /etc/init.d/mtk-hwnat ]   && /etc/init.d/mtk-hwnat   restart 2>/dev/null
     [ -x /etc/init.d/shortcut-fe ] && /etc/init.d/shortcut-fe restart 2>/dev/null
     [ -x /etc/init.d/bridger ]     && /etc/init.d/bridger     restart >/dev/null 2>&1
 }
 _rows() { [ -f "$CONF" ] && grep -vE '^#|^[[:space:]]*$' "$CONF"; }
-_one() {   # <iface> <dl> <ul> - apply one row if its interface exists (else hotplug does it on ifup)
+_one() {   # <iface> <dl> <ul> - apply one row if its device exists (else hotplug does it on ifup)
+    local d
     case "$2" in ''|*[!0-9]*) set -- "$1" 0 "$3" ;; esac; case "$3" in ''|*[!0-9]*) set -- "$1" "$2" 0 ;; esac
     [ "$2" -eq 0 ] && [ "$3" -eq 0 ] && return 0
-    [ -d "/sys/class/net/$1" ] || { logger -t netlimit "$1 not up yet - its limit applies when it comes up"; return 0; }
-    _clear "$1"; _apply "$1" "$2" "$3"
-    if tc qdisc show dev "$1" 2>/dev/null | grep -qE 'htb|clsact'; then logger -t netlimit "limit applied on $1 (down $2 / up $3 Mbit/s)"
-    else logger -t netlimit "limit on $1 did NOT apply"; fi
+    d=$(nlx_dev "$1")
+    nlx_one "$1" "$2" "$3"
+    case $? in
+        1) logger -t netlimit "$d not up yet - the limit on $1 applies when it comes up" ;;
+        2) logger -t netlimit "GL.iNet's client speed limits or QoS shape $d - the limit on $1 stays off" ;;
+        *) if nlx_shaped "$d"; then logger -t netlimit "limit applied on $1$([ "$d" = "$1" ] || echo " (uplink port $d)") (down $2 / up $3 Mbit/s)"
+           else logger -t netlimit "limit on $1 did NOT apply"; fi ;;
+    esac
 }
 start() {
     _rows | while IFS='|' read -r iface dl ul webui persist; do [ -n "$iface" ] && _one "$iface" "$dl" "$ul"; done
@@ -7393,22 +8070,31 @@ reapply() {
     _rows | while IFS='|' read -r iface dl ul webui persist; do [ "$iface" = "$want" ] && _one "$iface" "$dl" "$ul"; done
 }
 # Some firmware services clear or rebuild interface queues after boot without an ifup (seen on an
-# OpenWrt 25 GL build, 2026-09-28) - so every minute, re-apply only the limits whose shaping is gone.
+# OpenWrt 25 GL build, 2026-09-28) - so every minute, re-apply only the limits whose shaping is gone: missing, put up
+# by something else (GL's own limits once took the queues over and passed an "is there an htb?" check), or on the
+# wrong device after a switch to or from Access Point mode.
 verify() {
+    local d eg ing
     _rows | while IFS='|' read -r iface dl ul webui persist; do
-        [ -n "$iface" ] && [ -d "/sys/class/net/$iface" ] || continue
+        [ -n "$iface" ] || continue
         case "$dl" in ''|*[!0-9]*) dl=0 ;; esac; case "$ul" in ''|*[!0-9]*) ul=0 ;; esac
-        { [ "$dl" -gt 0 ] && ! tc qdisc show dev "$iface" 2>/dev/null | grep -q htb; } \
-          || { [ "$ul" -gt 0 ] && ! tc qdisc show dev "$iface" 2>/dev/null | grep -q clsact; } || continue
-        logger -t netlimit "shaping on $iface had gone missing - re-applying"
+        [ "$dl" -gt 0 ] || [ "$ul" -gt 0 ] || continue
+        d=$(nlx_dev "$iface"); [ -d "$NLX_SYS/$d" ] || continue
+        nlx_glqos "$d" && continue
+        if [ "$d" = "$iface" ]; then eg=$dl; ing=$ul; else eg=$ul; ing=$dl; fi
+        [ "$(nlx_owned "$iface")" = "$d" ] \
+          && { [ "$eg" -eq 0 ] || tc qdisc show dev "$d" 2>/dev/null | grep -q htb; } \
+          && { [ "$ing" -eq 0 ] || tc qdisc show dev "$d" 2>/dev/null | grep -q clsact; } && continue
+        logger -t netlimit "shaping on $d had gone missing - re-applying"
         _one "$iface" "$dl" "$ul"
     done
 }
 stop() {
-    _rows | while IFS='|' read -r iface rest; do [ -n "$iface" ] && _clear "$iface"; done
+    _rows | while IFS='|' read -r iface rest; do [ -n "$iface" ] && nlx_clear "$iface"; done
     _flush
 }
 INITEOF
+    } > "$NETLIMIT_INIT"
     chmod +x "$NETLIMIT_INIT"
     mkdir -p "$(dirname "${NETLIMIT_HOTPLUG:-/etc/hotplug.d/iface/60-netlimit}")"
     cat > "${NETLIMIT_HOTPLUG:-/etc/hotplug.d/iface/60-netlimit}" <<'HPEOF'
@@ -7469,7 +8155,7 @@ netlimit_set() {   # iface dl ul  (0/0 removes)
     # Clear this interface's live shaping FIRST: on removal the row is gone before the service
     # restarts, so the service's stop() (which only clears rows still in the config) would
     # otherwise orphan it. On a change/set the reload re-applies from the new config.
-    netlimit_tc_clear_cmds "$i" | sh 2>/dev/null
+    _nlx_load; nlx_clear "$i"
     if [ "$dl" -eq 0 ] && [ "$ul" -eq 0 ]; then netlimit_conf_del "$i"
     else netlimit_conf_put "$i" "$dl" "$ul" "${wb:-0}" "${ps:-0}"; fi
     netlimit_service_write; netlimit_offload_sync; netlimit_reload; netlimit_persist_sync
@@ -7642,17 +8328,18 @@ netlimit_reshape() {   # <dev> <up|down> - re-apply this interface's configured 
     # present, so the row reads BYPASSED (offload on) / ACTIVE (offload off) like the others. On down,
     # tear the shaping down so no orphan ifb device lingers.
     local dev="$1" want="$2" dl ul j=0
+    _nlx_load
     dl=$(netlimit_conf_field "$dev" 2); ul=$(netlimit_conf_field "$dev" 3)
     case "$dl" in ''|*[!0-9]*) dl=0 ;; esac; case "$ul" in ''|*[!0-9]*) ul=0 ;; esac
     if [ "$want" = up ]; then
         if [ "$dl" -gt 0 ] || [ "$ul" -gt 0 ]; then
-            while [ ! -d "/sys/class/net/$dev" ] && [ "$j" -lt 10 ]; do sleep 1; j=$((j+1)); done
-            netlimit_tc_clear_cmds "$dev" | sh 2>/dev/null
-            netlimit_tc_apply_cmds "$dev" "$dl" "$ul" | sh 2>/dev/null
+            while [ ! -d "$NLX_SYS/$(nlx_dev "$dev")" ] && [ "$j" -lt 10 ]; do sleep 1; j=$((j+1)); done
+            nlx_one "$dev" "$dl" "$ul"
         fi
     else
-        netlimit_tc_clear_cmds "$dev" | sh 2>/dev/null
+        nlx_clear "$dev"
     fi
+    return 0
 }
 netlimit_net_wifi() {   # <net> -> "iface|band|ssid|disabled" per wifi-iface; 2.4/5/6 GHz first, Other last
     # Band comes from the iface's radio (wireless.<radio>.band = 2g/5g/6g). MLO member links (wlanmld*)
@@ -7760,9 +8447,10 @@ offload_ref_ceiling() {
 # persistence, and stop/remove the boot service. Leaves the box as if netlimit never ran.
 netlimit_reset_all() {
     local iface s changed=0
-    # 1. clear live shaping for every configured interface
+    # 1. clear live shaping for every configured interface (wherever it sits - an access point's uplink port too)
+    _nlx_load
     netlimit_conf_list | while IFS='|' read -r iface s; do
-        [ -n "$iface" ] && netlimit_tc_clear_cmds "$iface" | sh 2>/dev/null
+        [ -n "$iface" ] && nlx_clear "$iface"
     done
     # 2. delete every netlimit_* firewall rule we ever created (router + legacy webui names)
     for s in $(uci show firewall 2>/dev/null | sed -n 's/^firewall\.\(netlimit_[A-Za-z0-9_]*\)=rule$/\1/p'); do
@@ -7859,9 +8547,18 @@ The grid
     across firmware upgrades, and whether a limit is ACTIVE right now (a limit shows BYPASSED
     if HW acceleration is on, since offload skips the shaper). Router and Status are MEASURED
     from the live firewall and tc state, not from stored settings.
+{cli}
   * Pick a number to open that network and set its limits.
   * [R] Reset reverts everything to defaults: removes every limit and router rule,
     re-enables HW acceleration, and stops the background service (asks first).
+{/cli}
+{web}
+  * The gear at the end of a network's row opens its settings in one dialog: Download /
+    Upload, router access, persistence, and bringing it up or down (per Wi-Fi band where it
+    has several) - only what applies to that network. Apply runs only what you changed.
+  * Reset reverts everything to defaults: removes every limit and router rule,
+    re-enables HW acceleration, and stops the background service (asks first).
+{/web}
 
 Hardware acceleration
 ---------------------
@@ -7872,14 +8569,30 @@ Hardware acceleration
     shape. ENABLED is green when you have no limits (nothing is bypassed) and turns YELLOW
     if it is on while a limit exists - that limit is then BYPASSED (offload skips the
     shaper) until acceleration is disabled again.
-  * [H] is a manual override (Enable / Disable) of that automatic behaviour. You rarely
+{cli}
+  * Enable / Disable HW Acceleration is a manual override of that automatic behaviour. You rarely
     need it - it's there to force acceleration on or off independently of your limits.
+{/cli}
+{web}
+  * The HW Acceleration switch (then Apply) is a manual override of that automatic behaviour.
+    You rarely need it - it's there to force acceleration on or off independently of your limits.
+{/web}
   * What it costs (measured): shaping moves forwarding into software, so the CPU does more
     per packet. On a dual-core MediaTek router pushing ~309 Mbit/s of routed traffic, CPU
     went from about 8% with offload ON to about 48% with it OFF - and the software path on
     that class of chip tops out near 700 Mbit/s. So on a 1 Gbps WAN there's comfortable
     headroom for everyday use; it bites harder on 2.5G/10G links or when you're near that
     ceiling. Faster CPUs (newer Flint-class routers) pay far less.
+
+Access points and GL.iNet's own limits
+--------------------------------------
+  * On an access point (GL Access Point mode) the LAN is bridged to the main router
+    through the uplink port, so the LAN limit is set there (marked †) - the access
+    point's total to the main router. Where the router's ports share one switch chip,
+    wired clients are switched in hardware and only Wi-Fi clients are limited.
+  * GL.iNet's own client speed limits (Clients page) and QoS priorities use the same
+    network queues. While they're on, a network they shape shows GL.iNet‡ and a limit
+    here stays off - turn them off in GL.iNet's Admin Panel to set one here.
 
 Per-network options
 -------------------
@@ -7892,8 +8605,14 @@ Per-network options
       - partial   (yellow) only some ports - typically the DNS/DHCP that GL opens by
                            default; the detail page lists exactly which (service/port/proto)
       - blocked   (red)    no router services reachable at all (rare)
+{cli}
     "Enable Router to Be Reachable on All Ports" opens every port; the matching "Disable ..."
     removes only that and falls back to partial (it does NOT block - DNS/DHCP keep working).
+{/cli}
+{web}
+    "Router reachable on all ports" on opens every port; off removes only that and falls
+    back to partial (it does NOT block - DNS/DHCP keep working).
+{/web}
     On an ISOLATED network (walled off from your other networks) it warns and confirms first,
     since opening all ports also exposes the router's admin UI / SSH to that network.
     Networks whose zone already accepts input (the LAN,
@@ -7918,10 +8637,12 @@ Per-network options
   Values explained
   ────────────────
   * HW Acceleration = ENABLED (yellow, with a notice): a limit exists, so the limits are
-    BYPASSED - [H] turns acceleration off and enforces them.
+    BYPASSED - turning HW Acceleration off enforces them.
   * Persist = YES: the limit is kept across firmware updates; NO: kept across reboots only.
   * Router = REACHABLE / PARTIAL / BLOCKED: all / some / none of the router's own ports
     (the legend under the table).
+  * Status = GL.iNet‡ (yellow): GL.iNet's client speed limits or QoS shape that network,
+    so no limit from here applies to it.
 HELPEOF
 }
 
@@ -7973,7 +8694,7 @@ _netlimit_bands_edit() {   # <net> <dev> - multi-select which sub-interfaces (ba
     done
 }
 _netlimit_edit() {   # <map-line>
-    local idx name iface type zone dl ul wb ps st ans rl ifstate _dis _togglable _iso dev _wcount _bup _banded _blabel _acts _nn
+    local idx name iface type zone dl ul wb ps st ans rl ifstate _dis _togglable _iso dev _wcount _bup _banded _blabel _acts _nn _ndev
     IFS='|' read -r idx name iface type zone dl ul wb ps st ifstate <<EOF
 $1
 EOF
@@ -7985,7 +8706,9 @@ EOF
         ps=$(netlimit_conf_field "$iface" 5); wb=$(netlimit_router_state "$zone")   # MEASURED, live
         : "${dl:=0}"; : "${ul:=0}"; : "${ps:=0}"
         st="INACTIVE"   # follows the configured limit, not a stray qdisc (see _nl_map_row)
-        if [ "$dl" -gt 0 ] || [ "$ul" -gt 0 ]; then
+        _nlx_load; _ndev=$(nlx_dev "$iface")
+        if nlx_glqos "$_ndev"; then st="GL.iNet‡"
+        elif [ "$dl" -gt 0 ] || [ "$ul" -gt 0 ]; then
             [ "$(offload_state)" = off ] && st="ACTIVE" || st="BYPASSED (HW accel on)"
         fi
         # Recompute If-State live - band-aware for wifi networks (UP iff any band up), else the
@@ -7997,7 +8720,7 @@ EOF
         [ "$ifstate" = down ] && wb=na   # a down network is unreachable - don't imply a router state
         # What this network offers comes from netlimit_net_actions (shared with the Admin Panel). A network with
         # 2+ Wi-Fi bands gets per-band control (a grid); otherwise guest/iot/vlan get the whole-interface toggle.
-        _acts=$(netlimit_net_actions "$idx|$name|$iface|$type|$zone|$dl|$ul|$wb|$ps|$st|$ifstate")
+        _acts=$(netlimit_net_actions "$idx|$name|$iface|$type|$zone|$dl|$ul|$wb|$ps|$([ "$st" = "GL.iNet‡" ] && echo glqos || echo "$st")|$ifstate")
         _wcount=0; _bup=0; _banded=0; _togglable=0
         case "$_acts" in *bands*) _banded=1; _togglable=1 ;; *toggle*) _togglable=1 ;; esac
         if [ "$_banded" = 1 ]; then
@@ -8009,13 +8732,16 @@ EOF
         # Download, Upload, Router, Persist), then a blank line, then the numbered options. Status
         # VALUES are ALL CAPS (UX std); identifiers (network name, br-*) stay lowercase.
         # same colours as the map screen: ACTIVE green, BYPASSED yellow, INACTIVE grey
-        case "$st" in ACTIVE) _stc=$GREEN ;; BYPASSED*) _stc=$YELLOW ;; *) _stc=$GREY ;; esac
+        case "$st" in ACTIVE) _stc=$GREEN ;; BYPASSED*|GL.iNet*) _stc=$YELLOW ;; *) _stc=$GREY ;; esac
         # Outdented labels are cyan with DEFAULT fact values; indented rows are white keys with
         # blue facts / state colours (indent cascade, see the Status values rule).
         printf " %bStatus:%b      %b%s%b\n" "$CYAN" "$RESET" "$_stc" "$st" "$RESET"
         _nn=$(_nl_net_note "$name" "$type")
         printf " %bNetwork:%b     %s%b\n" "$CYAN" "$RESET" "$name" "${_nn:+  $GREY($_nn)$RESET}"
         printf " %bInterface:%b   %s\n" "$CYAN" "$RESET" "$iface"
+        # an access point: the limit sits on the bridged uplink port to the main router
+        [ "$_ndev" != "$iface" ] && printf " %bUplink port:%b %s%b\n" "$CYAN" "$RESET" "$_ndev" \
+            "$(_m=$(_nl_main_router); [ -n "$_m" ] && printf '  %b(to the main router %s)%b' "$GREY" "$_m" "$RESET")"
         _upc="${GREEN}UP${RESET}"
         if [ "$ifstate" = down ]; then printf " %bIf-State:%b    %bDOWN%b\n" "$CYAN" "$RESET" "$GREY" "$RESET"
         else printf " %bIf-State:%b    %b\n" "$CYAN" "$RESET" "$_upc"; fi
@@ -8085,7 +8811,29 @@ EOF
                 0) return ;;
                 *) print_error "Invalid option"; sleep 1 ;;
             esac
+        elif [ "$st" = "GL.iNet‡" ]; then
+            # GL's client speed limits own this network's queues: nothing can be set here (menu rule 1) - only a limit
+            # configured before can be removed, so it doesn't spring back once GL's limits are gone
+            print_warning "$(_nl_glqos_note)"
+            printf "\n"
+            if [ "${dl:-0}" -gt 0 ] || [ "${ul:-0}" -gt 0 ]; then
+                printf " %s%sDisable Limit\n" "$N1" "$NSEP"
+                printf " %s%sBack\n" "$N0" "$NSEP"
+                printf "\nChoose [1/0]: "
+            else
+                printf " %s%sBack\n" "$N0" "$NSEP"
+                printf "\nChoose [0]: "
+            fi
+            read -r ans; printf "\n"
+            case "$ans" in
+                1) { [ "${dl:-0}" -gt 0 ] || [ "${ul:-0}" -gt 0 ]; } || { print_error "Invalid option"; sleep 1; continue; }
+                   spin_run "Removing the limits" netlimit_set "$iface" 0 0 ;;
+                0) return ;;
+                *) print_error "Invalid option"; sleep 1 ;;
+            esac
         else
+            # an access point: what the LAN limit covers there (the † sentence)
+            [ "$_ndev" != "$iface" ] && { print_info "$(_nl_ap_note)"; printf "\n"; }
             printf " %s%sSet Download Limit\n" "$N1" "$NSEP"
             printf " %s%sSet Upload Limit\n"   "$N2" "$NSEP"
             # 3 never dead-ends: when the zone governs router access (or there's no zone) it can't be
@@ -8117,16 +8865,13 @@ EOF
             [ -n "$_nbr" ] && [ "$ans" = "$_nbr" ] && ans=bring
             [ -n "$_nun" ] && [ "$ans" = "$_nun" ] && ans=unlimit
             case "$ans" in
-                1) printf "Download limit in Mbps (0 = none): "; read -r v; case "$v" in
-                     ''|*[!0-9]*) print_error "Numbers only"; sleep 1 ;;
-                     *) if [ "$v" -gt 0 ] || [ "$ul" -gt 0 ]; then _netlimit_offload_ok || continue; fi
-                        printf '\n'
-                        spin_run "Applying limit" netlimit_set "$iface" "$v" "$ul" ;; esac ;;
-                2) printf "Upload limit in Mbps (0 = none): "; read -r v; case "$v" in
-                     ''|*[!0-9]*) print_error "Numbers only"; sleep 1 ;;
-                     *) if [ "$v" -gt 0 ] || [ "$dl" -gt 0 ]; then _netlimit_offload_ok || continue; fi
-                        printf '\n'
-                        spin_run "Applying limit" netlimit_set "$iface" "$dl" "$v" ;; esac ;;
+                # a limit is typed (the typed-answer standard: 0 cancels); removing one is Disable Limit
+                1) ASK_LO=1; ASK_HI=100000; ask_text "Enter download limit" "1-100000 Mbps" ask_chk_num || continue
+                   _netlimit_offload_ok || continue; printf '\n'
+                   spin_run "Applying limit" netlimit_set "$iface" "$TEXT_ANS" "$ul" ;;
+                2) ASK_LO=1; ASK_HI=100000; ask_text "Enter upload limit" "1-100000 Mbps" ask_chk_num || continue
+                   _netlimit_offload_ok || continue; printf '\n'
+                   spin_run "Applying limit" netlimit_set "$iface" "$dl" "$TEXT_ANS" ;;
                 3) case "$wb" in
                      blocked|partial)
                         # Opening ALL router ports to an ISOLATED network exposes admin UI/SSH to a
@@ -8144,7 +8889,20 @@ EOF
                           press_any_key ;;
                    esac ;;
                 4) netlimit_conf_put "$iface" "$dl" "$ul" "$(netlimit_conf_field "$iface" 4)" "$([ "$ps" = 1 ] && echo 0 || echo 1)"; netlimit_persist_sync ;;
-                unlimit) spin_run "Removing limit" netlimit_set "$iface" 0 0 ;;
+                unlimit)   # both set: which one (agreed 2026-11-13); one set: the named action is the decision
+                   if [ "${dl:-0}" -gt 0 ] && [ "${ul:-0}" -gt 0 ]; then
+                       printf "Disable which limit?\n\n %s%sDownload (%s)\n %s%sUpload (%s)\n %s%sBoth\n %s%sBack\n" \
+                           "$N1" "$NSEP" "$(_nl_rate "$dl")" "$N2" "$NSEP" "$(_nl_rate "$ul")" "$N3" "$NSEP" "$N0" "$NSEP"
+                       printf "\nChoose [1-3/0]: "; read -r v; printf '\n'
+                       case "$v" in
+                           1) spin_run "Removing the download limit" netlimit_set "$iface" 0 "$ul" ;;
+                           2) spin_run "Removing the upload limit" netlimit_set "$iface" "$dl" 0 ;;
+                           3) spin_run "Removing the limits" netlimit_set "$iface" 0 0 ;;
+                           0|'') : ;;
+                           *) print_error "Invalid option"; sleep 1 ;;
+                       esac
+                   elif [ "${dl:-0}" -gt 0 ]; then spin_run "Removing the download limit" netlimit_set "$iface" 0 0
+                   else spin_run "Removing the upload limit" netlimit_set "$iface" 0 0; fi ;;
                 bring) if [ "$_banded" = 1 ]; then _netlimit_bands_edit "$name" "$dev"
                        else spin_run "Bringing $name down" netlimit_ifset "$name" down || _nl_toggle_fail "$name didn't go down"; fi ;;
                 0) return ;;
@@ -8164,6 +8922,25 @@ _nl_net_note() {   # <name> <type> -> what a network carries, where it isn't obv
     [ "$(netlimit_net_wifi "$1" | grep -c .)" -gt 0 ] && echo "wired + main Wi-Fi" || echo "wired"
 }
 _nl_wifi_restart() { echo "Applying restarts Wi-Fi - devices may disconnect briefly"; }   # the band grid's note (menu + web)
+# Where a network's limit sits, as both interfaces show it: its own device, or - on an access point - the uplink port
+# with the † mark that the note below explains
+_nl_dev_shown() { local d; _nlx_load; d=$(nlx_dev "$1"); if [ "$d" = "$1" ]; then printf '%s' "$1"; else printf '%s†' "$d"; fi; }
+_nl_uplink_switched() {   # <port> -> 0 when it shares a switch chip with another LAN port: wired traffic between them is
+    local id p             # switched in hardware and never reaches the limiter (MT7621 boards); separate ports reach it
+    id=$(cat "$NLX_SYS/$1/phys_switch_id" 2>/dev/null); [ -n "$id" ] || return 1
+    for p in "$NLX_SYS"/br-lan/brif/*; do
+        p=${p##*/}; [ "$p" = "$1" ] && continue
+        [ "$(cat "$NLX_SYS/$p/phys_switch_id" 2>/dev/null)" = "$id" ] && return 0
+    done
+    return 1
+}
+_nl_ap_note() {   # the † sentence (menu + page) - only on an access point
+    local u; _nlx_load; u=$(nlx_uplink) || return 0
+    if _nl_uplink_switched "$u"; then echo "Access point: the LAN limit is set on the uplink port and covers Wi-Fi clients only"
+    else echo "Access point: the LAN limit is set on the uplink port and covers all clients"; fi
+}
+_nl_glqos_note() { echo "Shaped by GL.iNet's client speed limits or QoS - turn those off to set a limit here"; }
+_nl_main_router() { ip route show default dev br-lan 2>/dev/null | awk '/via/{print $3; exit}'; }
 _nl_access_says() {   # <zone> [measured state] -> Check Router Access's answer (menu + web)
     local r="${2-$(netlimit_router_state "$1")}"
     case "$r" in
@@ -8179,6 +8956,12 @@ netlimit_net_actions() {
     IFS='|' read -r idx name iface type zone dl ul wb ps st ifstate <<EOF
 $1
 EOF
+    # GL's client speed limits own it: nothing to set here - only a configured limit can be removed
+    if [ "$st" = glqos ] && [ "$ifstate" != down ]; then
+        echo glqos
+        { [ "${dl:-0}" -gt 0 ] || [ "${ul:-0}" -gt 0 ]; } && echo unlimit
+        return 0
+    fi
     if [ "$ifstate" != down ]; then
         echo limits
         case "$wb" in blocked|partial|full) echo access ;; *) echo check ;; esac
@@ -8209,8 +8992,11 @@ _nl_map_row() {   # name iface type zone ifstate -> name|iface|type|zone|dl|ul|w
         # read as active on a network with no limit - and it kept the display coupled to the global
         # offload toggle, so one network's action repainted the others. Limited -> active (offload
         # off) / bypassed (offload on); no configured limit -> inactive, whatever qdiscs linger.
+        # GL's client speed limits own the device -> its queues are GL's, whatever is configured here (the limit stays off)
         st=inactive
-        if [ "$dl" -gt 0 ] || [ "$ul" -gt 0 ]; then
+        _nlx_load
+        if nlx_glqos "$(nlx_dev "$iface")"; then st=glqos
+        elif [ "$dl" -gt 0 ] || [ "$ul" -gt 0 ]; then
             [ "$(offload_state)" = off ] && st=active || st=bypassed
         fi
     fi
@@ -8281,7 +9067,7 @@ manage_netlimit() {
             # Persist is a LIMIT attribute (firmware-upgrade survival); it's meaningless/confusing on
             # a down network, so show "-" there - matching the edit screen, which hides it entirely.
             if [ "$ifstate" = down ]; then pbl="-"; pbc="$GREY"; elif [ "$ps" = 1 ]; then pbl="YES"; pbc="$GREEN"; else pbl="NO"; pbc="$GREY"; fi
-            case "$st" in active) stc="$GREEN"; stu="ACTIVE" ;; bypassed) stc="$YELLOW"; stu="BYPASSED" ;; *) stc="$GREY"; stu="INACTIVE" ;; esac
+            case "$st" in active) stc="$GREEN"; stu="ACTIVE" ;; bypassed) stc="$YELLOW"; stu="BYPASSED" ;; glqos) stc="$YELLOW"; stu="GL.iNet‡" ;; *) stc="$GREY"; stu="INACTIVE" ;; esac
             # If-State: UP for live networks, DOWN (dimmed row) for configured-but-disabled ones.
             if [ "$ifstate" = down ]; then ifc="$GREY"; ifv="DOWN"; nmc="$GREY"; else ifc="$GREEN"; ifv="UP"; nmc="$RESET"; fi
             # T-A table: network name white (grey when the network is down), facts blue, states RAGG;
@@ -8289,10 +9075,13 @@ manage_netlimit() {
             fc="$BLUE"; [ "$ifstate" = down ] && fc="$GREY"
             dlv=$(_nl_rate "$dl"); dlc="$fc"; [ "$dlv" = - ] && dlc="$GREY"
             ulv=$(_nl_rate "$ul"); ulc="$fc"; [ "$ulv" = - ] && ulc="$GREY"
-            printf " %-5s %b%-14s%b %b%-13s%b %b%-8s%b %b%-9s%b %b%-9s%b %s %b%-8s%b %b%s%b\n" "$idx." "$nmc" "$name" "$RESET" "$fc" "$iface" "$RESET" "$ifc" "$ifv" "$RESET" "$dlc" "$dlv" "$RESET" "$ulc" "$ulv" "$RESET" "$rdot" "$pbc" "$pbl" "$RESET" "$stc" "$stu" "$RESET"
+            # an access point's LAN limit sits on the uplink port: shown with its †, padded by display width (rla_padr)
+            printf " %-5s %b%-14s%b %b%s%b %b%-8s%b %b%-9s%b %b%-9s%b %s %b%-8s%b %b%s%b\n" "$idx." "$nmc" "$name" "$RESET" "$fc" "$(rla_padr "$(_nl_dev_shown "$iface")" 13)" "$RESET" "$ifc" "$ifv" "$RESET" "$dlc" "$dlv" "$RESET" "$ulc" "$ulv" "$RESET" "$rdot" "$pbc" "$pbl" "$RESET" "$stc" "$stu" "$RESET"
         done < "$NL_MAP"
         printf "\n"
         printf " Legend: %s reachable (all ports)  %s partial (some ports)  %s blocked (no access)\n" "$(_nl_dot reachable)" "$(_nl_dot partial)" "$(_nl_dot blocked)"
+        local _apn; _apn=$(_nl_ap_note); [ -n "$_apn" ] && printf " † %s\n" "$_apn"
+        awk -F'|' '$10 == "glqos" {f=1} END {exit !f}' "$NL_MAP" && printf " ‡ %s\n" "$(_nl_glqos_note)"
         printf " %s\n" "$_div"
         # [H] label states what pressing does NOW (toggle-label standard), not "Toggle".
         local hact; [ "$hw" = on ] && hact="Disable HW Acceleration" || hact="Enable HW Acceleration"
@@ -8722,6 +9511,14 @@ How it works
 
 Status + actions (the menu is context-aware - it shows only what applies)
 ────────────────────────────────────────────────────────────────────────
+{web}
+On this page the Indicator and Persistence rows are switches and Toggle function
+is a drop-down: change them, then Apply (pale until something changes). Turning
+Indicator on does Enable below, off does Disable. While the indicator is SERVICE
+DOWN, Reinstall repairs it.
+
+{/web}
+{cli}
 • Enable: writes + starts the backend service and injects the overlay. (Shown when
   DISABLED.)
 • Disable: removes the overlay and stops/removes the backend service. (Shown when
@@ -8739,6 +9536,17 @@ Status + actions (the menu is context-aware - it shows only what applies)
   new firmware's bundle on first boot, and the result is shown on the next launch. If
   the new firmware changed the panel so the overlay no longer fits, it is left stock
   (never corrupted) and reported as unable to restore.
+{/cli}
+{web}
+What the switches do:
+• Indicator on: writes + starts the backend service and injects the overlay; off
+  removes the overlay and the service (there is no package to keep).
+• Persistence: keeps the indicator across firmware updates - a small boot service
+  re-applies it from the new firmware's bundle on first boot. If the new panel no
+  longer fits, it is left stock (never corrupted) and reported.
+• Toggle function: what the switch does (No Function, Repeater, Wi-Fi, a VPN
+  tunnel, LED, ...), GL's own choices. It takes effect on the next flip or reboot.
+{/web}
 
 Coexists with other Web-UI tweaks
 ─────────────────────────────────
@@ -8752,8 +9560,8 @@ Notes
 • Install/remove appears on your next visit to the panel - no refresh needed
   (the toolkit re-hashes the bundle so the browser fetches it fresh).
 • The overlay survives a reboot; a firmware UPGRADE resets the panel. Turn on
-  "Enable Persistence" to have it re-applied automatically, or re-install
-  by hand after upgrading (same as the other Web-UI tweaks).
+  Persistence to have it re-applied automatically, or re-install by hand after
+  upgrading (same as the other Web-UI tweaks).
 HELPEOF
 }
 
@@ -8875,6 +9683,7 @@ The Web Terminal line shows one of:
 • ENABLED       - on and running.
 • SERVICE DOWN  - it's on but the ttyd service died (the terminal won't load).
 
+{cli}
 Actions by state:
 • Install and enable - installs the ttyd package, configures it, starts the
   service, and adds the terminal button. (Shown when NOT INSTALLED.)
@@ -8884,6 +9693,18 @@ Actions by state:
 • Reinstall - the fix for SERVICE DOWN: reinstalls the package, restarts the
   service, and re-adds the button. (Shown only when SERVICE DOWN.)
 • Uninstall - removes the ttyd package and its config entirely.
+{/cli}
+{web}
+On this page:
+• NOT INSTALLED - Install and Enable installs the ttyd package and turns it on.
+• Installed - the Web Terminal switch turns it on or off, and the Persistence
+  switch keeps it across firmware updates (it appears once Web Terminal is on).
+  Change them, then Apply - it stays pale until something changes. Uninstall
+  (red) removes it and its settings.
+• Turning Web Terminal on shows Use HTTPS under it (a self-signed certificate).
+• SERVICE DOWN - the Web Terminal switch is greyed: Reinstall repairs it,
+  Uninstall removes it.
+{/web}
 
 Coexists with other Web-UI tweaks:
 ──────────────────────────────────
@@ -8902,8 +9723,8 @@ Important UX Notes:
   open Port 7681 in the firewall.
 • Persistence (reboot): terminal settings are stored in UCI (/etc/config/ttyd),
   so they survive a reboot.
-• Enable Persistence (firmware update): a firmware upgrade wipes the Web-UI button.
-  Turn on "Enable Persistence" and a small boot service re-applies the button from
+• Persistence (firmware update): a firmware upgrade wipes the Web-UI button.
+  Turn on Persistence and a small boot service re-applies the button from
   the new firmware's bundle on first boot, reporting the result on the next launch;
   if the new panel changed so the button no longer fits it is left stock and reported
   as unable to restore.
@@ -9003,9 +9824,24 @@ glwebui_rebuild() {
     fi
     glwebui_is_on ttyd   && glwebui_prov_ttyd   "$js" "$(cat "$GLWEBUI_DIR/ttyd" 2>/dev/null || echo http)"
     glwebui_is_on switch && glwebui_prov_switch "$js"
+    glwebui_is_on aplan  && glwebui_prov_aplan  "$js"
     gzip -f "$js"
     glwebui_cachebust "$gz"          # rename to a content hash so the browser loads it fresh (no hard-refresh)
     rm -rf /var/lib/nginx/* 2>/dev/null
+    _glwebui_build_id > "$GLWEBUI_DIR/.build" 2>/dev/null
+    return 0
+}
+# What the overlays are built from: the provider functions' own text in the running toolkit. A toolkit update that
+# changes them (the Web Terminal button's tooltip, 2026-11-17) leaves GL's bundle carrying the old code until it is
+# rebuilt - so at startup, an overlay that's on and was built by different code is rebuilt (quietly, from /rom)
+_glwebui_build_id() { sed -n '/^glwebui_prov_fan() {/,/^_glwebui_marker_present() {/p' "$SCRIPT_PATH" 2>/dev/null | md5sum | cut -c1-32; }
+_glwebui_refresh_if_stale() {
+    case "$SCRIPT_PATH" in /tmp/*) return 0 ;; esac          # a throwaway copy never rewrites GL's bundle
+    # the installed copy is the one that keeps them (a second copy of another version would rebuild them back and forth)
+    toolkit_is_installed && [ "$SCRIPT_PATH" != "$INSTALL_PATH" ] && return 0
+    glwebui_is_on ttyd || glwebui_is_on switch || glwebui_is_on fan || glwebui_is_on aplan || return 0
+    [ "$(cat "$GLWEBUI_DIR/.build" 2>/dev/null)" = "$(_glwebui_build_id)" ] && return 0
+    spin_run "Updating the Admin Panel add-ons" glwebui_rebuild || _glwebui_build_id > "$GLWEBUI_DIR/.build" 2>/dev/null
     return 0
 }
 
@@ -9035,17 +9871,13 @@ glwebui_cachebust() {
     return 0
 }
 
-# glwebui_prov_fan <app.js> <min> <max> <cur> - the shared-bundle portion of the
-# fan patch (global validator range + initial-state snap-back guard). The
-# view-file / gl_util / uci parts stay in manage_fan_settings; only this touches
-# the shared app bundle.
-glwebui_prov_fan() {
-    local js="$1" n_min="$2" n_max="$3" n_cur="$4"
-    [ -n "$js" ] || return 1
-    sed -i "s/[0-9]\{1,3\}||i<[0-9]\{2,3\}/${n_min}||i<$((n_max + 1))/g" "$js"
-    sed -i "s/temperature:6[90]/temperature:$n_cur/g" "$js"
-    sed -i "s/temperature:76/temperature:$n_cur/g" "$js"
-}
+# glwebui_prov_fan <app.js> <min> <max> <cur> - the shared-bundle portion of the fan patch: NOTHING since 2026-11-21.
+# It used to widen a "global validator" with s/[0-9]{1,3}||i<[0-9]{2,3}/ and snap "temperature:6[90]|76" literals.
+# No GL firmware in the fleet (4.3.26 - 4.11.0) has either: the one match was Chart.js's label-alignment helper,
+# (i>270||i<90) -> (i>0||i<91), so it bent GL's charts and fixed nothing (found in the Flint 4's 2026-11-21 forensic
+# check). The fan's range lives in GL's overview page, which manage_fan_settings patches (_fan_apply). Kept as the
+# registry's fan slot (its setpoints record) so the bundle is rebuilt clean from /rom.
+glwebui_prov_fan() { [ -n "$1" ]; }
 
 # glwebui_prov_switch <app.js> - append the Switch-Position indicator IIFE. On the
 # Toggle Button Settings page it fills the physically-selected side's knob green,
@@ -9121,6 +9953,137 @@ glwebui_prov_switch() {
 EOF
 }
 
+# glwebui_prov_aplan <app.js> - Access Point Support's part of GL's LAN page (Network -> LAN, the "vlan" page of 4.9.2
+# and later) on an access point, by GL's own page data (field names, the main network's "lan"), never by its wording:
+#   the main network: VLAN ID, DHCP server and address reservations hidden (the main router hands out addresses);
+#     with an address from the main router (no fixed address) its address and netmask are read-only and show the real
+#     one (GL shows its default 192.168.8.1 there), with no Apply. Guest and IoT stay as GL has them - unless Guest and
+#     IoT VLANs carries them to the main router: then read-only, VLAN ID only (GL's Apply writes its gateway back)
+#   GL's Wireless page with Guest and IoT VLANs on: Guest and IoT Wi-Fi shown (GL shows them only in Router mode -
+#     its showGuest / showIot)
+# Acts only while /glu-ap.json says Access Point Support is on in Access Point mode (aps_sync writes it); the live
+# address comes from GL's own status call
+glwebui_prov_aplan() {
+    local js="$1"
+    [ -n "$js" ] || return 1
+    grep -q "gl-utils-aplan" "$js" && return 0
+    cat << 'EOF' >> "$js"
+;(function(){
+  // gl-utils-aplan : glinet_utils Access Point Support - GL's LAN page on an access point
+  if (window.__gluAplan) return; window.__gluAplan = true;
+  var st = null, stAt = 0, asking = false, pending = false;
+  function sid(){ var m = document.cookie.match(/(?:^|;\s*)Admin-Token=([^;]+)/); return m ? decodeURIComponent(m[1]) : ''; }
+  function vmUp(el, name){ var v = el && el.__vue__; while (v && v.$options && v.$options.name !== name) v = v.$parent; return v || null; }
+  function css(){
+    if (document.getElementById('glu-aplan-css')) return;
+    var s = document.createElement('style'); s.id = 'glu-aplan-css';
+    s.textContent =
+      '.network-form[data-glu-ap] > .network-form__security ~ *,' +
+      '.network-form[data-glu-ap="fixed"] .form-item[data-glu-prop="vlan_id"],' +
+      '.network-form[data-glu-ap="dhcp"] .form-item[data-glu-prop="vlan_id"],' +
+      '.network-form[data-glu-ap="vlan"] .form-item[data-glu-prop="ip"],' +
+      '.network-form[data-glu-ap="vlan"] .form-item[data-glu-prop="netmask"],' +
+      '.network-form[data-glu-ap="dhcp"] > .network-form__security,' +
+      '.network-form[data-glu-ap="vlan"] > .network-form__security,' +
+      '.gl-drawer-wrapper[data-glu-ap="dhcp"] .drawer-footer .primary-type,' +
+      '.gl-drawer-wrapper[data-glu-ap="vlan"] .drawer-footer .primary-type { display: none !important; }' +
+      '.network-form[data-glu-ap="dhcp"] .form-item[data-glu-prop="ip"],' +
+      '.network-form[data-glu-ap="dhcp"] .form-item[data-glu-prop="netmask"],' +
+      '.network-form[data-glu-ap="vlan"] .form-item { pointer-events: none; opacity: .6; }' +
+      '.network-form[data-glu-ap="fixed"] .glu-ap-note,' +
+      '.network-form[data-glu-ap="dhcp"] .gl-tips:not(.glu-ap-note),' +
+      '.network-form[data-glu-ap="vlan"] .gl-tips:not(.glu-ap-note) { display: none !important; }' +
+      '.glu-ap-note { min-height: 0 !important; }';
+    document.head.appendChild(s);
+  }
+  function ask(){
+    if (asking || Date.now() - stAt < 3000) return;
+    asking = true;
+    Promise.all([
+      // no file (404) = off; a failed read (a reload, the access point's network blip after a change) = unknown
+      fetch('/glu-ap.json?_=' + Date.now(), { cache: 'no-store' }).then(function(r){ return r.ok ? r.json() : (r.status === 404 ? null : undefined); })
+        .catch(function(){ return undefined; }),
+      fetch('/rpc', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'call', params: [sid(), 'system', 'get_status', {}] }) })
+        .then(function(r){ return r.json(); }).then(function(j){ return (j && j.result && j.result.system) || null; }).catch(function(){ return null; })
+    ]).then(function(a){
+      var m = a[0], s = a[1] || {};
+      asking = false;
+      // unknown: keep what was known and ask again shortly - it once hid Guest and IoT Wi-Fi until a reload (2026-12-07)
+      if (m === undefined) { setTimeout(function(){ stAt = 0; schedule(); }, 2000); return; }
+      st = m && m.ap ? { fixed: !!m.fixed, vlan: !!m.vlan, ip: s.lan_ip || '', mask: s.lan_netmask || '' } : null;
+      stAt = Date.now(); schedule();
+    });
+  }
+  // GL's page component: on 4.11 the wrapper is its root; on 4.10 the root is a transition - found from a child
+  function pageVm(){
+    var w = document.querySelector('.vlan-wrapper'), v = vmUp(w, 'vlan'), els, i;
+    if (v || !w) return v;
+    els = w.querySelectorAll('*');
+    for (i = 0; i < els.length && i < 400; i++) if (els[i].__vue__ && (v = vmUp(els[i], 'vlan'))) return v;
+    return null;
+  }
+  var wifiVm = null;
+  function wifi(){   // GL's Wireless page: Guest and IoT Wi-Fi shown while they go to the main router
+    ask();
+    if (wifiVm && wifiVm._isDestroyed) wifiVm = null;   // GL rebuilt its page: patch the new one
+    if (!st || !st.vlan || wifiVm) return;
+    var els = document.querySelectorAll('body *'), seen = [], i, v, w;
+    for (i = 0; i < els.length; i++) for (v = els[i].__vue__; v && seen.indexOf(v) < 0; v = v.$parent) {
+      seen.push(v); w = v._computedWatchers;
+      if (w && w.showGuest) {
+        ['showGuest', 'showIot'].forEach(function(k){
+          if (!w[k]) return; var g = w[k].getter;
+          w[k].getter = function(){ return (st && st.vlan) ? true : g.apply(this, arguments); };
+        });
+        Object.keys(w).forEach(function(k){ w[k].dirty = true; });
+        wifiVm = v; v.$forceUpdate(); return;
+      }
+    }
+  }
+  function apply(){
+    if (location.hash.indexOf('#/wireless') === 0) return wifi();
+    if (location.hash.indexOf('#/vlan') !== 0) return;
+    ask();
+    var f = document.querySelector('.gl-drawer-wrapper .network-form');
+    if (!st) { if (f) f.removeAttribute('data-glu-ap'); return; }
+    css();
+    var page = pageVm();
+    if (page && !st.fixed && st.ip) (page.networks || []).forEach(function(n){
+      if (n.network === 'lan' && n.ip !== st.ip) { n.ip = st.ip; if (st.mask) n.netmask = st.mask; }
+    });
+    if (!f) return;
+    var nf = vmUp(f, 'NetworkForm'), dw = f.closest('.gl-drawer-wrapper'), net = nf && nf.form && nf.form.network;
+    var mode = net === 'lan' ? (st.fixed ? 'fixed' : 'dhcp') : (st.vlan && (net === 'guest' || net === 'iot')) ? 'vlan' : '';
+    if (!mode) { f.removeAttribute('data-glu-ap'); if (dw) dw.removeAttribute('data-glu-ap'); return; }
+    if (mode === 'dhcp' && st.ip && nf.form.ip !== st.ip) { nf.form.ip = st.ip; if (st.mask) nf.form.netmask = st.mask; }
+    [].forEach.call(f.querySelectorAll('.form-item'), function(e){
+      var v = e.__vue__, p = v && v.$props && v.$props.prop;
+      if (p && e.getAttribute('data-glu-prop') !== p) e.setAttribute('data-glu-prop', p);
+    });
+    // the reason, in GL's own info tip (a copy of the section's tip): without a fixed address, and on Guest / IoT
+    // while they go to the main router
+    var why = mode === 'vlan' ? 'Served by the main router (VLAN ' + nf.form.vlan_id + ') - disable Guest and IoT VLANs to change it (Access Point Support)'
+                              : 'Address from the main router - fixed address required to change it (Access Point Support)';
+    var tip = f.querySelector('.gl-tips.is-info:not(.glu-ap-note)') || f.querySelector('.gl-tips:not(.glu-ap-note)'),
+        note = f.querySelector('.glu-ap-note .tips-main');
+    if (tip && !note) {
+      var n = tip.cloneNode(true); note = n.querySelector('.tips-main');
+      n.classList.add('glu-ap-note'); n.style.minHeight = '';
+      if (note) tip.parentNode.insertBefore(n, tip.nextSibling);
+    }
+    if (note && note.textContent !== why) note.textContent = why;
+    if (f.getAttribute('data-glu-ap') !== mode) f.setAttribute('data-glu-ap', mode);
+    if (dw && dw.getAttribute('data-glu-ap') !== mode) dw.setAttribute('data-glu-ap', mode);
+  }
+  function schedule(){ if (pending) return; pending = true; requestAnimationFrame(function(){ pending = false; try { apply(); } catch(e){} }); }
+  try { new MutationObserver(schedule).observe(document.body || document.documentElement, { childList: true, subtree: true }); } catch(e){}
+  window.addEventListener('hashchange', function(){ stAt = 0; wifiVm = null; schedule(); });
+  try { apply(); } catch(e){}
+})();
+EOF
+}
+
 # glwebui_prov_ttyd <app.js> [proto] - append the Web-UI Terminal button IIFE.
 # The http->https rewrite is scoped to THIS block (built in a temp, then appended)
 # so it can never touch another injector sharing the bundle.
@@ -9156,6 +10119,27 @@ glwebui_prov_ttyd() {
     wrapper.className = 'btn-icon';
     wrapper.style.cssText = 'margin-left:'+wML+'; margin-right:'+wMR+'; display:inline-flex; align-items:center; cursor:pointer; color:#606266; font-size:18px;';
     wrapper.innerHTML = ' >_ ';
+    wrapper.setAttribute('aria-label', 'Web Terminal');
+    // GL's own tooltip, the one its Reboot and Logout icons show: Element's dark popper under the icon (GL's classes,
+    // so it is GL's look on every firmware; the inline style is the same look should a build not carry them)
+    let tipEl = null;
+    const tipHide = () => { if (tipEl) { tipEl.remove(); tipEl = null; } };
+    wrapper.addEventListener('mouseenter', () => {
+      tipHide();
+      tipEl = document.createElement('div');
+      tipEl.setAttribute('role', 'tooltip'); tipEl.className = 'el-tooltip__popper is-dark'; tipEl.setAttribute('x-placement', 'bottom');
+      tipEl.style.cssText = 'position:fixed; z-index:2001; margin:0; padding:10px; border-radius:4px; background:#303133; color:#fff; font-size:12px; line-height:1.2; pointer-events:none;';
+      tipEl.textContent = 'Web Terminal';
+      const ar = document.createElement('div'); ar.className = 'popper__arrow'; ar.setAttribute('x-arrow', '');
+      tipEl.appendChild(ar); document.body.appendChild(tipEl);
+      const r = wrapper.getBoundingClientRect(), w = tipEl.offsetWidth;
+      const x = Math.max(4, Math.min(window.innerWidth - w - 4, r.left + r.width / 2 - w / 2));
+      tipEl.style.left = x + 'px'; tipEl.style.top = (r.bottom + 12) + 'px';
+      ar.style.cssText = 'position:absolute; top:-6px; width:0; height:0; border:6px solid transparent; border-top-width:0; border-bottom-color:#303133; left:'
+        + (r.left + r.width / 2 - x - 6) + 'px;';
+    });
+    wrapper.addEventListener('mouseleave', tipHide);
+    wrapper.addEventListener('click', tipHide);
     wrapper.onclick = () => {
       if(document.getElementById('term-modal')) return;
       const host = window.location.hostname;
@@ -9331,7 +10315,7 @@ GLPERSIST_VERFILE="$GLPERSIST_DIR/glversion"
 GLPERSIST_UNSEEN="$GLPERSIST_DIR/.unseen"
 
 glpersist_is_on() { [ -f "${GLPERSIST_DIR:-/etc/glinet_utils/persist}/$1" ]; }               # $1 = fan|ttyd|switch
-glpersist_any()   { [ -f "$GLPERSIST_DIR/fan" ] || [ -f "$GLPERSIST_DIR/ttyd" ] || [ -f "$GLPERSIST_DIR/switch" ] || [ -f "$GLPERSIST_DIR/ost" ] || [ -f "$GLPERSIST_DIR/webui" ] || [ -s "$(_lazlist)" ]; }
+glpersist_any()   { [ -f "$GLPERSIST_DIR/fan" ] || [ -f "$GLPERSIST_DIR/ttyd" ] || [ -f "$GLPERSIST_DIR/switch" ] || [ -f "$GLPERSIST_DIR/ost" ] || [ -f "$GLPERSIST_DIR/webui" ] || [ -f "$GLPERSIST_DIR/aps" ] || [ -s "$(_lazlist)" ]; }
 glpersist_curver(){ cat "${GLPERSIST_VERSRC:-/etc/glversion}" 2>/dev/null; }
 
 _glpersist_label() {
@@ -9341,7 +10325,25 @@ _glpersist_label() {
         ttyd)   printf 'Web Terminal' ;;
         ost)    printf 'OpenSpeedTest' ;;
         webui)  printf 'Admin Panel page' ;;
+        aps)    printf 'Access Point Support' ;;
     esac
+}
+
+# GL's A/B updater (Mudi 7 / e5800: Quectel's abfota_update, which sysupgrade and GL's Upgrade page both hand off
+# to) never reads /etc/sysupgrade.conf - it keeps only what /lib/upgrade/keep.d/* lists, and clears the overlay on
+# every update. So on such a router the keep list is mirrored there (every line: the user's and GL's too - what
+# sysupgrade.conf means everywhere else). Plain sysupgrade reads keep.d as well, but other routers never get the file.
+# Synced at the start and end of every toolkit run (boot's persist run included); AB_PLATFORM_SH / AB_KEEPD = e2e.
+_fw_ab_platform() { grep -q 'abfota_update' "${AB_PLATFORM_SH:-/lib/upgrade/platform.sh}" 2>/dev/null; }
+_ab_keep_sync() {
+    _fw_ab_platform || return 0
+    local d="${AB_KEEPD:-/lib/upgrade/keep.d}" f t
+    [ -d "$d" ] || return 0
+    f="$d/glinet_utils"; t="$f.tmp.$$"
+    { echo "# glinet_utils: /etc/sysupgrade.conf, mirrored for GL's A/B updater (it reads only this folder)"
+      grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$(_glpersist_keepconf)" 2>/dev/null; } > "$t" || { rm -f "$t"; return 0; }
+    if cmp -s "$t" "$f" 2>/dev/null; then rm -f "$t"; else mv "$t" "$f"; fi
+    return 0
 }
 
 # sysupgrade.conf line management (idempotent add / exact-line delete). GLPERSIST_KEEPCONF
@@ -9405,6 +10407,7 @@ _glpersist_reassert_keeplist() {
     _glpersist_keep_add "$INSTALL_PATH"
     [ -s "$(_lazlist)" ] && _glpersist_keep_add "$(_lazlist)"
     glpersist_is_on fan && [ -f "${FAN_STATIC_FILE:-/etc/glinet_utils/fan_static}" ] && _glpersist_keep_add "${FAN_STATIC_FILE:-/etc/glinet_utils/fan_static}"
+    glpersist_is_on aps && _glpersist_keep_add "$BK_ROOT/apsupport"   # enabled, the fixed address, GL's Router address
     if glpersist_is_on ttyd; then
         _glpersist_keep_add /etc/config/ttyd
         [ -f /etc/ttyd.crt ] && _glpersist_keep_add /etc/ttyd.crt
@@ -9430,6 +10433,7 @@ glpersist_disable() {
     local f="$1"
     rm -f "$GLPERSIST_DIR/$f"
     [ "$f" = fan ] && _glpersist_keep_del "${FAN_STATIC_FILE:-/etc/glinet_utils/fan_static}"
+    [ "$f" = aps ] && _glpersist_keep_del "$BK_ROOT/apsupport"
     if [ "$f" = ttyd ]; then
         _glpersist_keep_del /etc/config/ttyd
         _glpersist_keep_del /etc/ttyd.crt
@@ -9460,11 +10464,9 @@ _glwebui_marker_present() {
     case "$1" in
         switch) gzip -dc "$gz" 2>/dev/null | grep -q gl-switchpos-ind ;;
         ttyd)   gzip -dc "$gz" 2>/dev/null | grep -q term-wrapper ;;
-        fan)    local cur rom romv
-                cur=$(gzip -dc "$gz" 2>/dev/null | grep -oE '[0-9]{1,3}\|\|i<[0-9]{2,3}' | head -n 1)
-                rom="${GLWEBUI_ROM:-$(ls /rom/www/js/app.*.js.gz 2>/dev/null | head -n 1)}"; [ -n "$rom" ] || rom="/rom$gz"
-                romv=$(gzip -dc "$rom" 2>/dev/null | grep -oE '[0-9]{1,3}\|\|i<[0-9]{2,3}' | head -n 1)
-                [ -n "$cur" ] && [ "$cur" != "$romv" ] ;;
+        aplan)  gzip -dc "$gz" 2>/dev/null | grep -q gl-utils-aplan ;;
+        # the fan's web patch is GL's overview page (_fan_apply's view patch), not the shared bundle
+        fan)    gzip -dc "${FAN_VIEW_GZ:-/www/views/gl-sdk4-ui-overview.common.js.gz}" 2>/dev/null | grep -q 'minimum_temperature:ignore' ;;
         *) return 1 ;;
     esac
 }
@@ -9475,6 +10477,15 @@ _glwebui_marker_present() {
 # nginx. GL firmware ships nginx in its image (it serves GL's own web UI; every fleet build has it), so this
 # normally does nothing. On a firmware without nginx it's re-installed the way the installer does it
 # (_ost_deps), then OpenSpeedTest is started again - only if it was on (its boot link rode the keep list).
+# a feature's dependency the new firmware lacks: wait for the network (the feeds come back a few seconds apart after a
+# boot), then install it - logged when it can't be
+_glpersist_dep_restore() {   # <package>
+    local n=0
+    until pkg_update >/dev/null 2>&1; do
+        n=$((n + 1)); [ "$n" -ge "${GLPERSIST_NET_TRIES:-45}" ] && break; sleep "${GLPERSIST_NET_WAIT:-20}"
+    done
+    pkg_install "$1" >/dev/null 2>&1 || logger -t glinet_persist "could not re-install $1"
+}
 _glpersist_ost_restore() {
     local n=0 r
     if ! _ost_installed; then printf 'ost|fail|files\n' >> "$GLPERSIST_REPORT"; return 0; fi
@@ -9504,6 +10515,7 @@ _glpersist_reapply_all() {
     _glpersist_pkgs_restore
     glpersist_is_on ost && _glpersist_ost_restore
     if glpersist_is_on webui; then
+        _webui_dep_ok || _glpersist_dep_restore "$WEBUI_DEP"
         if webui_enable >/dev/null 2>&1; then printf 'webui|ok\n' >> "$GLPERSIST_REPORT"; else printf 'webui|fail\n' >> "$GLPERSIST_REPORT"; fi
     fi
 
@@ -9545,15 +10557,21 @@ _glpersist_reapply_all() {
     fi
     if glpersist_is_on fan && [ -n "$(_fan_static_pct)" ]; then
         if [ -x "${FAN_STATIC_INIT:-/etc/init.d/glinet_fanstatic}" ] && ! _proc_running gl_fan \
-           && [ "$(cat "${FAN_PWM:-/sys/class/thermal/cooling_device0/cur_state}" 2>/dev/null)" = "$(( ($(_fan_static_pct) * 255 + 50) / 100 ))" ]
+           && [ "$(cat "$(_fan_pwm)" 2>/dev/null)" = "$(( ($(_fan_static_pct) * 255 + 50) / 100 ))" ]
         then printf 'fanstatic|ok\n'; else printf 'fanstatic|fail\n'; fi >> "$GLPERSIST_REPORT"
     fi
     if glpersist_is_on ttyd; then
         if _glwebui_marker_present ttyd; then printf 'ttyd|ok\n'; else printf 'ttyd|fail\n'; fi >> "$GLPERSIST_REPORT"
     fi
+    # Access Point Support: GL's menu files and Tailscale scripts came back stock - put the pages and fixes back
+    if glpersist_is_on aps; then
+        aps_sync 30 >/dev/null 2>&1
+        if ! aps_in_ap || aps_intact; then printf 'aps|ok\n'; else printf 'aps|fail\n'; fi >> "$GLPERSIST_REPORT"
+    fi
 
     _glpersist_reassert_keeplist
     rm -rf /var/lib/nginx/* 2>/dev/null
+    printf 'done|%s\n' "$(date +%s)" >> "$GLPERSIST_REPORT"   # finished: Router Health's Persistence lost waits for this
     return 0
 }
 
@@ -9570,6 +10588,7 @@ _glpersist_wiped() {
     # fan: the Web-UI setpoint patch (when there is one) must be present; a static speed has no marker
     if glpersist_is_on fan && glwebui_is_on fan; then _glwebui_marker_present fan || return 0; fi
     if glpersist_is_on ttyd; then _glwebui_marker_present ttyd || return 0; fi
+    if glpersist_is_on aps && aps_enabled && aps_in_ap; then aps_intact || return 0; fi
     return 1
 }
 
@@ -9612,8 +10631,8 @@ _glpersist_show_report() {
             switch\|fail) print_error   "Switch Position Indicator not restored - re-enable it\n(System Tweaks → Switch Position Indicator)" ;;
             fan\|ok)      print_success "Fan control restored" ;;
             fan\|fail)    print_error   "Fan control not restored - set it again in System Tweaks → Device Fan Settings" ;;
-            fanstatic\|ok)   print_success "Fan held at its static speed" ;;
-            fanstatic\|fail) print_error "Fan not held at its static speed - set it again in System Tweaks → Device Fan Settings" ;;
+            fanstatic\|ok)   print_success "Static fan speed restored" ;;
+            fanstatic\|fail) print_error "Static fan speed not restored - set it again in System Tweaks → Device Fan Settings" ;;
             ttyd\|ok)     print_success "Web Terminal restored" ;;
             ost\|ok)      print_success "OpenSpeedTest restored" ;;
             ost\|fail)    print_error   "OpenSpeedTest not restored$( [ "$b" = nginx ] && echo ' - nginx could not be re-installed')" ;;
@@ -9762,6 +10781,7 @@ _ttyd_disable_flow() {
 }
 _ttyd_reinstall_flow() {
     local proto; grep -q "option ssl '1'" /etc/config/ttyd 2>/dev/null && proto=https || proto=http
+    pkg_wait_ui || return 0     # another install running: wait for it with the countdown (it waited silently under the step)
     spin_run "Reinstalling the ttyd package" _ttyd_reinstall_pkg
     if spin_run "Starting the ttyd service" _ttyd_start_service; then
         spin_run "Re-adding the terminal button to the Web-UI" glwebui_enable ttyd "$proto"
@@ -9774,7 +10794,12 @@ _ttyd_uninstall_flow() {
     local ans
     printf "This removes the ttyd package and its config. Uninstall? [y/N]: "; read -r ans; printf "\n"
     case "$ans" in y|Y) : ;; *) print_info "No change"; return ;; esac
+    pkg_wait_ui || return 0     # another install running: wait for it first - it waited silently under the step
     spin_run "Uninstalling the ttyd package" _ttyd_uninstall
+    # said "uninstalled" whatever happened: the package still there is said plainly (2026-12-08)
+    if pkg_is_installed ttyd; then
+        fail_report "The ttyd package couldn't be removed" "" "Try Uninstall again in a few minutes"; return 0
+    fi
     print_success "Web Terminal uninstalled"
 }
 _ttyd_toggle_persistence() {
@@ -9855,7 +10880,7 @@ manage_web_terminal() {
 
 # --- Manage Packages ---
 
-_pm_stage_targets() {   # <map file> - set the rows PM_TARGETS names to their target state (see manage_packages)
+_pm_stage_targets() {   # <map file> [built-in list] - set the rows PM_TARGETS names to their target state (see manage_packages)
     local idx name ti tp act type paths oi op want
     while IFS='|' read -r idx name ti tp act type paths oi op; do
         if [ "$type" = F ]; then
@@ -9863,7 +10888,10 @@ _pm_stage_targets() {   # <map file> - set the rows PM_TARGETS names to their ta
             [ -n "$want" ] && { ti=1; tp=$want; act=$(get_action_text 1 "$tp" "$oi" "$op"); }
         else
             want=$(printf '%s\n' "$PM_TARGETS" | awk -F= -v k="$name" '$1 == k { print $2; exit }')
-            [ -n "$want" ] && { ti=${want%%:*}; tp=${want#*:}; act=$(get_action_text "$ti" "$tp" "$oi" "$op"); }
+            # built into the firmware: it stays installed (only its persistence changes), as the menu's row
+            [ -n "$want" ] && { ti=${want%%:*}; tp=${want#*:}
+                grep -qxF "$name" "${2:-/nonexistent}" 2>/dev/null && [ "$oi" = 1 ] && ti=1
+                act=$(get_action_text "$ti" "$tp" "$oi" "$op"); }
         fi
         echo "$idx|$name|$ti|$tp|$act|$type|$paths|$oi|$op"
     done < "$1" > "$1.st" && mv "$1.st" "$1"
@@ -9911,25 +10939,43 @@ _glpersist_pkgs_sync() {
 # A re-install turns a package's services ON (its install script enables them), so a service you'd switched off
 # would come back on. Each re-installed package's service state is recorded in the persistence folder (on the
 # keep list) and put back after the re-install. Read from the package DB - no opkg call (~3 s each on MIPS).
-_pkg_initscripts() {   # <pkg> -> the /etc/init.d scripts it installed
+# _pkg_scripts_all <list file> - ONE read of the package database for every listed package that's installed:
+# "<pkg>|" (installed) then "<pkg>|<init script>" per /etc/init.d script it installed. The database is read live each
+# call (the same files apk/opkg read - never a saved copy). One pass, not one per package: on the MT3000 (apk, 11
+# persisted, an 811 KB database) one pass each took ~3.9 s at every start, in silence (2026-12-07)
+_pkg_scripts_all() {
     if [ "$(pkg_mgr)" = apk ]; then
-        awk -v p="$1" '/^P:/ { on = ($0 == "P:" p) } on && /^F:/ { d = ($0 == "F:etc/init.d") } on && d && /^R:/ { print "/etc/init.d/" substr($0, 3) }' \
-            /lib/apk/db/installed 2>/dev/null
-    else grep '^/etc/init.d/' "/usr/lib/opkg/info/$1.list" 2>/dev/null; fi
+        awk 'NR == FNR { want[$0] = 1; next }
+             /^P:/ { p = substr($0, 3); on = (p in want); d = 0; if (on) print p "|"; next }
+             on && /^F:/ { d = ($0 == "F:etc/init.d"); next }
+             on && d && /^R:/ { print p "|/etc/init.d/" substr($0, 3) }' "$1" "${APK_DB_INSTALLED:-/lib/apk/db/installed}" 2>/dev/null
+    else
+        # " installed" at the end: "not-installed" doesn't match (its "installed" follows a "-")
+        awk 'NR == FNR { want[$0] = 1; next }
+             /^Package: / { p = substr($0, 10); next }
+             /^Status: .* installed$/ { if (p in want) print p }' "$1" "${OPKG_STATUS:-/usr/lib/opkg/status}" 2>/dev/null \
+        | while read -r p; do
+            echo "$p|"; grep '^/etc/init.d/' "${OPKG_INFO:-/usr/lib/opkg/info}/$p.list" 2>/dev/null | sed "s#^#$p|#"
+        done
+    fi
 }
 _glpersist_svc_snapshot() {   # records pkg|script|on/off; keeps earlier records for packages not installed right now
-    local f="${GLPERSIST_DIR:-/etc/glinet_utils/persist}/pkg_services" p sv
+    local f="${GLPERSIST_DIR:-/etc/glinet_utils/persist}/pkg_services" p sv t
     [ -s "$(_lazlist)" ] || return 0
     mkdir -p "$(dirname "$f")"
+    # an earlier run that was interrupted (Ctrl-C during the start) left its work files: clear them
+    for t in "$f".tmp.* "$f".rows.*; do [ -e "$t" ] && ! kill -0 "${t##*.}" 2>/dev/null && rm -f "$t"; done
+    _pkg_scripts_all "$(_lazlist)" > "$f.rows.$$"
     {   for p in $(cat "$(_lazlist)"); do
             [ "$p" = stress ] && continue
-            if _pm_present "$p"; then
-                for sv in $(_pkg_initscripts "$p"); do
+            if grep -q "^$p|" "$f.rows.$$"; then
+                for sv in $(grep "^$p|/" "$f.rows.$$" | cut -d'|' -f2); do
                     [ -x "$sv" ] || continue
                     if "$sv" enabled 2>/dev/null; then echo "$p|$sv|on"; else echo "$p|$sv|off"; fi
                 done
             else grep "^$p|" "$f" 2>/dev/null; fi
-        done; } > "$f.tmp.$$" || return 0
+        done; } > "$f.tmp.$$" || { rm -f "$f.rows.$$" "$f.tmp.$$"; return 0; }
+    rm -f "$f.rows.$$"
     # unchanged -> leave the file alone (rewriting it moves its timestamp, and with it the fingerprint of
     # what persists, which would force the slow archive measurement again)
     if [ -f "$f" ] && [ "$(cat "$f.tmp.$$")" = "$(cat "$f")" ]; then rm -f "$f.tmp.$$"; else mv "$f.tmp.$$" "$f"; fi
@@ -10006,6 +11052,8 @@ _glpersist_pkgs_restore() {
 #   AdGuardHome (updated)  keep whole  the program (static - no firmware libraries), startup script, config
 #   Bandwidth Limits       keep whole  netlimit config, service script, ifup hook (toolkit-written)
 #   SSH Keys               keep whole  /etc/dropbear/authorized_keys
+#   Remote SSH Key         keep whole  the key this router logs in to remote routers with (/root/.ssh/id_dropbear,
+#                                      or the user's id_ed25519 / id_rsa) - made by the user, used by Remote LAN Access
 #   Backups                keep whole  /etc/glinet_utils/backups
 #   speedtest (Ookla),     keep whole  the program (+ Ookla's licence acceptance) - no feed offers them;
 #     speedtest-go                     self-contained, ran across every firmware change tested
@@ -10023,6 +11071,9 @@ _glpersist_pkgs_restore() {
 # =====================================================================================================
 # The Package Manager's catalogue, one "Package|Binary|Type|Config/Service Files" line each. Shared with
 # the Firmware Update check, which reports these (and the toolkit's own helpers) - not every package.
+# a Package Manager row's program is there - and isn't busybox's own applet of the same name (apk puts busybox's diff link
+# back when diffutils is removed: the row read installed for good, MT3000 4.11 2026-11-24)
+_pm_has_bin() { [ -f "$1" ] && [ "$(readlink -f "$1" 2>/dev/null)" != "$(readlink -f /bin/busybox 2>/dev/null)" ]; }
 _pm_utility_db() {
     # Package|Binary|Type|Files kept across a firmware update
     # Types: R = re-installed after a firmware update, only its CONFIG kept (the program comes back from the
@@ -10058,12 +11109,38 @@ iputils-ping|/usr/bin/ping|R|" | grep .
 # The Package & Persistence Manager is the ONE place to see and change what survives a firmware update.
 # Besides packages it lists these, and each row calls the SAME switch the feature's own screen uses, so
 # there is no second copy of the state. A row shows only while the thing exists (no dead rows).
+# _keep_files - the router's keep list as `sysupgrade -l` prints it (every file an update keeps). ALWAYS use this,
+# never sysupgrade -l directly: OpenWrt's sysupgrade -l sorts the list into ONE fixed file (/tmp/sysupgrade.conffiles)
+# and prints it, so two at once break each other - one gets nothing or only the start of the list (.2.1 2026-12-08:
+# 116 lines vs 0; a flash's "what persists" check ran alongside its background size measurement and listed
+# zram-swap, then Toolkit/Web Terminal/SSH Keys, as not persisted). Ours run one at a time - a kernel lock (flock),
+# which goes with its holder if that's killed - and a list missing any file sysupgrade.conf names directly (they run
+# from /etc to /www, so a cut-off list misses some) is read again: something outside the toolkit (GL's backup page)
+# may have run one at the same moment (read again half a second later, up to 5 times). Each read goes to the
+# caller's own file, which nobody else touches.
+_keep_files() {
+    local l="${KEEP_LOCK:-/tmp/.glutils_keeplist.lock}" o n=0 w=0 want
+    o=$(mktemp /tmp/.glutils_keep.XXXXXX 2>/dev/null) || o="/tmp/.glutils_keep.$$"
+    want=$(sed -n 's/[[:space:]]*$//; /^\//p' "${FW_KEEPCONF:-/etc/sysupgrade.conf}" 2>/dev/null | while read -r f; do [ -f "$f" ] && echo "$f"; done)
+    {   # busybox flock can't time out by itself: try for 30 s, then read anyway (the check below still guards it)
+        if command -v flock >/dev/null 2>&1; then
+            while ! flock -n -x 9 2>/dev/null; do w=$((w + 1)); [ "$w" -ge 150 ] && break; usleep 200000 2>/dev/null || sleep 1; done
+        fi
+        while :; do
+            n=$((n + 1)); sysupgrade -l > "$o" 2>/dev/null
+            if [ -s "$o" ] && { [ -z "$want" ] || ! printf '%s\n' "$want" | grep -qvxF -f "$o"; }; then break; fi
+            [ "$n" -ge 5 ] && break                                    # still short: the best read (callers see it)
+            usleep 500000 2>/dev/null || sleep 1                        # give the other run time to finish
+        done
+    } 9> "$l"
+    cat "$o"; rm -f "$o"
+}
 # _pm_feat_rows [keep-list file] - one "key|label|kept 0/1|size KB|detail" line per row. "Kept" is
 # MEASURED on the router's own keep list (sysupgrade -l), not inferred from a flag.
 _pm_kb() { local p t=0 k; for p in "$@"; do [ -e "$p" ] || continue; k=$(du -sk "$p" 2>/dev/null | cut -f1); t=$((t + ${k:-0})); done; echo "$t"; }
 _pm_feat_rows() {
     local kl="${1:-}" own=0 tk p n d lim ns nb=0
-    if [ -z "$kl" ]; then kl="${FW_TMP:-/tmp/.glinet_fw}/keep.pm"; mkdir -p "$(dirname "$kl")"; sysupgrade -l > "$kl" 2>/dev/null; own=1; fi
+    if [ -z "$kl" ]; then kl="${FW_TMP:-/tmp/.glinet_fw}/keep.pm"; mkdir -p "$(dirname "$kl")"; _keep_files > "$kl"; own=1; fi
     _pk() { grep -qxF "$1" "$kl" 2>/dev/null; }
     _pg() { glpersist_is_on "$1" 2>/dev/null && _pk "${GLPERSIST_INIT:-/etc/init.d/glinet_persist}"; }
     # the toolkit - always listed (it's running); it's what restores everything else after an update
@@ -10084,6 +11161,15 @@ _pm_feat_rows() {
     if glwebui_is_on switch 2>/dev/null || glpersist_is_on switch 2>/dev/null; then
         _pg switch && p=1 || p=0
         printf 'switch|Switch Indicator|%s|%s|Web-UI tweak\n' "$p" "$(_pm_kb "${GLWEBUI_DIR:-/etc/glinet_utils/webui}/switch")"
+    fi
+    if aps_enabled 2>/dev/null || glpersist_is_on aps 2>/dev/null; then
+        _pg aps && p=1 || p=0
+        printf 'aps|Access Point Support|%s|%s|GL.iNet pages and access point fixes\n' "$p" "$(_pm_kb "$BK_ROOT/apsupport")"
+    fi
+    if rh_checks_on 2>/dev/null || rh_beat_on 2>/dev/null || rh_persisted 2>/dev/null; then
+        # $kl is `sysupgrade -l`: FILES only - a kept folder shows as the files in it (as OpenSpeedTest and Backups)
+        grep -q "^$RH_DIR/" "$kl" 2>/dev/null && p=1 || p=0
+        printf 'health|Router Health|%s|%s|health checks and Event History\n' "$p" "$(_pm_kb "$RH_DIR" "$(_rh_init)")"
     fi
     # limits: the service restores every row of its config, so they persist together - one row
     lim=$(netlimit_conf_list 2>/dev/null | awk -F'|' '($2+0)>0||($3+0)>0{print $1}' | tr '\n' ' ' | sed 's/ $//; s/ /, /g')
@@ -10109,6 +11195,12 @@ _pm_feat_rows() {
         n=$(grep -c . /etc/dropbear/authorized_keys 2>/dev/null)
         printf 'sshkeys|SSH Keys|%s|%s|%s key%s\n' "$p" "$(_pm_kb /etc/dropbear/authorized_keys)" "$n" "$([ "$n" = 1 ] || echo s)"
     fi
+    # the key this router logs in to remote routers with (Remote LAN Access reads the remote LAN with it, no password):
+    # made by the user in /root, which an update wipes - listed only while there is one, like SSH Keys
+    n=$(k_key_path 2>/dev/null) && if grep -qxF "$n" "${FW_KEEPCONF:-/etc/sysupgrade.conf}" 2>/dev/null || ! _pk "$n"; then
+        _pk "$n" && p=1 || p=0
+        printf 'sshkey|Remote SSH Key|%s|%s|%s - logs in to remote routers\n' "$p" "$(_pm_kb "$n")" "$n"
+    fi
     for ns in $(ls "$BK_ROOT" 2>/dev/null); do nb=$(( nb + $(bk_list "$ns" 2>/dev/null | grep -c .) )); done
     if [ "$nb" -gt 0 ]; then
         grep -q "^$BK_ROOT/" "$kl" 2>/dev/null && p=1 || p=0
@@ -10126,10 +11218,10 @@ _pm_feat_set() {
             if [ "$on" = 1 ]; then _fw_keep_toolkit >/dev/null 2>&1
             else
                 # glinet_persist runs the toolkit to put things back - it can't go while they persist
-                glpersist_any 2>/dev/null && return 2
+                { glpersist_any 2>/dev/null || rh_persisted 2>/dev/null; } && return 2
                 _glpersist_keep_del "$INSTALL_PATH"; _glpersist_keep_del "$SCRIPT_PATH"
             fi ;;
-        ttyd|fan|switch)
+        ttyd|fan|switch|aps)
             if [ "$on" = 1 ]; then glpersist_is_on "$k" || glpersist_enable "$k" >/dev/null 2>&1
             else glpersist_is_on "$k" && glpersist_disable "$k" >/dev/null 2>&1; fi ;;
         limits)
@@ -10139,7 +11231,10 @@ _pm_feat_set() {
         ost)     _ost_persist_set "$on" quiet ;;
         agh)     if [ "$on" = 1 ]; then _agh_persist_set on; else _agh_persist_set off; fi ;;
         sshkeys) if [ "$on" = 1 ]; then _glpersist_keep_add /etc/dropbear/authorized_keys; else _glpersist_keep_del /etc/dropbear/authorized_keys; fi ;;
+        sshkey)  i=$(k_key_path 2>/dev/null) || return 1
+                 if [ "$on" = 1 ]; then _glpersist_keep_add "$i"; else _glpersist_keep_del "$i"; fi ;;
         backups) if [ "$on" = 1 ]; then _glpersist_keep_add "$BK_ROOT"; else _glpersist_keep_del "$BK_ROOT"; fi ;;
+        health)  rh_persist_set "$on" ;;
         *) return 1 ;;
     esac
     got=$(_pm_feat_rows | awk -F'|' -v k="$k" '$1==k{print $3; exit}')
@@ -10153,8 +11248,8 @@ manage_packages() {
     # its own working files, so an apply never reads a map another run is rewriting
     local _pmx=""; [ -n "${PM_LIST:-}${PM_TARGETS:-}" ] && _pmx=".$$"
     local map_file="/tmp/pkg_manage_map$_pmx"
-    local sys_conf="/etc/sysupgrade.conf"
-    local laz_list="/etc/lazarus.list"
+    local sys_conf="${PM_SYSCONF:-/etc/sysupgrade.conf}"   # PM_SYSCONF / PM_LAZLIST = e2e
+    local laz_list="${PM_LAZLIST:-/etc/lazarus.list}"
     local sort_mode="size"                    # size | name; toggled by [S]
     local sizes_file="/tmp/pkg_manage_sizes$_pmx"  # name|sizeKB, computed once per entry
     local keep_file="/tmp/pkg_manage_keep$_pmx"    # name|KB of the files that row keeps across an update
@@ -10162,6 +11257,7 @@ manage_packages() {
     local keep_totf="/tmp/pkg_manage_keeptot$_pmx" # KB on the keep list right now (measured)
     local keep_archf="/tmp/pkg_manage_keeparch$_pmx" # KB the flash would pack them into (measured, compressed)
     local feat_file="/tmp/pkg_manage_feat$_pmx"    # the Features rows (_pm_feat_rows)
+    local rom_file="/tmp/pkg_manage_rom$_pmx"      # the installed packages built into the firmware (_pkg_runs_from_rom)
     local idx_sizes="/tmp/pkg_manage_idx$_pmx"     # name|bytes from ONE batched 'opkg info' (see init)
     # Two pages, one per section (Packages / Features) - together they outgrow a 36-row
     # terminal. Footer = the standard paged nav line (as the AGH Lists Manager) + a selection line. On a
@@ -10211,11 +11307,8 @@ manage_packages() {
             printf '%s' "${kb:-0}"; return
         fi
         if [ -e "$bin" ]; then
-            # installed: actual on-disk size of its files, measured at their real paths. This
-            # covers firmware/rom-provided packages too - they can still be removed from the
-            # active partition (they only return on a firmware reset/upgrade), so they have a
-            # real size worth showing, not a blank. For overlay-installed packages the active
-            # file IS the overlay copy, so this is the same number as before.
+            # installed: actual on-disk size of its files, measured at their real paths (a package built
+            # into the firmware shows N/A instead - removing it frees nothing; see _pkg_runs_from_rom)
             if [ -f "$list" ]; then
                 files=$(while read -r f; do [ -f "$f" ] && echo "$f"; done < "$list")
             fi
@@ -10301,7 +11394,7 @@ EOF
     
     # Initialization: Scan current system state
     init_system_state(){
-    rm -f "$map_file" "$sizes_file" "$idx_sizes" "$keep_file" "$feat_file" "$keep_totf" "$keep_archf"
+    rm -f "$map_file" "$sizes_file" "$idx_sizes" "$keep_file" "$feat_file" "$keep_totf" "$keep_archf" "$rom_file"
     # Not-installed sizes come from the package index; refresh it when empty (opkg keeps
     # the lists under /tmp, so they vanish on reboot). Runs behind the caller's spinner.
     # Refresh only when the index is empty AND the internet is actually up (a quick ping,
@@ -10343,10 +11436,12 @@ EOF
         _apk_footprint_batch $(echo "$UTILITY_DB" | cut -d'|' -f1 | while read -r _n; do
             [ -n "$_n" ] && ! grep -q "^$_n|" "$PKG_SIZE_CACHE" 2>/dev/null && echo "$_n"; done) > "$_APK_KB"
     fi
-    local i=1
+    local i=1 _romn; _romn=$(_pkg_rom_names)
     echo "$UTILITY_DB" | while IFS='|' read -r name bin type paths; do
         [ -z "$name" ] && continue
-        local inst=0; [ -f "$bin" ] && inst=1
+        # installed = its program is there - and not busybox's own applet of the same name: removing diffutils on apk
+        # firmware puts busybox's diff link back, and the row read installed for good (MT3000 4.11, 2026-11-24)
+        local inst=0; _pm_has_bin "$bin" && inst=1
         local pers=0
         # Persistence is only meaningful for an INSTALLED package (there is no persist-without-install);
         # only reflect it when installed, so the Persist column can never show a checked box for a
@@ -10365,6 +11460,10 @@ EOF
         echo "$i|$name|$inst|$pers|No Change|$type|$paths|$inst|$pers" >> "$map_file"
         local _sz; _sz=$(grep -m1 "^$name|" "$PKG_SIZE_CACHE" 2>/dev/null | cut -d'|' -f2)
         if [ -z "$_sz" ]; then _sz=$(_pkg_size "$name" "$bin" "$paths"); printf '%s|%s\n' "$name" "$_sz" >> "$PKG_SIZE_CACHE"; fi
+        # built into the firmware: removing it frees nothing - no size to weigh (N/A, sorted with the unknown sizes)
+        if [ "$inst" -eq 1 ] && printf '%s\n' "$_romn" | grep -qxF "$name" && _pkg_runs_from_rom "$bin"; then
+            echo "$name" >> "$rom_file"; _sz=0
+        fi
         printf '%s|%s\n' "$name" "$_sz" >> "$sizes_file"
         printf '%s|%s\n' "$name" "$(_pm_kb $paths)" >> "$keep_file"
         i=$((i+1))
@@ -10378,7 +11477,7 @@ EOF
         printf '%s|%s\n' "$_lb" "$_kb" >> "$sizes_file"; printf '%s|%s\n' "$_lb" "$_kb" >> "$keep_file"
     done < "$feat_file"
     # what the keep list carries right now (every file sysupgrade would pack), in KB
-    sysupgrade -l 2>/dev/null | while IFS= read -r _f; do [ -f "$_f" ] && printf '%s\n' "$_f"; done \
+    _keep_files | while IFS= read -r _f; do [ -f "$_f" ] && printf '%s\n' "$_f"; done \
         | xargs du -k 2>/dev/null | awk '{s+=$1} END{print s+0}' > "$keep_totf"
     # from Firmware Update: the archive the flash would really pack (compressed), measured once
     echo 0 > "$keep_archf"   # opened from Firmware Update: measured after this (_fw_arch_kb), never estimated
@@ -10424,13 +11523,15 @@ EOF
     # PM_TARGETS ("<name>=<I>:<P>" / "F:<key>=<P>" lines) stages those targets and goes straight to Confirm
     if [ -n "${PM_LIST:-}" ]; then
         while IFS='|' read -r idx name ti tp act type paths oi op; do
-            [ -n "$name" ] && printf '%s|%s|%s|%s|%s|%s\n' "$name" "$type" "$oi" "$op" "$(grep -m1 "^$name|" "$sizes_file" 2>/dev/null | cut -d'|' -f2)" "$paths"
+            # a package built into the firmware: its size is "rom" (the page shows N/A and fixes its Install switch)
+            [ -n "$name" ] && printf '%s|%s|%s|%s|%s|%s\n' "$name" "$type" "$oi" "$op" \
+                "$(grep -qxF "$name" "$rom_file" 2>/dev/null && echo rom || grep -m1 "^$name|" "$sizes_file" 2>/dev/null | cut -d'|' -f2)" "$paths"
         done < "$map_file" > "$PM_LIST"
-        rm -f "$map_file" "$sizes_file" "$idx_sizes" "$keep_file" "$feat_file" "$keep_totf" "$keep_archf" 2>/dev/null
+        rm -f "$map_file" "$sizes_file" "$idx_sizes" "$keep_file" "$feat_file" "$keep_totf" "$keep_archf" "$rom_file" 2>/dev/null
         return 0
     fi
     _pm_did=""
-    [ -n "${PM_TARGETS:-}" ] && _pm_stage_targets "$map_file"
+    [ -n "${PM_TARGETS:-}" ] && _pm_stage_targets "$map_file" "$rom_file"
     # from Firmware Update: the Update Memory meter's archive size - measured (usually already done in the
     # background since Firmware Update opened; this waits only for the rest)
     if [ -n "${PM_FW_IMAGE_KB:-}" ]; then
@@ -10439,7 +11540,7 @@ EOF
 
     while true; do
         # scripted (the Admin Panel): one pass - stage, Confirm, apply - then stop before drawing again
-        [ -n "${PM_TARGETS:-}" ] && [ -n "$_pm_did" ] && { rm -f "$map_file" "$sizes_file" "$idx_sizes" "$keep_file" "$feat_file" "$keep_totf" "$keep_archf" 2>/dev/null; return 0; }
+        [ -n "${PM_TARGETS:-}" ] && [ -n "$_pm_did" ] && { rm -f "$map_file" "$sizes_file" "$idx_sizes" "$keep_file" "$feat_file" "$keep_totf" "$keep_archf" "$rom_file" 2>/dev/null; return 0; }
         clear
         print_centered_header "Package & Persistence Manager"
         # a message about the whole screen sits right under the title (as the Lists Manager's state warning)
@@ -10463,6 +11564,8 @@ EOF
         _pkg_page_rows "$page" | while IFS='|' read -r idx name i_t p_t action type paths o_i o_p; do
             local i_box="  [ ]  "; [ "$i_t" -eq 1 ] && i_box="  [✓]  "
             [ "$type" = F ] && i_box="   -   "
+            # built into the firmware: Install can't change (grey), Size N/A - the note under the table says why
+            local _rom=0; grep -qxF "$name" "$rom_file" 2>/dev/null && { _rom=1; i_box="  ${GREY}[✓]${RESET}  "; }
             local p_box="  [ ]  "; [ "$p_t" -eq 1 ] && p_box="  [✓]  "
             local sz; sz=$(grep -m1 "^$name|" "$sizes_file" 2>/dev/null | cut -d'|' -f2)
             # Semantic action colour, matching the confirm screen (green = install/persist,
@@ -10478,15 +11581,20 @@ EOF
             local _dn="$name"; [ "$name" = stress ] && [ "$(_stress_backend)" = stress-ng ] && _dn="stress (stress-ng)"
             local _av="$action"     # display only - the apply loop matches on the action text itself
             [ "$type" = R ] && case "$action" in *"Install + Persist"|*"Enable Persistence") _av="$action (via reinstall)" ;; esac
-            printf " %-5s %s %s %-19s %-7s %b%s%b\n" "$idx." "$i_box" "$p_box" "$_dn" "$(_fmt_kb "${sz:-0}")" "$_ac" "$_av" "${RESET}"
+            local _szs; _szs=$(_fmt_kb "${sz:-0}"); [ "$_rom" = 1 ] && _szs="N/A"
+            printf " %-5s %b %s %-19s %-7s %b%s%b\n" "$idx." "$i_box" "$p_box" "$_dn" "$_szs" "$_ac" "$_av" "${RESET}"
         done
+        # what N/A means, under the rows it applies to (as the Bandwidth Limiter's † note) - only when one shows
+        if [ "$page" = 1 ] && [ -s "$rom_file" ]; then
+            printf "\n %s\n" "N/A - built into the firmware, so removing it frees no space"
+        fi
 
         printf " %s\n" "$_pkg_div"
         printf " %s\n" "$_pkg_acts"
         printf " [P] Previous   Page %s of %s   [N] Next\n" "$page" "$pages"
         printf "\n Choose [%s-%s/A/Z/S/C/P/N/0/?]: " "$pg_first" "$pg_last"
         if [ -n "${PM_TARGETS:-}" ]; then
-            [ -n "$_pm_did" ] && { rm -f "$map_file" "$sizes_file" "$idx_sizes" "$keep_file" "$feat_file" "$keep_totf" "$keep_archf" 2>/dev/null; return 0; }
+            [ -n "$_pm_did" ] && { rm -f "$map_file" "$sizes_file" "$idx_sizes" "$keep_file" "$feat_file" "$keep_totf" "$keep_archf" "$rom_file" 2>/dev/null; return 0; }
             _pm_did=1; cmd=c; printf 'C\n'
         else
             read -r cmd
@@ -10501,6 +11609,7 @@ EOF
                 while IFS='|' read -r idx name ti tp act type paths oi op; do
                     if { [ "$page" = 2 ] && [ "$type" = F ]; } || { [ "$page" != 2 ] && [ "$type" != F ]; }; then
                         if [ "$type" = F ]; then ti=1; else ti=$_all; fi
+                        [ "$oi" = 1 ] && grep -qxF "$name" "$rom_file" 2>/dev/null && ti=1   # built in: stays installed
                         tp=$_all; act=$(get_action_text "$ti" "$tp" "$oi" "$op")
                     fi
                     echo "$idx|$name|$ti|$tp|$act|$type|$paths|$oi|$op"
@@ -10526,7 +11635,8 @@ EOF
                     # 3-Way Cycle: (0,0) -> (1,0) -> (1,1) -> Back to (0,0); a Features
                     # row only flips its persistence
                     local next_i=0; local next_p=0
-                    if [ "$type" = F ]; then
+                    # a package built into the firmware (as a Features row): it stays installed, the number flips Persist
+                    if [ "$type" = F ] || { [ "$o_i" = 1 ] && grep -qxF "$name" "$rom_file" 2>/dev/null; }; then
                         next_i=1; [ "$cur_p" -eq 1 ] && next_p=0 || next_p=1
                     elif [ "$cur_i" -eq 0 ] && [ "$cur_p" -eq 0 ]; then
                         next_i=1; next_p=0
@@ -10590,7 +11700,21 @@ EOF
                 
                 printf "Proceed with changes? [y/N]: "; read -r confirm; printf "\n"
                 if [[ "$confirm" =~ ^[Yy]$ ]]; then
+                    # another install running (GL's first-boot install, the Plug-ins page): wait for it ONCE, with the
+                    # countdown, before anything is added or removed. Installs waited with it, removals silently - up
+                    # to 2 minutes on the last step shown ("Collecting package sizes" on the page, 2026-12-08). Still
+                    # busy after the wait: nothing changes, and the warning says so
+                    if awk -F'|' '$6 != "F" && $5 ~ /Install|Remove/ { f = 1 } END { exit !f }' "$map_file" && ! pkg_wait_ui; then
+                        press_any_key
+                        [ "${PM_FW_STAGE:-0}" = 1 ] && { rm -f "$map_file" "$sizes_file" "$idx_sizes" "$keep_file" "$feat_file" "$keep_totf" "$keep_archf" "$rom_file" 2>/dev/null; return; }
+                        [ -n "${PM_TARGETS:-}" ] && continue
+                        clear; print_centered_header "Package & Persistence Manager"
+                        continue
+                    fi
                     install_fail=0; rem_kept=""; rem_fail=""; rem_forced=""; feat_fail=""; feat_note=""; tk_target=""
+                    # what another install kept from changing (it started after the batch's wait and outlasted an
+                    # item's own): not a failure - said as such, with when to try again (Vincent 2026-12-09)
+                    pm_busy=""
                     # map_file columns: idx|name|i_t|p_t|action|type|paths|o_i|o_p
                     while IFS='|' read -r idx name i_t p_t action type paths o_i o_p; do
                         [ "$action" == "No Change" ] && continue
@@ -10614,8 +11738,11 @@ EOF
                                     # a 'depended upon' wall and force-breaking gl-sdk4-tailscale.
                                     [ "$name" = tailscale ] && pkg_is_installed gl-sdk4-tailscale && pkg_remove gl-sdk4-tailscale >/dev/null 2>&1
                                     # opkg-managed: let opkg remove the package (and all its files).
-                                    _rout=$(pkg_remove "$name" 2>&1)
-                                    if pkg_is_installed "$name"; then
+                                    # its own step line, as an install has ("Installing x"): a removal said nothing until the result
+                                    spin_run "Removing $name" pkg_remove "$name"; _rout=$(cat "$SPIN_LOG" 2>/dev/null)
+                                    if pkg_is_installed "$name" && printf '%s\n' "$_rout" | grep -qxF "$PKG_BUSY_MSG"; then
+                                        pm_busy="${pm_busy}\n     - $name"
+                                    elif pkg_is_installed "$name"; then
                                         if printf '%s' "$_rout" | grep -qi 'depended upon'; then
                                             # Required by other packages. Default = keep it; offer a
                                             # typed-YES forced removal with a clear warning.
@@ -10659,34 +11786,46 @@ EOF
                                 fi
                             fi
 
-                            # Standard cleanup for paths and survival lists
-                            for p in $paths; do sed -i "\|$p|d" "$sys_conf" 2>/dev/null; done
-                            [ -f "$laz_list" ] && { sed -i "\|^$name\$|d" "$laz_list" 2>/dev/null; _glpersist_pkgs_sync; }
+                            # Standard cleanup for paths and survival lists - only once it's gone: one still there (kept,
+                            # couldn't be removed, the package manager busy) keeps its persistence too ("Not changed")
+                            if [ "$i_t" -eq 1 ] || ! pkg_is_installed "$name"; then
+                                for p in $paths; do sed -i "\|$p|d" "$sys_conf" 2>/dev/null; done
+                                [ -f "$laz_list" ] && { sed -i "\|^$name\$|d" "$laz_list" 2>/dev/null; _glpersist_pkgs_sync; }
+                            fi
                         fi
 
                         # EXECUTE INSTALLS
                         if [[ "$action" == *"Install"* ]] || [[ "$action" == *"Persist"* ]]; then
+                            _inst_ok=1   # an install that didn't happen (failed, or the package manager busy) turns no persistence on
                             if [ "$i_t" -eq 1 ]; then
                                 if [ "$name" == "stress" ]; then
-                                    _stress_install || install_fail=$((install_fail + 1))
+                                    _stress_install || { install_fail=$((install_fail + 1)); _inst_ok=0; }
                                 elif [ "$name" == "speedtest" ]; then
                                     install_ookla_speedtest
                                 elif [ "$name" == "speedtest-go" ]; then
-                                    install_speedtest_go /usr/bin || install_fail=$((install_fail + 1))
+                                    install_speedtest_go /usr/bin || { install_fail=$((install_fail + 1)); _inst_ok=0; }
                                 elif [ "$name" == "tailscale" ]; then
                                     # Tailscale = base binaries (tailscale, ~6.4M) + GL integration
                                     # (gl-sdk4-tailscale: service, /etc/config, admin-panel UI, firewall
                                     # killswitch). Install both so the feature actually works; the wrapper
                                     # is best-effort (absent on the oldest firmware) and only the base
                                     # counts toward install_fail.
-                                    install_package tailscale || install_fail=$((install_fail + 1))
+                                    PKG_BUSY_HIT=0
+                                    if ! install_package tailscale; then
+                                        _inst_ok=0
+                                        if [ "$PKG_BUSY_HIT" = 1 ]; then pm_busy="${pm_busy}\n     - $name"; else install_fail=$((install_fail + 1)); fi
+                                    fi
                                     pkg_is_installed tailscale && install_package gl-sdk4-tailscale >/dev/null 2>&1
                                 else
-                                    install_package "$name" || install_fail=$((install_fail + 1))
+                                    PKG_BUSY_HIT=0
+                                    if ! install_package "$name"; then
+                                        _inst_ok=0
+                                        if [ "$PKG_BUSY_HIT" = 1 ]; then pm_busy="${pm_busy}\n     - $name"; else install_fail=$((install_fail + 1)); fi
+                                    fi
                                 fi
                             fi
 
-                            if [ "$p_t" -eq 1 ]; then
+                            if [ "$p_t" -eq 1 ] && [ "$_inst_ok" = 1 ]; then
                                 for p in $paths; do grep -qFx "$p" "$sys_conf" || echo "$p" >> "$sys_conf"; done
                                 if [ "$type" == "R" ]; then
                                     grep -qFx "$name" "$laz_list" 2>/dev/null || echo "$name" >> "$laz_list"
@@ -10709,7 +11848,7 @@ EOF
                             *) feat_fail="${feat_fail}\n     - Toolkit" ;;
                         esac
                     fi
-                    if [ "$install_fail" -eq 0 ] && [ -z "$rem_fail" ] && [ -z "$rem_kept" ] && [ -z "$rem_forced" ] && [ -z "$feat_fail" ] && [ -z "$feat_note" ]; then
+                    if [ "$install_fail" -eq 0 ] && [ -z "$rem_fail" ] && [ -z "$rem_kept" ] && [ -z "$rem_forced" ] && [ -z "$feat_fail" ] && [ -z "$feat_note" ] && [ -z "$pm_busy" ]; then
                         print_success "System changes applied"
                     else
                         print_warning "Changes applied, with exceptions:"
@@ -10719,13 +11858,14 @@ EOF
                         [ -n "$rem_forced" ] && { printf "   %bForce-removed (dependent packages may now be broken):%b" "$YELLOW" "$RESET"; printf "$rem_forced\n"; }
                         [ -n "$feat_fail" ]  && { printf "   %bPersistence didn't change:%b" "$RED" "$RESET"; printf "$feat_fail\n"; }
                         [ -n "$feat_note" ]  && { printf "   %bNot changed:%b" "$YELLOW" "$RESET"; printf "$feat_note\n"; }
+                        [ -n "$pm_busy" ]    && { printf "   %bNot changed because the package manager is busy with another install (try again in a few minutes):%b" "$YELLOW" "$RESET"; printf "$pm_busy\n"; }
                     fi
                     # installed/removed packages: their size changes (a real measurement replaces the estimate)
                     awk -F'|' '$6!="F" && $3!=$8 {print $2}' "$map_file" | while read -r _n; do
                         [ -n "$_n" ] && sed -i "/^$_n|/d" "$PKG_SIZE_CACHE" 2>/dev/null; done
                     press_any_key
                     # opened from Firmware Update: back to the update (it re-checks what's kept)
-                    [ "${PM_FW_STAGE:-0}" = 1 ] && { rm -f "$map_file" "$sizes_file" "$idx_sizes" "$keep_file" "$feat_file" "$keep_totf" "$keep_archf" 2>/dev/null; return; }
+                    [ "${PM_FW_STAGE:-0}" = 1 ] && { rm -f "$map_file" "$sizes_file" "$idx_sizes" "$keep_file" "$feat_file" "$keep_totf" "$keep_archf" "$rom_file" 2>/dev/null; return; }
                     [ -n "${PM_TARGETS:-}" ] && continue   # scripted: done (the loop top returns)
                     clear
                     print_centered_header "Package & Persistence Manager"
@@ -10734,7 +11874,7 @@ EOF
                 fi
                 ;;
             s) [ "$sort_mode" = size ] && sort_mode=name || sort_mode=size; _pkg_resort ;;
-            0) rm -f "$map_file" "$sizes_file" "$idx_sizes" "$keep_file" "$feat_file" "$keep_totf" "$keep_archf" 2>/dev/null; return ;;
+            0) rm -f "$map_file" "$sizes_file" "$idx_sizes" "$keep_file" "$feat_file" "$keep_totf" "$keep_archf" "$rom_file" 2>/dev/null; return ;;
             \?|h|H|❓) show_package_help ;;
             *) print_error "Invalid option"; sleep 1 ;;
         esac
@@ -10781,12 +11921,22 @@ Your Public Key usually ends in .pub. DO NOT paste your Private Key.
   3. Copy the text from the box labeled: 
      "Public key for pasting into OpenSSH authorized_keys file"
 
+{cli}
 Usage in this Menu:
 ───────────────────
 1. Add Key: Paste the entire line (starts with ssh-rsa, ssh-ed25519, etc.).
 2. Manage: View existing keys. Use [✓] to mark keys for deletion.
 3. Persistence: Adds /etc/dropbear/authorized_keys to the
    sysupgrade list so you don't lose access after a firmware update.
+{/cli}
+{web}
+On this page:
+───────────────────
+• Add a New SSH Key: paste the entire line (starts with ssh-rsa, ssh-ed25519, etc.).
+• Tick keys in the table, then Delete Selected.
+• Persistence is a switch: on adds /etc/dropbear/authorized_keys to the sysupgrade
+  list so you don't lose access after a firmware update. Change it, then Apply.
+{/web}
 
 Security Warning:
 ─────────────────
@@ -10995,6 +12145,11 @@ Options
    the current channel, another channel, or an older build - showing
    first what the update won't keep.
 
+9. Access Point Support
+   In Access Point mode, show GL.iNet's pages that still work on an
+   access point (VPN servers, Tailscale, AdGuardHome...) and fix what
+   breaks there. Shown on every router; it works in Access Point mode.
+
 Web-UI overlays (3 and 4) plus the Fan slider range all paint the same
 admin-panel bundle. They share one injection registry, so installing or
 removing one never wipes the others.
@@ -11062,9 +12217,14 @@ View Change Log & Update
 ────────────────────────
 Browse the full change log, newest first. When you are behind, a
 line marks your installed version (everything above it is new to
-you) and [U] updates in place and restarts. The heading reads
+you), and updating replaces it in place and restarts it. The heading reads
 "View Change Log" when you are already up to date. The update checks
 free space first and changes nothing if there isn't enough.
+{web}
+On this page, the circular arrow at the Status card's top right checks
+GitHub for a newer version again, and Persistence is a switch in the
+Status card: change it, then Apply.
+{/web}
 
 Keycap spacing (macOS Terminal only)
 ────────────────────────────────────
@@ -11209,7 +12369,7 @@ _toolkit_switch_installed() {
     if _toolkit_carry_settings; then
         if _toolkit_offer_remove_local; then printf "\n"; fi
     else
-        print_warning "Couldn't copy this copy's settings to $INSTALL_PATH - it keeps its own"; printf "\n"
+        print_warning "Settings not copied to the installed toolkit"; printf "\n"
     fi
     print_action "Switching to installed copy"
     sleep 2
@@ -11680,7 +12840,7 @@ manage_toolkit() {
                     _toolkit_switch_installed "$@"
                 elif toolkit_is_installed; then
                     # Uninstall path (only offered in the installed copy - the one you're running)
-                    print_warning "This will remove $INSTALL_PATH from the system - the running copy"
+                    print_warning "This removes the installed toolkit ($INSTALL_PATH)"
                     print_info "After removal, run a saved copy of the toolkit, or download it again"
                     printf "Remove the toolkit? [y/N]: "; read -r c; printf "\n"
                     case "$c" in
@@ -11763,7 +12923,7 @@ WEBUI_BUILD=/usr/lib/glutils/build                        # checksum of the tool
 # (its items are a fixed 40 px: "AdGuardHome Control Center" wrapped and crowded its neighbours). The page's own
 # heading keeps the title. ("AdGuard Control Center" still wrapped in Safari, which draws the font wider.)
 _webui_screens() {
-    printf '%s\n' "hardware|Hardware Information|10" "agh|AdGuardHome Control Center|20|AGH Control Center" "tweaks|System Tweaks|30" \
+    printf '%s\n' "health|Router Health|5" "hardware|Hardware Information|10" "agh|AdGuardHome Control Center|20|AGH Control Center" "tweaks|System Tweaks|30" \
         "bench|System Benchmarks|40" "net|Network and VPN Tools|50" "uci|System Configuration|60"
 }
 _webui_screen_ids() { _webui_screens | cut -d'|' -f1; }
@@ -11773,8 +12933,11 @@ webui_supported() {   # GL's plugin menu, its /rpc modules and its nginx drop-in
     [ -d /usr/share/oui/menu.d ] && [ -d /usr/lib/oui-httpd/rpc ] && [ -d /www/views ] && [ -d /etc/nginx/gl-conf.d ] \
         && command -v nginx >/dev/null 2>&1
 }
-webui_installed() {
-    local id; [ -f "$WEBUI_RPC" ] && [ -f "$WEBUI_PAGE" ] || return 1
+# installed = turned on: its API module + page are there. An older build's layout (missing a newer build's screen)
+# still counts - Disable stays on offer and nothing offers to add it; the startup refresh fills the entries in
+webui_installed() { [ -f "$WEBUI_RPC" ] && [ -f "$WEBUI_PAGE" ]; }
+_webui_complete() {   # every screen THIS build has: an entry + a view
+    local id; webui_installed || return 1
     for id in $(_webui_screen_ids); do [ -f "$WEBUI_MENU_DIR/glutils-$id.json" ] && [ -f "$WEBUI_VIEW_DIR/gl-sdk4-ui-glutils-$id.common.js.gz" ] || return 1; done
 }
 # every file the Admin Panel page owns (and the single entry the first version wrote), for Disable
@@ -12014,9 +13177,38 @@ end
     @in string id
     @in number offset
 --]]
+-- the text after a line's last \r (what a terminal shows of a spinner's redraws) - plain finds, so it costs the
+-- line's length once. A pattern search for it started over at every character: a spinner line of 40 KB (four minutes
+-- of "Waiting for the package manager ... (max wait 93s)" at 10 frames a second) took 36 s to read on a Beryl 7, the
+-- page's count froze, and a read that began before the job ended came back after it with the stale line
+-- (2026-12-08)
+local function after_cr(l)
+    local p, i = nil, 0
+    while true do
+        local j = l:find("\r", i + 1, true)
+        if not j then break end
+        p, i = j, j
+    end
+    return p and l:sub(p + 1) or l
+end
+local function last_nl(t)   -- position of the last \n, or nil
+    local p, i = nil, 0
+    while true do
+        local j = t:find("\n", i + 1, true)
+        if not j then return p end
+        p, i = j, j
+    end
+end
 M.job_poll = function(params)
     if not id_ok(params.id) then return fail("No such job") end
     local dir = "/tmp/glutils/jobs/" .. params.id
+    -- whether it has ended, BEFORE the log is read: a read that says "ended" then holds everything the job wrote
+    local rc = tonumber((slurp(dir .. "/rc") or ""):match("%d+"))
+    local running = false
+    if not rc then
+        local pid = (slurp(dir .. "/pid") or ""):match("%d+")
+        running = pid ~= nil and io.open("/proc/" .. pid .. "/stat", "r") ~= nil
+    end
     local f = io.open(dir .. "/log", "r")
     if not f then return fail("No such job") end
     local off = tonumber(params.offset) or 0
@@ -12036,20 +13228,47 @@ M.job_poll = function(params)
     -- only whole lines move the offset on; the line still being written (a spinner's progress, a question waiting for
     -- its answer) comes back as `partial`, which the page redraws in place. Appended, the next read's redraw of that
     -- same line landed after it ("Downloading the firmware 54% of 103 MB - Downloading the firmware", .12.1 2026-11-03)
-    local cut = raw:match(".*\n()")
-    local text, partial = raw, ""
-    if cut then text, partial = raw:sub(1, cut - 1), raw:sub(cut)
-    elseif #raw < limit then text, partial = "", raw end     -- a line longer than one read goes out whole
-    local nextoff = off + #text
-    -- a spinner redraws its line with \r: keep what a terminal would show (the text after the last \r)
-    local function shown(t) return (t:gsub("\27%[[%d;?]*%a", ""):gsub("\r\n", "\n"):gsub("[^\n]*\r([^\r\n]*)", "%1")) end
-    text, partial = shown(text), shown(partial)
-    local rc = tonumber((slurp(dir .. "/rc") or ""):match("%d+"))
-    local running = false
-    if not rc then
-        local pid = (slurp(dir .. "/pid") or ""):match("%d+")
-        running = pid ~= nil and io.open("/proc/" .. pid .. "/stat", "r") ~= nil
+    local cut = last_nl(raw)
+    local text, partial, nextoff = raw, "", off + #raw
+    -- the read was cut at its limit: more of the log is there - the page reads on, also once the job has ended
+    local more = limit > 0 and #raw >= limit
+    local stop = en and math.min(en, size) or size
+    -- (a read cut at its limit: the line after the last \n is cut too - the next read, from there, gets it whole)
+    if cut then text, partial, nextoff = raw:sub(1, cut), more and "" or raw:sub(cut + 1), off + cut
+    elseif #raw < limit then text, partial, nextoff = "", raw, off
+    elseif limit > 0 then
+        -- one line longer than a read - a spinner redrawing it with \r for minutes: a terminal shows its last redraw,
+        -- so find where the line ends (or the log does) and keep that. Sent a read at a time, its old redraws landed
+        -- as finished lines. A long line without \r still goes out whole, a read at a time
+        local g, pos, nl = io.open(dir .. "/log", "r"), off + #raw, nil
+        while g and pos < stop and not nl do
+            g:seek("set", pos)
+            local c = g:read(math.min(65536, stop - pos)) or ""
+            if c == "" then break end
+            local j = c:find("\n", 1, true)
+            if j then nl = pos + j else pos = pos + #c end
+        end
+        local e = nl and nl - 1 or stop                      -- the line's end (its \n, or the end of the log)
+        local from = math.max(off, e - 4096)
+        local last = ""
+        if g then g:seek("set", from); last = g:read(e - from) or ""; g:close() end
+        if last:find("\r", 1, true) then
+            if nl then text, partial, nextoff, more = last .. "\n", "", nl, nl < stop
+            else text, partial, nextoff, more = "", last, off, false end
+        end
     end
+    -- a spinner redraws its line with \r: keep what a terminal would show (the text after the last \r), line by line
+    local function shown(t)
+        t = t:gsub("\27%[[%d;?]*%a", ""):gsub("\r\n", "\n")
+        local out, i = {}, 1
+        while true do
+            local j = t:find("\n", i, true)
+            if not j then out[#out + 1] = after_cr(t:sub(i)); break end
+            out[#out + 1] = after_cr(t:sub(i, j - 1)) .. "\n"; i = j + 1
+        end
+        return table.concat(out)
+    end
+    text, partial = shown(text), shown(partial)
     -- the outcome, from the menu's own last result line (a menu returns 0 when you cancel too): green = done,
     -- red = failed, otherwise a cancel / "no change" / invalid input = nothing changed
     local outcome = nil
@@ -12071,13 +13290,15 @@ M.job_poll = function(params)
             end
             local plain = all:gsub("\27%[[%d;?]*%a", "")
             if last then outcome = last                       -- the last result line wins
-            elseif plain:find("Invalid option") or plain:find("[Cc]ancelled") or plain:find("[Nn]o change") or plain:find("nothing changed") then outcome = "nochange"
+            -- "busy with another install": the package manager stayed busy past the wait, so nothing was changed
+            elseif plain:find("Invalid option") or plain:find("[Cc]ancelled") or plain:find("[Nn]o change") or plain:find("nothing changed")
+                or plain:find("busy with another install", 1, true) then outcome = "nochange"
             elseif mirror then outcome = "nochange"           -- a menu item that ended without a result: cancelled
             else outcome = "done" end
         end
     end
     return { ok = true, id = params.id, title = slurp(dir .. "/title") or "", text = text, partial = partial, offset = nextoff,
-             running = running, rc = rc, outcome = outcome, started = tonumber(slurp(dir .. "/started") or ""),
+             more = more, running = running, rc = rc, outcome = outcome, started = tonumber(slurp(dir .. "/started") or ""),
              ended = (slurp(dir .. "/ended") or ""):match("[^\n]+"),
              interactive = io.open(dir .. "/interactive", "r") ~= nil }
 end
@@ -12187,7 +13408,12 @@ a { color: var(--accent); }
    -> tabs as a header strip (GL's Log) -> GL cards: a 60px header bar on --background-title with an 18px
    title, a 20px body on --background-card, radius 5, soft shadow -> rows as GL's Device Info: label left,
    value right, a rule between rows. One card per row; two side by side only for PEERS of a kind and size
-   (CPU | Memory, radio | radio), never three, and a row's cards are one height. */
+   (CPU | Memory, radio | radio), never three, and a row's cards are one height.
+   Settings (2026-11-19, GL's pattern across its 58 views): anything that only applies while a switch is on - a field
+   ([when], not sent) or a status row describing it (ws_row's when: Notifications' Delivery / Schedule / Events) -
+   follows the switch as it's flipped (GL's DDNS / ZeroTier); a row that's true either way stays (DDNS's Host Name,
+   the push Service). One BLOCKED by something else stays in place, greyed, with the reason (a lock, "grey:<cond>");
+   in a table a cell greys (hiding it would break the columns). The menu greys such values instead (STATUS colours). */
 
 /* ---- standalone header (inside GL's frame its own top bar + menu are the way around) ---- */
 .top { background: var(--surface); border-bottom: 1px solid var(--rule); }
@@ -12275,6 +13501,7 @@ button:disabled { opacity: .55; cursor: default; }
 .rows > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 48px; padding: 6px 0;
               border-bottom: 1px solid var(--rule); }
 .rows > div:last-child { border-bottom: 0; }
+.rows > div:not(:has(~ div:not([hidden]))) { border-bottom: 0; }   /* the last SHOWN row: dependents hidden below it keep no rule over the Apply row's */
 .rows dt { color: var(--text); }
 .rows dd { margin: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .rows dt.sub { padding-left: 18px; }   /* a sub-row (level 1), as the menus indent it */
@@ -12295,22 +13522,51 @@ button:disabled { opacity: .55; cursor: default; }
    top of the Log card, its latest line in blue - anything that moves is still working */
 .badge .ring { display: inline-block; width: 9px; height: 9px; margin-right: 6px; vertical-align: -1px; border: 2px solid currentColor;
   border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
-#jobCard { position: relative; overflow: hidden; }
-#jobCard.running::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px; z-index: 1;
+#jobCard, .banner.busy { position: relative; overflow: hidden; }
+/* the "<Apply> - working" message carries the same running bar along its top (Vincent 2026-11-19) */
+#jobCard.running::before, .banner.busy::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px; z-index: 1;
   background: linear-gradient(90deg, transparent 0%, var(--accent) 40%, var(--accent) 60%, transparent 100%);
   background-size: 40% 100%; background-repeat: no-repeat; animation: glu-busy 1.4s ease-in-out infinite; }
 @keyframes glu-busy { from { background-position: -40% 0; } to { background-position: 140% 0; } }
 #jobCard.running .loglatest { color: var(--info); }
 @media (prefers-reduced-motion: reduce) {
   .badge .ring { animation: none; border-right-color: currentColor; }
-  #jobCard.running::before { animation: none; background: var(--accent); }
+  #jobCard.running::before, .banner.busy::before { animation: none; background: var(--accent); }
 }
+/* an Apply's banner scrolled out of view floats a copy at the top of what's in view (GL's toast position, the toolkit's
+   look); opaque over the cards, and a result fades after a few seconds (Vincent 2026-11-24) */
+#bannerFloat { position: absolute; z-index: 40; margin: 0; box-shadow: 0 6px 18px rgba(0, 0, 0, .16); transition: opacity .35s; }
+#bannerFloat.fade { opacity: 0; }
+#bannerFloat.info    { background: linear-gradient(var(--blue-bg), var(--blue-bg)), var(--surface); }
+#bannerFloat.success { background: linear-gradient(var(--green-bg), var(--green-bg)), var(--surface); }
+#bannerFloat.warning { background: linear-gradient(var(--yellow-bg), var(--yellow-bg)), var(--surface); }
+#bannerFloat.error   { background: linear-gradient(var(--red-bg), var(--red-bg)), var(--surface); }
+#bannerFloat .fclose { position: absolute; top: 8px; right: 10px; border: 0; background: none; color: inherit; font-size: 18px;
+  line-height: 1; padding: 2px 4px; cursor: pointer; }
+#bannerFloat.closable .text { padding-right: 24px; }
+@media (prefers-reduced-motion: reduce) { #bannerFloat { transition: none; } }
+/* a change's banner: its latest step under the text, Details at the right, and the log opened under it (Vincent
+   2026-11-24: one banner for every change, details on demand - the Log card stays for what you run to read) */
+.banner .text .dlink { margin-left: auto; padding: 0 0 0 12px; border: 0; background: none; color: inherit; font: inherit;
+  text-decoration: underline; text-underline-offset: 3px; cursor: pointer; white-space: nowrap; }
+.banner .bstep { margin-left: 26px; color: var(--text); font-size: 13px; font-weight: 400; opacity: .85; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.bdetails { margin-top: 0; }
+.banner.expanded { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }   /* the panel is the banner opening up */
+.bdetails #jobCard { box-shadow: none; border: 1px solid var(--rule); border-top: 0; border-radius: 0 0 5px 5px; }
+.bdetails #jobCard > header { min-height: 40px; padding: 0 12px; gap: 8px; }
+.bdetails #jobCard > header h2, .bdetails #jobToggle, .bdetails #jobWhat, .bdetails #jobLatest { display: none !important; }
+.bdetails #jobCard > header .badge { margin-right: auto; }
+.bdetails #jobCard > .body { padding: 0 12px 12px; }
+.bdetails .logbox { min-height: 6.5em; height: 12.5em; max-height: 70vh; }   /* the grip resizes it (kept on this tab) */
+.bdetails .dclose { border: 0; background: none; color: var(--muted); font-size: 20px; line-height: 1; padding: 2px 4px; cursor: pointer; }
 .qual { color: var(--muted); margin-left: 6px; }
+.tbl .dim { color: var(--grey); }
 
 /* ---- tables ---- */
 .tbl-wrap { overflow-x: auto; }
 .tbl { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.tbl th { text-align: left; font-weight: 500; color: var(--muted); padding: 12px 16px 10px 0; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+.tbl th { text-align: left; font-weight: 700; font-size: 14px; color: var(--text); padding: 12px 16px 10px 0; border-bottom: 2px solid var(--line); white-space: nowrap; }   /* GL's bold headers; the heavier rule marks the header row (Vincent 2026-11-15, option A) */
 .tbl td { padding: 12px 16px 12px 0; border-bottom: 1px solid var(--rule); white-space: nowrap; }
 .tbl tr:last-child td { border-bottom: 0; }
 
@@ -12319,12 +13575,17 @@ button:disabled { opacity: .55; cursor: default; }
 .spin { width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } }
+/* page loading uses GL's own loading icon (Element UI's dotted ring - GL's "Processing, please wait"), from the icon font
+   every GL firmware ships (Vincent 2026-11-19); our ring stays until it has loaded, or where it can't */
+.glspin #loading .spin { border: 0; border-radius: 0; width: auto; height: auto; font-family: "glu-el-icons"; font-size: 18px;
+  line-height: 1; color: currentColor; animation: spin 2s linear infinite; }
+.glspin #loading .spin::before { content: "\e6cf"; }
 .terminal-note { color: var(--muted); font-size: 14px; margin: 0; flex-basis: 100%; }
 
 /* ---- generic screens: preformatted output, GL's log viewer, form fields ---- */
 .gcard .note { white-space: pre-line; }
 .gcard pre.out { margin: 8px 0 0; font: 13px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
-.logbox { margin: 8px 0 0; min-height: 120px; max-height: 520px; overflow: auto; background: var(--bg); border: 1px solid var(--rule); border-radius: 4px;
+.logbox { margin: 8px 0 0; min-height: 120px; max-height: 70vh; overflow: auto; background: var(--bg); border: 1px solid var(--rule); border-radius: 4px;
           padding: 10px 12px; font: 13px/1.5 var(--mono); white-space: pre; color: var(--text); }
 #jobCard .logbox, #jobCard .jobask, #jobCard #jobWhat { display: none; }
 #jobCard.open .logbox { display: block; } #jobCard.open .jobask:not([hidden]) { display: flex; } #jobCard.open #jobWhat { display: block; }
@@ -12334,8 +13595,13 @@ button:disabled { opacity: .55; cursor: default; }
 .jobask input { flex: 1; min-width: 180px; font: 13px var(--mono); min-height: 36px; padding: 0 10px; border: 1px solid var(--line);
                 border-radius: 4px; background: var(--surface); color: var(--text); }
 .logbox:empty::before { content: "Waiting for output"; color: var(--muted); }
-/* ---- the editable table: GL-style switches, staged rows, a change bar that follows you down the page ---- */
-.switch { position: relative; display: inline-block; width: 40px; height: 22px; vertical-align: middle; }
+/* the log's grip: drag it (mouse or finger - iPad Safari has no resize grip of its own) to make the log taller */
+.loggrip { display: none; height: 14px; margin-top: 2px; cursor: ns-resize; touch-action: none; user-select: none; -webkit-user-select: none; }
+.loggrip::after { content: ""; display: block; width: 44px; height: 4px; margin: 5px auto 0; border-radius: 2px; background: var(--line); }
+.loggrip:hover::after, .loggrip.drag::after { background: var(--muted); }
+#jobCard.open .loggrip, .bdetails .loggrip { display: block; }
+/* ---- the editable table: GL-style switches, staged rows, one centred Apply under it ---- */
+.switch { position: relative; display: inline-block; width: 40px; height: 22px; vertical-align: middle; user-select: none; -webkit-user-select: none; }
 .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
 .switch .slider { position: absolute; inset: 0; border-radius: 11px; background: var(--line); transition: background .15s; cursor: pointer; }
 .switch .slider::after { content: ""; position: absolute; left: 2px; top: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s; }
@@ -12349,25 +13615,102 @@ button:disabled { opacity: .55; cursor: default; }
 .tbl th .cr i { width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; }
 .tbl th .cr .u { border-bottom: 5px solid var(--line); } .tbl th .cr .d { border-top: 5px solid var(--line); }
 .tbl th .cr .u.on { border-bottom-color: var(--switch-on); } .tbl th .cr .d.on { border-top-color: var(--switch-on); }   /* GL's caret colour */
-.tbl tr.group td { font-weight: 600; color: var(--muted); padding-top: 18px; background: transparent; }   /* a section heading row: the Lists editor's, also the firmware channels */
+.tbl tr.group td { font-weight: 700; font-size: 14px; color: var(--text); padding-top: 18px; background: transparent; }   /* a section heading row: the Lists editor's, also the firmware channels */
 .tbl.editor tr.staged td { background: var(--info-bg); }
+/* an edited table's rows reach 8px past their text on both sides, so a shaded (staged) row doesn't start flush with its
+   first word (Vincent 2026-11-19): the wrapper widens 8px each way and the outer cells pad it back - no text moves */
+.tbl-wrap.edit { margin: 0 -8px; }
+.tbl.editor th:first-child, .tbl.editor td:first-child { padding-left: 8px; }
+.tbl.editor th:last-child, .tbl.editor td:last-child { padding-right: 8px; }
 .plan { font-size: 13px; white-space: nowrap; }
-.plan.t-none { color: var(--muted); } .plan.t-on, .t-on { color: var(--green); } .plan.t-off, .t-off { color: var(--red); }
+.plan.t-none { color: var(--muted); } .plan.t-on, .t-on { color: var(--green); } .plan.t-off, .t-off { color: var(--red); } .plan.t-warn { color: var(--yellow); }
+/* a column's all / none switch (the CLI's [A] / [N]) sits under its name, over the column of switches it sets */
+.tbl th .switch { display: block; margin: 6px 0 0; }
+.tbl.editor thead th, .tbl.sched thead th { vertical-align: top; }
+/* the Notification Schedule card: Delivery + summary time, then a row per day */
+.schedform { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; max-width: 560px; margin: 0 0 4px; align-items: start; }
+.schedform label { display: grid; gap: 6px; font-weight: 500; align-content: start; min-width: 0; }
+.schedform .hint { font-weight: 400; color: var(--muted); font-size: 13px; }
+.schedform select { font: inherit; font-weight: 400; height: 36px; padding: 0 10px; border: 1px solid var(--line);
+  border-radius: 4px; background: var(--surface); color: var(--text); box-sizing: border-box; width: 100%; min-width: 0; }
+.tbl.sched .switch.dis { opacity: .4; }
+.tbl.sched .tpick { width: 120px; min-width: 0; }
+.tbl.sched .tocell { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.tbl.sched .nextday { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.tbl.sched .nextday[hidden] { display: none; }
+/* GL's time box (gl-time-pick): a clock + HH:MM, an hour and a minute column under it - always 24-hour */
+.tpick { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 160px; min-width: 100px; height: 36px; padding: 0 12px;
+  box-sizing: border-box; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); cursor: pointer; }
+.tpick:focus-within, .tpick.open { border-color: var(--accent); }
+.tpick svg { flex: none; color: var(--muted); }
+.tpick .tval { flex: 1; min-width: 0; width: 100%; height: auto; margin: 0; padding: 0; border: 0; background: transparent; color: var(--text);
+  font: inherit; font-weight: 400; font-variant-numeric: tabular-nums; outline: none; cursor: pointer; }
+.tpick.dis { opacity: .4; cursor: not-allowed; } .tpick.dis .tval { cursor: not-allowed; }
+.tpop { position: absolute; z-index: 3000; display: flex; padding: 5px 0; border: 1px solid var(--line); border-radius: 4px; background: var(--surface);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, .12); }
+.tpop ul { position: relative; list-style: none; margin: 0; padding: 0 8px; height: 200px; overflow-y: auto; scrollbar-width: none; }
+.tpop ul::-webkit-scrollbar { display: none; }
+.tpop ul + ul { padding-left: 0; }
+.tpop li { width: 66px; padding: 10px 0; text-align: center; cursor: pointer; color: var(--text); font-variant-numeric: tabular-nums; }
+.tpop li.on { color: #fff; background: var(--switch-on); }
+.tbl.sched .dshort { display: none; }
+.tbl.sched tr.copyrow td { padding: 0 0 8px; border-top: 0; }
+.copybox { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 10px 14px; border-radius: 4px; background: var(--info-bg); }
 .meter { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 8px 0 12px; }
 .meterlabel { font-weight: 600; }
 .meterbar { display: inline-flex; gap: 2px; }
 .meterbar span { width: 9px; height: 14px; border-radius: 2px; background: var(--rule); }
 .meterbar span.g { background: var(--green); } .meterbar span.y { background: var(--yellow); } .meterbar span.r { background: var(--red); }
 .metertext { font-variant-numeric: tabular-nums; } .metertext.t-y { color: var(--yellow); } .metertext.t-r { color: var(--red); }
-.changebar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 10px 0; padding: 10px 14px;
-             background: var(--info-bg); border-radius: 5px; }
-.changebar .count { font-weight: 600; margin-right: auto; }
+.gcard .applyrow { display: flex; justify-content: center; margin: 16px -20px -16px; padding: 20px; border-top: 1px solid var(--rule); }
+.gcard .applyrow button { max-width: 100%; }
+.gcard .applyrow button { min-width: 170px; }   /* GL's Apply: one, centred under the settings, pale until something changes */
+.rows dt .fnote { display: block; margin-top: 2px; font-size: 13px; color: var(--yellow); }   /* what a staged switch also does */
+/* GL's dark tooltip (el-tooltip is-dark): #303133, white 12 px, 10 px padding, 4 px corners, an arrow pointing up */
+.gtip { position: absolute; z-index: 3000; max-width: 260px; padding: 10px; border-radius: 4px; background: #303133; color: #fff;
+  font-size: 12px; line-height: 1.2; pointer-events: none; }
+.gtip::before { content: ""; position: absolute; top: -6px; left: calc(var(--ax, 50%) - 6px); border: 6px solid transparent; border-top: 0;
+  border-bottom-color: #303133; }
+.gtip[hidden] { display: none; }
+.gcard > header button.refresh.spin svg { animation: glu-spin .6s linear; }
+@keyframes glu-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .gcard > header button.refresh.spin svg { animation: none; } }
+/* GL's settings gear at a card header's right: opens the setting's slide-out panel */
+.gcard > header .gears { display: flex; gap: 4px; }
+.gcard > header button.gear { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; min-width: 0; min-height: 0;
+  padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
+.gcard > header button.gear:hover { color: var(--accent); }
+.gcard > header button.gear:disabled { opacity: .45; cursor: progress; }   /* the eye while it reads the values (~3 s on MIPS) */
+.gcard > header button.gear:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* GL's per-row gear (Multi-WAN's Interface Status): grey at the row's right, the setting in the centred dialog */
+button.rowgear { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; min-width: 0; min-height: 0;
+  padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; flex: none; }
+button.rowgear:hover { color: var(--accent); }
+button.rowgear:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rows dd.hasgear { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.rows dd.hasgear button.rowgear { margin-right: -6px; }
+.tbl td button.rowgear { vertical-align: middle; }
+/* a row's gear stays in reach when a wide table scrolls sideways (a phone): its column is pinned to the right edge */
+.tbl td:has(> button.rowgear) { position: sticky; right: 0; background: var(--surface); width: 1%; padding-left: 8px; padding-right: 0; }
+@media (max-width: 600px) { .tbl td:has(> button.rowgear) { box-shadow: -10px 0 8px -8px rgba(0, 0, 0, .25); } }
+/* a switch that can't change now (its service is down: Reinstall or Uninstall) */
+.switch.locked { opacity: .45; }
+.switch.locked .slider { cursor: not-allowed; }
+/* a settings row (GL's Admin Access): its help under the label, a value box at the right */
+.rows dt .fhint { display: block; font-size: 13px; color: var(--muted); }
+.rows dd input.fval { font: inherit; height: 36px; width: 160px; max-width: 100%; padding: 0 10px; border: 1px solid var(--line); border-radius: 4px;
+  background: var(--surface); color: var(--text); text-align: left; }
+.rows dd input.fval:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* a phone: the switches stay in view - Type and Planned Action step aside (a changed row is still tinted) */
 @media (max-width: 600px) {
   .tbl.editor .ph-hide { display: none; }
   .tbl.editor td:first-child { white-space: normal; min-width: 0; }
   .tbl.editor th, .tbl.editor td { padding-right: 10px; }
   .tbl.editor { font-size: 13px; }
+  .tbl.sched .tpick { width: 62px; padding: 0 6px; font-size: 13px; } .tbl.sched .tpick svg { display: none; }   /* room for HH:MM */
+  .tbl.sched th, .tbl.sched td { padding-right: 6px; }
+  .tbl.sched .dfull { display: none; } .tbl.sched .dshort { display: inline; }
+  .schedform { grid-template-columns: minmax(0, 1fr); }
 }
 .summary { margin: 0 0 8px; } .summary ul { margin: 4px 0 0; padding-left: 20px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; margin: 8px 0 14px; }   /* two a row on a phone */
@@ -12421,10 +13764,66 @@ dialog p { margin: 0 0 18px; color: var(--yellow); }
 
 @media (max-width: 480px) {
   .rows > div { flex-wrap: wrap; gap: 2px 16px; }
+  /* a switch or a gear stays at its row's right on a phone (GL's rows): the label takes what's left and wraps */
+  .rows > div:has(> dd.swdd), .rows > div:has(> dd.hasgear) { flex-wrap: nowrap; }
+  .rows > div:has(> dd.swdd) > dt, .rows > div:has(> dd.hasgear) > dt { flex: 1 1 auto; min-width: 0; }
+  .rows dd.swdd { flex: none; }
   .page-head h1 { font-size: 20px; }
   .tabstrip { padding: 12px 12px 0; }
   .panel.tabbed > .progress, .panel.tabbed > .cards { padding: 12px; }
   .gcard > header, .gcard > .body, .gcard > footer { padding-left: 14px; padding-right: 14px; }
+  .gcard .applyrow { margin-left: -14px; margin-right: -14px; padding: 16px 14px; }   /* bleeds only as far as the body pads */
+}
+/* the same drop-down and slider in a settings card's row (GL's Display Management: Auto Lock, Brightness) */
+.gsel { position: relative; min-width: 0; }
+button.gsel-box { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-width: 0;
+  height: 36px; min-height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface);
+  color: var(--text); font-weight: 400; text-align: left; }
+button.gsel-box:hover { border-color: var(--muted); }
+.gsel.open button.gsel-box { border-color: var(--switch-on); }
+.gsel-box > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gsel-chev { flex: none; width: 7px; height: 7px; margin-top: -3px; border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); transition: transform .2s, margin .2s; }
+.gsel.open .gsel-chev { transform: rotate(225deg); margin-top: 3px; }
+.gsel-list { position: fixed; z-index: 3; overflow-y: auto; padding: 6px 0; background: var(--surface);
+  border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 2px 12px rgba(0, 0, 0, .12); }
+.gsel-item { height: 34px; line-height: 34px; padding: 0 20px; font-size: 14px; color: var(--text); cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gsel-item:hover { background: var(--pick-bg); }
+.gsel-item.selected { background: var(--switch-on); color: #fff; }
+.gsel-title { padding: 0 20px; font-size: 12px; line-height: 30px; color: var(--muted); }
+.gsel-item.sub { padding-left: 32px; }
+.rows .numctl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: center; font-weight: 400; }
+.rows .numctl .track { position: relative; padding: 6px 0; }
+.rows .numctl input[type=range] { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 20px; margin: 0;
+  background: transparent; cursor: pointer; --fill: 0%; }
+.rows .numctl input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px;
+  background: linear-gradient(var(--accent), var(--accent)) 0 / var(--fill) 100% no-repeat, var(--line); }
+.rows .numctl input[type=range]::-moz-range-track { height: 6px; border-radius: 3px; background: var(--line); }
+.rows .numctl input[type=range]::-moz-range-progress { height: 6px; border-radius: 3px; background: var(--accent); }
+.rows .numctl input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -5px;
+  border-radius: 50%; background: var(--surface); border: 2px solid var(--accent); }
+.rows .numctl input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--surface); border: 2px solid var(--accent); }
+.rows .numctl .mark { position: absolute; top: 28px; width: 2px; height: 6px; margin-left: -1px; background: var(--muted); border-radius: 1px; }
+.rows dd.seldd { width: 240px; max-width: 60%; flex: none; }
+.rows dd.numdd { width: 320px; max-width: 60%; flex: none; }
+.rows .stepper { display: flex; height: 36px; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+.rows .stepper button { flex: none; min-width: 36px; width: 36px; min-height: 0; height: 100%; padding: 0; border: 0; border-radius: 0;
+  background: var(--bg); color: var(--text); font-size: 16px; line-height: 1; }
+.rows .stepper button:hover { color: var(--accent); }
+.rows .stepper input[type=number] { width: 10ch; min-height: 0; height: 100%; border: 0; border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line); border-radius: 0; text-align: center; -moz-appearance: textfield; appearance: textfield;
+  font: inherit; background: var(--surface); color: var(--text); }   /* the text boxes' colours: dark mode and greyed both read */
+.rows .stepper input::-webkit-inner-spin-button, .rows .stepper input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.rows dd input.fval[type=password], .rows dd.txtdd input.fval { width: 240px; }
+/* a row BLOCKED by another value (grey:, a lock): greyed in place; one that belongs to a switch that's off is hidden */
+.rows > div.off > dt, .rows > div.off > dd { opacity: .45; }
+.rows > div.off button, .rows > div.off input { cursor: not-allowed; }
+.rows button.gsel-box { height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+/* a phone: a slider, drop-down or box takes the row's full width under its label (60% squeezed the slider to a stub) */
+@media (max-width: 600px) {
+  .rows dd.numdd, .rows dd.seldd, .rows dd.txtdd { width: 100%; max-width: 100%; }
+  .rows dd.txtdd input.fval { width: 100%; }
 }
 </style>
 </head>
@@ -12445,6 +13844,7 @@ dialog p { margin: 0 0 18px; color: var(--yellow); }
     <div class="page-actions" id="pageActions"><button type="button" id="helpBtn" aria-expanded="false" aria-controls="help">Help</button></div>
   </div>
   <div class="banner" id="banner" role="status" aria-live="polite" hidden></div>
+  <div class="bdetails" id="bannerDetails" hidden></div>
   </section>
   <div class="panel" id="panel">
     <div class="tabwrap" id="tabwrap" hidden>
@@ -12472,6 +13872,7 @@ let SCREEN = URLP.get("s") || "hardware";
 
 class SignedOut extends Error {}
 class Dropped extends Error {}    // the connection dropped before an answer came back (see rpc)
+class Lost extends Dropped {}     // no answer within the call's time limit (see rpc): it may well have been done
 class PageGone extends Error {}   // GL's /rpc no longer has the toolkit: the page was turned off (here or in a terminal)
 let leaving = false;              // on the way to GL's home after turning the page off - nothing else to say
 // GL's /rpc decodes and re-encodes the toolkit's JSON, which turns an empty array into {}
@@ -12537,6 +13938,36 @@ if (embedded) {
   window.addEventListener("load", tell);
 }
 
+// the browser window's height: GL's page around the frame when embedded (same origin)
+function viewH() { try { if (embedded && parent.innerHeight) return parent.innerHeight; } catch (e) {} return window.innerHeight; }
+// a tab change keeps the page's height until the new tab draws: emptied, the page shrank GL's frame and grew it back,
+// and on an iPad the bottom of a long tab stayed out of reach for a moment (AdGuardHome Lists, 2026-11-25)
+function holdHeight(on) {
+  const b = document.body;
+  if (on) { if (!b.style.minHeight) b.style.minHeight = b.offsetHeight + "px"; return; }
+  requestAnimationFrame(() => {
+    b.style.minHeight = "";
+    if (embedded) [300, 1200].forEach((t) => setTimeout(() => {   // late growth (lists, images): tell GL's frame again
+      try { parent.postMessage({ glutilsHeight: document.body.scrollHeight }, location.origin); } catch (e) {}
+    }, t));
+  });
+}
+// a change that reloads GL's menu keeps its result line (and its Details) across the reload, which wiped it (2026-11-26).
+// Taken only by the first read after GL's page reloaded: saved before that page began, and recent
+const CARRY = "glu-carry";
+function carryKeep(m, open) {
+  if (!m || !m.text) return;
+  try { sessionStorage.setItem(CARRY, JSON.stringify({ s: SCREEN, at: Date.now(), m: m, open: !!open })); } catch (e) {}
+}
+function carryTake() {
+  try {
+    const c = JSON.parse(sessionStorage.getItem(CARRY) || "null");
+    if (!c || c.at >= parent.performance.timeOrigin) return null;   // not yet reloaded: leave it for the reload
+    sessionStorage.removeItem(CARRY);
+    return c.s === SCREEN && Date.now() - c.at < 60000 ? c : null;
+  } catch (e) { return null; }
+}
+
 function sid() {
   const m = document.cookie.match(/(?:^|;\s*)Admin-Token=([^;]+)/);
   return m ? decodeURIComponent(m[1]) : "";
@@ -12547,22 +13978,27 @@ function sid() {
 // click that lands as it closes never reaches the router (.12.1 2026-11-03: Install Selected Build) - so a call that is
 // safe to send twice tries once more: reads (get_*, job_poll) and what a caller marks `retry` (read actions, job starts:
 // the router refuses a second start while one runs). Anything else reports the drop instead of risking a double run.
-async function rpc(method, params, retry) {
+// ms: a time limit - past it the call is Lost and never sent again (it may have been done; the caller reads what happened)
+async function rpc(method, params, retry, ms) {
   const s = sid();
   if (!s) throw new SignedOut();
   if (retry === undefined) retry = /^get_|^job_poll$/.test(method);
-  let j;
+  let j, t = null;
+  const ac = ms && window.AbortController ? new AbortController() : null;
+  if (ac) t = setTimeout(() => ac.abort(), ms);
   try {
     const r = await fetch("/rpc", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: ++seq, method: "call", params: [s, "glutils", method, params || {}] })
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++seq, method: "call", params: [s, "glutils", method, params || {}] }),
+      signal: ac ? ac.signal : undefined
     });
     j = await r.json();
   } catch (e) {
-    if (retry) { await new Promise((ok) => setTimeout(ok, 300)); return rpc(method, params, false); }
+    if (ac && ac.signal.aborted) throw new Lost("no answer in " + Math.round(ms / 1000) + " s");
+    if (retry) { await new Promise((ok) => setTimeout(ok, 300)); return rpc(method, params, false, ms); }
     throw new Dropped(e.message);
-  }
+  } finally { clearTimeout(t); }
   if (j.error) {
     if (j.error.code === ACCESS_DENIED) throw new SignedOut();
     if (j.error.code === -32601) throw new PageGone();   // "Method not found": the toolkit's /rpc module is gone
@@ -12631,6 +14067,8 @@ const OV_CSS = `
 .glu-ov .gsw input:checked + .knob::after { left: 22px; }
 .glu-ov .gsw input:focus-visible + .knob { outline: 2px solid var(--accent); outline-offset: 2px; }
 .glu-ov .offwarn { margin: 0; padding: 10px 14px; border-radius: 4px; background: var(--red-bg); color: var(--red); }
+.glu-ov .offwarn.yw { background: var(--yellow-bg); color: var(--yellow); }   /* a caution, not a danger (GL's warning tint) */
+.glu-ov .dnote { margin: 0; }
 .glu-ov .gsel { position: relative; min-width: 0; }
 .glu-ov button.gsel-box { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-width: 0;
   height: 36px; min-height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface);
@@ -12661,6 +14099,7 @@ const OV_CSS = `
   border-radius: 50%; background: var(--surface); border: 2px solid var(--accent); }
 .glu-ov .numctl input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--surface); border: 2px solid var(--accent); }
 .glu-ov .numctl .mark { position: absolute; top: 28px; width: 2px; height: 6px; margin-left: -1px; background: var(--muted); border-radius: 1px; }
+.glu-ov .off { opacity: .45; }   /* a dialog field blocked by another value (grey:): greyed in place */
 .glu-ov .stepper { display: flex; height: 36px; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
 .glu-ov .stepper button { flex: none; min-width: 36px; width: 36px; min-height: 0; height: 100%; padding: 0; border: 0; border-radius: 0;
   background: var(--bg); color: var(--text); font-size: 16px; line-height: 1; }
@@ -12677,6 +14116,8 @@ const OV_CSS = `
 .glu-ov .read h5 { font-size: 13px; font-weight: 600; margin: 10px 0 4px; color: var(--muted); }
 .glu-ov .read > :first-child { margin-top: 0; }
 .glu-ov .read .logh { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+/* the heading's separator before its result badge: not drawn (the gap is), but there when the history is copied */
+.glu-ov .read .logh .cpsep { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: pre; }
 .glu-ov .read hr { border: 0; border-top: 1px solid var(--rule); margin: 18px 0; }
 .glu-ov .read .logln { font: 12px/1.6 var(--mono); padding-left: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .glu-ov .badge { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .04em; padding: 2px 8px; border-radius: 999px; }
@@ -12698,7 +14139,33 @@ const OV_CSS = `
   .glu-ov .read dl { grid-template-columns: 1fr; gap: 0; } .glu-ov .read dd { margin-bottom: 6px; }
 }
 @media (prefers-reduced-motion: no-preference) { .glu-ov-dlg { animation: glu-ov-in .15s ease-out; } }
-@keyframes glu-ov-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }`;
+@keyframes glu-ov-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+/* the slide-out panel: GL's gl-drawer (the gear on Internet, Clients, OpenVPN Server) - from the right, the full height,
+   760 px at most, a 60 px title bar with its close button, 32 px of padding, the buttons centred in a 65 px footer */
+.glu-ov.panel { padding: 0; justify-content: flex-end; align-items: stretch; }
+.glu-ov.panel .glu-ov-dlg { width: min(760px, 100%); height: 100%; max-height: none; border-radius: 0;
+  box-shadow: 0 8px 10px -5px rgba(0, 0, 0, .2), 0 16px 24px 2px rgba(0, 0, 0, .14), 0 6px 30px 5px rgba(0, 0, 0, .12); }
+.glu-ov.panel .glu-ov-head { padding: 0 20px 0 28px; justify-content: space-between; gap: 12px; }
+.glu-ov.panel .glu-ov-body { padding: 32px; }
+.glu-ov.panel .glu-ov-foot { min-height: 65px; align-items: center; }
+.glu-ov button.glu-ov-x { flex: none; min-width: 0; min-height: 0; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 4px;
+  font-size: 22px; line-height: 1; color: var(--muted); background: transparent; }
+.glu-ov button.glu-ov-x:hover { color: var(--accent); }
+@media (prefers-reduced-motion: no-preference) { .glu-ov.panel .glu-ov-dlg { animation: glu-ov-slide .3s ease-out; } }
+@keyframes glu-ov-slide { from { transform: translateX(100%); } to { transform: none; } }
+@media (max-width: 480px) { .glu-ov.panel .glu-ov-body { padding: 24px; } }
+@media (max-width: 600px) {   /* a phone: narrower Warn / Critical boxes leave the metric its name */
+  .glu-ov .pairs th:nth-child(2) { width: 52px; } .glu-ov .pairs th:nth-child(3), .glu-ov .pairs th:nth-child(4) { width: 72px; }
+  .glu-ov .form .pairs input[type=text] { min-width: 0; padding: 0 6px; } }
+/* Set Thresholds' table: a metric per row, its Auto switch, Warn and Critical (greyed, the toolkit's own, while Auto) */
+.glu-ov table.pairs { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.glu-ov .pairs th { text-align: left; font-weight: 500; font-size: 13px; color: var(--muted); padding: 0 12px 8px 0; white-space: nowrap; }
+.glu-ov .pairs th:nth-child(2) { width: 64px; } .glu-ov .pairs th:nth-child(3), .glu-ov .pairs th:nth-child(4) { width: 120px; }
+.glu-ov .pairs td { padding: 10px 12px 10px 0; border-top: 1px solid var(--rule); vertical-align: middle; }
+.glu-ov .pairs .gsw { display: inline-block; vertical-align: middle; }   /* in a cell it's inline: give it its size */
+.glu-ov .pairs .hint { display: block; font-size: 12px; color: var(--muted); }
+.glu-ov .form .pairs input[type=text] { width: 100%; min-width: 64px; }
+.glu-ov .form input:disabled { background: var(--bg); color: var(--muted); cursor: default; }`;
 let OV = null;   // the open overlay
 // how you last used this page - the overlay is drawn in GL's page, which hasn't seen your tap, so Safari would ring the
 // button it focuses on the first open after a refresh as if you'd used the keyboard
@@ -12713,8 +14180,12 @@ function ovHost() {
 function overlay(o) {
   if (OV) OV.close();
   const doc = ovHost(), opener = document.activeElement;
-  if (!doc.getElementById("glu-ov-css")) { const st = doc.createElement("style"); st.id = "glu-ov-css"; st.textContent = OV_CSS; doc.head.append(st); }
-  const root = doc.createElement("div"); root.className = "glu-ov" + (o.wide ? " wide" : "") + (lastInput === "pointer" ? " ptr" : "");
+  // GL's page outlives this one (a toolkit update reloads only the frame): a style left there by the previous version
+  // drew the new panel as the old dialog (2026-11-16), so the styles are put back whenever they differ
+  let st = doc.getElementById("glu-ov-css");
+  if (!st) { st = doc.createElement("style"); st.id = "glu-ov-css"; doc.head.append(st); }
+  if (st.textContent !== OV_CSS) st.textContent = OV_CSS;
+  const root = doc.createElement("div"); root.className = "glu-ov" + (o.wide ? " wide" : "") + (o.panel ? " panel" : "") + (lastInput === "pointer" ? " ptr" : "");
   const cs = getComputedStyle(document.documentElement);
   OV_TOKENS.forEach((t) => root.style.setProperty(t, cs.getPropertyValue(t).trim()));
   const mask = doc.createElement("div"); mask.className = "glu-ov-mask";
@@ -12722,6 +14193,10 @@ function overlay(o) {
   dlg.setAttribute("role", "dialog"); dlg.setAttribute("aria-modal", "true"); dlg.setAttribute("aria-labelledby", "glu-ov-title");
   const head = doc.createElement("div"); head.className = "glu-ov-head";
   const h = doc.createElement("h2"); h.id = "glu-ov-title"; h.textContent = o.title || ""; head.append(h);
+  if (o.panel) {   // GL's drawer: a close button at the header's right
+    const x = doc.createElement("button"); x.type = "button"; x.className = "glu-ov-x"; x.setAttribute("aria-label", "Close"); x.textContent = "\u00d7";
+    x.addEventListener("click", () => ov.close()); head.append(x);
+  }
   const body = doc.createElement("div"); body.className = "glu-ov-body"; list(o.content).forEach((n) => n && body.append(n));
   const foot = doc.createElement("div"); foot.className = "glu-ov-foot";
   const ov = { root, body, closed: false };
@@ -12755,8 +14230,13 @@ function overlay(o) {
   doc.addEventListener("keydown", keys, true); if (doc !== document) document.addEventListener("keydown", keys, true);
   window.addEventListener("pagehide", ov.close);      // GL's menu took you elsewhere: don't leave it on GL's page
   OV = ov;
-  const first = body.querySelector("input:not([type=hidden]),select,textarea") || foot.querySelector("button.primary,button.danger") || foot.querySelector("button");
-  if (first) first.focus();
+  // a text box takes the focus only when the dialog was opened from the keyboard: on a tablet or phone a focused box
+  // raises the on-screen keyboard at once, which pushed the dialog up and left a blank band under GL's page (iPad,
+  // 2026-11-17) - GL's own dialogs open with nothing focused. Otherwise the dialog itself holds the focus (Tab, Escape)
+  const box = lastInput === "key" && body.querySelector("input:not([type=hidden]):not([disabled]),select,textarea");
+  if (box) box.focus();
+  else if (lastInput === "key") { const b = foot.querySelector("button.primary,button.danger") || foot.querySelector("button"); if (b) b.focus(); }
+  else { dlg.tabIndex = -1; dlg.style.outline = "none"; dlg.focus({ preventScroll: true }); }
   return ov;
 }
 // something to read in the overlay (Help, release notes, the change log)
@@ -12770,14 +14250,36 @@ function btn(label, cls, onClick) {
   if (onClick) b.addEventListener("click", onClick);
   return b;
 }
+// GL's Apply (Network Storage, Admin Access, every gear panel): one button, centred under what it applies, "Apply",
+// pale (disabled) until something changes - no change count and no Discard, as on GL's own pages
+function applyRow(onClick) {
+  const row = el("div", "applyrow"), ap = btn("Apply", "primary", onClick);
+  ap.disabled = true; row.append(ap);
+  return { row, ap };
+}
 
 // one screen message, directly under the title; details + fix follow the toolkit's failure report
+// The banner's Details (Vincent 2026-11-24): a change's log, opened inline under the banner - the same log the Log card
+// showed (the same follow loop drives it), collapsed until asked for; open by itself when the change fails or asks a
+// question. det.job = the job whose log the panel holds, det.tracking = the change the banner is following now
+var det = { job: null, open: false, tracking: null, step: "" };
 function banner(msg) {
   const b = $("banner");
   b.replaceChildren();
-  if (!msg || !msg.text) { b.hidden = true; return; }
-  b.className = "banner " + (msg.tone || "info");
+  const job = msg && msg.text ? (msg.job || "") : "";
+  if (!job && !det.tracking) detailsClear();                   // another message: the last change's log goes with it
+  if (!msg || !msg.text) { b.hidden = true; floatNote(msg); return; }
+  if (job && det.job && det.job !== job) detailsClear();
+  b.className = "banner " + (msg.tone || "info") + (msg.busy ? " busy" : "");   // busy: the running bar on top
   const t = el("div", "text"); t.append(noticeIcon(msg.tone || "info"), el("span", "", msg.text)); b.append(t);
+  if (job) {
+    const dl = el("button", "dlink", det.open && det.job === job ? "Hide details" : "Details");
+    dl.type = "button"; dl.id = "bannerDlink"; dl.setAttribute("aria-controls", "bannerDetails");
+    dl.addEventListener("click", () => detailsShow(!(det.open && det.job === job), job));
+    t.append(dl);
+  }
+  if (msg.busy && job) { const sp = el("div", "bstep", det.step || "Starting"); sp.id = "bannerStep"; b.append(sp); }
+  if (job && det.open && det.job === job) b.classList.add("expanded");
   if (list(msg.details).length) {
     const ul = el("ul");
     list(msg.details).forEach((d) => ul.append(el("li", "", d)));
@@ -12792,8 +14294,134 @@ function banner(msg) {
     b.append(a);
   }
   b.hidden = false;
+  floatNote(msg);
+  if (job && msg.tone === "error") detailsShow(true, job);        // a failure: its log, open
+}
+function detailsMount(j) {   // the job's log in the panel (the Log card's own parts; its header is only state + Stop + x)
+  const p = $("bannerDetails");
+  const k = gen.logCard(j); k.classList.add("open");
+  const x = el("button", "dclose", "\u00d7"); x.type = "button"; x.setAttribute("aria-label", "Hide details");
+  x.addEventListener("click", () => detailsShow(false));
+  k.querySelector("header").append(x);
+  p.replaceChildren(k); det.job = j.id;
+}
+function detailsShow(open, job) {
+  job = job || det.job;
+  if (open && job && det.job !== job) { detailsMount({ id: job, title: "" }); gen.follow(job); }   // after a reload: its log, read once
+  det.open = !!(open && det.job);
+  $("bannerDetails").hidden = !det.open;
+  $("banner").classList.toggle("expanded", det.open);
+  const dl = $("bannerDlink"); if (dl) dl.textContent = det.open ? "Hide details" : "Details";
+  if (det.open) { const lb = $("jobLog"); if (lb) lb.scrollTop = lb.scrollHeight; }
+}
+function detailsClear() {
+  const p = $("bannerDetails"); if (p) { p.replaceChildren(); p.hidden = true; }
+  const bn = $("banner"); if (bn) bn.classList.remove("expanded");
+  det.job = null; det.open = false; det.step = "";
+}
+function detailsStep(text) {   // the banner's second line: the change's latest step
+  if (det.step === text) return;
+  det.step = text;
+  const sp = $("bannerStep"); if (sp) sp.textContent = text || "Starting";
+  flt.ver++; floatSync();
 }
 
+// An Apply's banner while it's scrolled out of view (Vincent 2026-11-24). GL shows its Apply where it's always seen (a
+// loading layer, then a toast at the top of the window); the toolkit keeps its own banner and, while the real one is out
+// of view, floats a copy at the top of what's in view - one banner at a time: scrolled back to it, the copy goes. Only an
+// Apply's banners float: "- working" for as long as it runs, then its result for a few seconds (a warning or failure
+// until it's closed or scrolled to). Banners a screen opens with stay where they are.
+const flt = { mode: "", timer: 0, ver: 0, built: -1, el: null, hosts: new WeakSet() };
+function floatHost() {   // GL's scrolling area this page sits in (its top is under GL's header), else none
+  try {
+    if (!embedded || !window.frameElement) return null;
+    for (let p = window.frameElement.parentElement; p; p = p.parentElement) {
+      if (/(auto|scroll)/.test(parent.getComputedStyle(p).overflowY) && p.scrollHeight > p.clientHeight) return p;
+    }
+  } catch (e) {}
+  return null;
+}
+function floatView() {   // the part of this page in view, in its own coordinates
+  try {
+    if (embedded && window.frameElement) {
+      const fr = window.frameElement.getBoundingClientRect(), h = floatHost();
+      let top = 0, bottom = parent.innerHeight;
+      if (h) {
+        const r = h.getBoundingClientRect(); top = r.top; bottom = r.bottom;
+        if (!flt.hosts.has(h)) { flt.hosts.add(h); h.addEventListener("scroll", floatSync, { passive: true }); }
+      }
+      return { top: top - fr.top, bottom: bottom - fr.top };
+    }
+  } catch (e) {}
+  return { top: window.scrollY, bottom: window.scrollY + window.innerHeight };
+}
+function floatHide() {
+  if (flt.el) { flt.el.hidden = true; flt.el.classList.remove("fade"); }
+}
+function floatSync() {
+  const b = $("banner");
+  if (!flt.mode || b.hidden) return floatHide();
+  const v = floatView(), r = b.getBoundingClientRect(), y = r.top + window.scrollY;
+  if (y >= v.top && y + r.height <= v.bottom) {      // the real one is in view: it alone shows (a result seen is done)
+    if (flt.mode === "result") { flt.mode = ""; clearTimeout(flt.timer); }
+    return floatHide();
+  }
+  if (!flt.el) { flt.el = el("div"); flt.el.id = "bannerFloat"; flt.el.setAttribute("aria-hidden", "true"); document.body.append(flt.el); }
+  const f = flt.el;
+  if (flt.built !== flt.ver) {   // the copy is rebuilt only when the banner changed, not at each scroll
+    flt.built = flt.ver;
+    f.className = b.className + (flt.mode === "result" && flt.sticky ? " closable" : "");
+    f.replaceChildren(...[...b.childNodes].map((n) => n.cloneNode(true)));
+    f.querySelectorAll("[id]").forEach((n) => n.removeAttribute("id"));
+    // its Details never opens here (the copy stays one line): it takes you to the banner and opens it there
+    const fd = f.querySelector(".dlink");
+    if (fd) { fd.textContent = "Details"; fd.addEventListener("click", () => { detailsShow(true); try { $("banner").scrollIntoView({ block: "start", behavior: "smooth" }); } catch (e) {} }); }
+    if (flt.mode === "result" && flt.sticky) {
+      const x = el("button", "fclose", "\u00d7"); x.type = "button"; x.setAttribute("aria-label", "Close");
+      x.addEventListener("click", () => { flt.mode = ""; floatHide(); });
+      f.append(x);
+    }
+  }
+  f.style.top = (Math.max(v.top, 0) + 8) + "px";
+  f.style.left = (r.left + window.scrollX) + "px";
+  f.style.width = r.width + "px";
+  f.hidden = false;
+}
+function floatNote(msg) {   // banner() changed: what floats now
+  clearTimeout(flt.timer); flt.ver++;
+  if (msg && msg.text && msg.busy) { flt.mode = "busy"; flt.sticky = false; }
+  else if (flt.mode === "busy" && msg && msg.text) {
+    flt.mode = "result"; flt.sticky = /^(error|warning)$/.test(msg.tone || "");
+    if (!flt.sticky) flt.timer = setTimeout(() => {
+      if (flt.mode !== "result") return;
+      if (flt.el && !flt.el.hidden) { flt.el.classList.add("fade"); setTimeout(() => { flt.mode = ""; floatHide(); }, 400); }
+      else flt.mode = "";
+    }, 4000);
+  } else flt.mode = "";
+  floatSync();
+}
+window.addEventListener("scroll", floatSync, { passive: true });
+window.addEventListener("resize", floatSync);
+// a double-click on a switch flips it twice, one flip per click, and never selects the row's words
+document.addEventListener("mousedown", (e) => { if (e.detail > 1 && e.target.closest && e.target.closest(".switch")) e.preventDefault(); }, true);
+try { if (embedded) parent.addEventListener("resize", floatSync); } catch (e) {}
+
+// GL's icon font: the file GL's own stylesheet names (same server), else the name it has had since 4.3
+(async () => {
+  let url = "/fonts/element-icons.535877f5.woff";
+  try {
+    for (const ss of Array.from(parent.document.styleSheets)) {
+      let rules; try { rules = ss.cssRules; } catch (e) { continue; }
+      const r = Array.from(rules || []).find((x) => x.type === 5 && /element-icons/.test(x.style.getPropertyValue("font-family")));
+      const m = r && /url\(["']?([^"')]+\.woff)["']?\)/.exec(r.style.getPropertyValue("src"));
+      if (m) { url = new URL(m[1], ss.href || parent.location.href).pathname; break; }
+    }
+  } catch (e) { /* opened on its own: the usual name */ }
+  try {
+    const f = await new FontFace("glu-el-icons", "url(" + url + ")").load();
+    document.fonts.add(f); document.documentElement.classList.add("glspin");
+  } catch (e) { /* no such font here: the ring stays */ }
+})();
 function loading(on, text) {
   $("loading").hidden = !on;
   if (text) $("loadingText").textContent = text;
@@ -12860,6 +14488,94 @@ const NOTICE_ICON = { warning: '<path d="M12 3l9.5 17h-19z" fill="none" stroke="
   error: '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 9l6 6M15 9l-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   info: '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 11v6M12 7.5v.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   success: '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 12.5l2.5 2.5L16 9.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' };
+// GL's settings gear (its iconfont's icon-setting), drawn in the text colour so it follows the theme
+const GEAR_ICON = '<path fill="currentColor" d="M19.14 12.94c.04-.3.06-.61.06-.94s-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7 7 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.47.47 0 0 0-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.74 8.87a.47.47 0 0 0 .12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/>';
+// GL's refresh (Disk Management's circular arrow): Material's "refresh" path
+const REFRESH_ICON = '<path fill="currentColor" d="M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z"/>';
+// show / hide (GL's Wi-Fi password eye): Material's "visibility" and "visibility_off" - the crossed eye while it's shown
+const EYE_ICON = '<path fill="currentColor" d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-8a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/>';
+const EYE_OFF_ICON = '<path fill="currentColor" d="M12 7a5 5 0 0 1 5 5c0 .65-.13 1.26-.36 1.83l2.92 2.92A11.8 11.8 0 0 0 23 12c-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16A4.9 4.9 0 0 1 12 7zM2 4.27l2.74 2.74A11.8 11.8 0 0 0 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55A3 3 0 0 0 9 12a3 3 0 0 0 3 3c.22 0 .44-.03.65-.08l1.55 1.55A5 5 0 0 1 7.53 9.8zm4.31-.78l3.15 3.15.02-.16a3 3 0 0 0-3-3h-.17z"/>';
+// GL's time box (its gl-time-pick, on Scheduled Tasks): a clock and HH:MM - type it ("730", "19:30") or pick from an hour
+// and a minute column. Always 24-hour: a browser's own time box follows its region instead (AM/PM in the US). The box
+// reads like an input (.value, .disabled); onPick gets "HH:MM" when a column is clicked or the box is left.
+const CLOCK_ICON = '<path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z"/>';
+let TPOP = null;
+function timePick(label, value, onPick) {
+  const two = (n) => (n < 10 ? "0" : "") + n;
+  const read = (x) => {   // GL's own reading of what was typed; "" -> null (the box keeps its value)
+    const s = String(x).replace(/[^0-9:]/g, ""); if (!s) return null;
+    const p = s.split(":"), a = p[0] || "0"; let h = 0, m = 0;
+    if (p.length > 1) { h = Math.min(23, +a); m = Math.min(59, +(p[1] || 0)); }
+    else if (a.length <= 2) { if (+a <= 23) h = +a; else { h = +a[0]; m = +a[1]; } }
+    else if (a.length === 3) { if (+(a[0] + a[1]) <= 23) { h = +(a[0] + a[1]); m = +a[2]; } else { h = +a[0]; m = Math.min(59, +(a[1] + a[2])); } }
+    else { h = Math.min(23, +(a[0] + a[1])); m = Math.min(59, +(a[2] + a[3])); }
+    return two(h) + ":" + two(m);
+  };
+  const w = el("div", "tpick"), inp = el("input", "tval");
+  const ic = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  ic.setAttribute("width", "14"); ic.setAttribute("height", "14"); ic.setAttribute("viewBox", "0 0 24 24"); ic.setAttribute("aria-hidden", "true"); ic.innerHTML = CLOCK_ICON;
+  inp.type = "text"; inp.inputMode = "numeric"; inp.autocomplete = "off"; inp.spellcheck = false; inp.maxLength = 5; inp.setAttribute("aria-label", label);
+  w.append(ic, inp);
+  let v = value || "00:00", dis = false, pop = null, cols = null;
+  inp.value = v;
+  const mark = (t) => {   // the columns follow t: its hour and minute highlighted, scrolled to the top as GL does
+    if (!cols || !t) return;
+    t.split(":").map(Number).forEach((n, i) => { const ul = cols[i]; [...ul.children].forEach((li, j) => li.classList.toggle("on", j === n));
+      ul.scrollTop = ul.children[n].offsetTop; });
+  };
+  const commit = (t) => { if (!t) { inp.value = v; return; } inp.value = t; if (t !== v) { v = t; onPick(t); } };
+  const away = (e) => { if (pop && !w.contains(e.target) && !pop.contains(e.target)) { inp.blur(); close(); } };   // a click anywhere else
+  const close = () => { if (!pop) return; pop.remove(); pop = null; cols = null; w.classList.remove("open"); if (TPOP === close) TPOP = null;
+    document.removeEventListener("mousedown", away, true); };
+  const open = () => {
+    if (pop || dis) return;
+    if (TPOP) TPOP();
+    pop = el("div", "tpop"); pop.addEventListener("mousedown", (e) => e.preventDefault());   // the box keeps the focus
+    cols = [24, 60].map((n, c) => {
+      const ul = el("ul"); ul.setAttribute("aria-label", c ? "Minute" : "Hour");
+      for (let i = 0; i < n; i++) {
+        const li = el("li", "", two(i));
+        li.addEventListener("click", () => {
+          const [h, m] = (read(inp.value) || v).split(":"), t = c ? h + ":" + two(i) : two(i) + ":" + m;
+          commit(t); mark(t); if (c) { inp.blur(); close(); }   // a minute finishes it, as on GL
+        });
+        ul.append(li);
+      }
+      pop.append(ul); return ul;
+    });
+    document.body.append(pop);
+    const r = w.getBoundingClientRect(), hgt = pop.offsetHeight, below = window.innerHeight - r.bottom >= hgt + 8 || r.top < hgt + 8;
+    pop.style.left = Math.max(8, Math.min(window.innerWidth - pop.offsetWidth - 8, r.left)) + window.scrollX + "px";
+    pop.style.top = (below ? r.bottom + 4 : r.top - hgt - 4) + window.scrollY + "px";
+    w.classList.add("open"); TPOP = close; mark(read(inp.value) || v);
+    document.addEventListener("mousedown", away, true);
+  };
+  w.addEventListener("mousedown", (e) => { if (dis) return; if (e.target !== inp) { e.preventDefault(); inp.focus(); } open(); });
+  inp.addEventListener("focus", open);
+  inp.addEventListener("input", () => { open(); mark(read(inp.value)); });
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); inp.blur(); } });
+  inp.addEventListener("blur", () => { commit(read(inp.value)); close(); });
+  Object.defineProperty(w, "value", { get: () => v, set: (x) => { v = x; if (document.activeElement !== inp) inp.value = x; } });
+  Object.defineProperty(w, "disabled", { get: () => dis, set: (x) => { dis = !!x; inp.disabled = dis; w.classList.toggle("dis", dis); if (dis) close(); } });
+  return w;
+}
+// GL's dark tooltip (Element's el-tooltip, the one on its header's Reboot and Logout icons): under the icon, on hover
+// or keyboard focus - an icon has no words of its own, so this is where its name shows
+let TIP = null;
+function tip(b, text) {
+  const show = () => {
+    if (!TIP) { TIP = el("div", "gtip"); TIP.setAttribute("role", "tooltip"); document.body.append(TIP); }
+    TIP.textContent = b.dataset.tip || text; TIP.hidden = false;
+    const r = b.getBoundingClientRect(), w = TIP.offsetWidth;
+    const x = Math.max(8, Math.min(window.innerWidth - w - 8, r.left + r.width / 2 - w / 2));
+    TIP.style.left = x + window.scrollX + "px"; TIP.style.top = r.bottom + 10 + window.scrollY + "px";
+    TIP.style.setProperty("--ax", r.left + r.width / 2 - x + "px");
+  };
+  const hide = () => { if (TIP) TIP.hidden = true; };
+  b.addEventListener("mouseenter", show); b.addEventListener("mouseleave", hide);
+  b.addEventListener("focus", () => { if (lastInput === "key") show(); }); b.addEventListener("blur", hide);
+  b.addEventListener("click", hide);
+}
 function noticeIcon(tone) {
   const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   s.setAttribute("width", "18"); s.setAttribute("height", "18"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("aria-hidden", "true");
@@ -12916,19 +14632,24 @@ let helpFor = null;   // { feature, tab }
 // log: the firmware update history - "## <title>|<RESULT>|<tone>" opens an attempt (its result a badge), an unindented
 // line is a section, an indented one a step in the terminal's monospace with its [TAG] coloured like the menu's
 function logNodes(text) {
-  const f = document.createDocumentFragment(); let first = true;
+  const f = document.createDocumentFragment(); let first = true, step = null, stepInd = 0;
   const tag = { OK: "green", ISSUE: "yellow", PENDING: "yellow", WARN: "yellow", FAILED: "red", REMOVED: "red", CANCELLED: "grey", SKIPPED: "grey" };
   text.split("\n").forEach((raw) => {
     const t = raw.trim(); if (!t) return;
     const h = /^## (.*)\|([A-Z ]+)\|(\w+)$/.exec(t);
     if (h) {
       if (!first) f.append(el("hr")); first = false;
-      const e = el("h3", "logh"); e.append(el("span", "", h[1]), el("span", "badge t-" + h[3], h[2])); f.append(e); return;
+      const e = el("h3", "logh"); e.append(el("span", "", h[1]), el("span", "cpsep", " - "), el("span", "badge t-" + h[3], h[2])); f.append(e);
+      step = null; return;
     }
-    if (!/^\s/.test(raw)) { f.append(el("h5", "", t)); return; }
-    const m = /^\[([A-Z]+)\]\s+(.*)$/.exec(t), d = el("div", "logln");
+    if (!/^\s/.test(raw)) { f.append(el("h5", "", t)); step = null; return; }
+    const ind = raw.length - raw.trimStart().length, m = /^\[([A-Z]+)\]\s+(.*)$/.exec(t);
+    // the terminal wraps a long [TAG] step onto deeper-indented lines: they continue that step, not new ones
+    if (!m && step && ind > stepInd) { step.append(document.createTextNode(" " + t)); return; }
+    const d = el("div", "logln");
     if (m) d.append(el("span", "lt-" + (tag[m[1]] || "grey"), "[" + m[1] + "]"), document.createTextNode(" " + m[2]));
     else d.textContent = t;
+    step = m ? d : null; stepInd = ind;
     f.append(d);
   });
   return f;
@@ -13042,6 +14763,10 @@ $("helpBtn").addEventListener("click", showHelp);
 // actions with their questions and fields); this draws it the GL way. A long action runs as a job whose
 // log shows in a card like GL's log viewer.
 // ===============================================================================================
+const FORMS = ["form", "formjob", "formijob", "formwait"], JOBS = ["job", "ijob", "formjob", "formijob", "formwait"];
+// a job whose output is what you came for keeps the Log card; every other job is a change, followed by the banner
+// (the toolkit's _ws_content_job - keep the two lists the same)
+const CONTENT_JOB = /^(run|diagnose|probe_.*|measure|watch|item_.*)$/;
 const gen = {
   st: null, tab: "", liveTimer: null, job: null,
   open() {
@@ -13063,21 +14788,34 @@ const gen = {
         tabStrip(list(gen.st.tabs), tab, gen.pickTab);
         $("pageActions").querySelectorAll(".gen").forEach((b) => b.remove());
       }
-      $("content").replaceChildren(); loading(true, (t && t.wait) || "Reading the router");
+      holdHeight(true); $("content").replaceChildren(); loading(true, (t && t.wait) || "Reading the router");
     }
     try {
       const st = await rpc("get_screen", { screen: SCREEN, tab: tab || "" });
       if (my !== gen.loadSeq) return;     // another tab was chosen meanwhile - the last choice draws
+      // a live re-read answers a second or two after it was asked: if a change was started meanwhile (a switch flipped,
+      // a box being typed in, a dialog opened), drawing it would put the saved values back over the change - the Fan's
+      // Static Fan Speed switch "sometimes wouldn't turn off" (Vincent 2026-11-19). Drop it and keep re-reading
+      if (opts.live && gen.staged()) { if (gen.st && gen.st.live > 0) gen.startLive(gen.st.live); return; }
       loading(false);
       if (st.ok === false) return banner(st.message);
-      if (!opts.quiet || st.message || opts.ended) banner(st.message);   // a finished job's "Running" banner goes
+      const kept = st.message || !embedded ? null : carryTake();   // the result line from before GL's reload
+      if (!opts.quiet || st.message || opts.ended || kept) banner(st.message || (kept && kept.m));   // a finished job's "Running" banner goes
       gen.render(st);
+      if (kept && kept.open && kept.m.job) detailsShow(true, kept.m.job);
     } catch (e) { if (my === gen.loadSeq) failed(e); }
+    finally { if (!opts.quiet && my === gen.loadSeq) holdHeight(false); }
   },
   pickTab(id) { banner(null); gen.load(id); },
   render(st) {
     gen.st = st; gen.tab = st.tab || "";
     keepTab(gen.tab);
+    // GL's Admin Panel reads its menu once, when it loads: a change to which of GL's pages show (Access Point Support)
+    // reloads it, after the result line has been up a moment - the refresh lands back on this tab (reloadTab)
+    if (st.glreload && embedded) {
+      carryKeep(st.message, det.open);
+      setTimeout(() => { try { parent.location.reload(); } catch (e) {} }, 1800);
+    }
     helpFor = { feature: SCREEN, tab: gen.tab };
     $("title").textContent = st.title || $("title").textContent;
     tabStrip(list(st.tabs), gen.tab, gen.pickTab);
@@ -13086,23 +14824,37 @@ const gen = {
     list(st.actions).forEach((a) => { const b = gen.button(a); b.classList.add("gen"); pa.prepend(b); });
     const out = list(st.cards).map((c) => gen.card(c));
     if (list(st.notices).length) out.unshift(noticeList(st.notices));   // about every card in the tab: above them
-    if (st.job && st.job.id) out.push(gen.logCard(st.job));
+    const quiet = !!(st.job && st.job.quiet);   // a card's Apply still working (formwait): no Log card, the page waits on it
+    if (st.job && st.job.id && !quiet) { if (!det.tracking) detailsClear(); out.push(gen.logCard(st.job)); }
     $("content").replaceChildren(...out);
-    if (st.job && st.job.id && gen.logShown === st.job.id) gen.logOpen(true);
+    if (st.job && st.job.id && !quiet && gen.logShown === st.job.id) gen.logOpen(true);
     gen.allBoxes(); gen.readAhead(); helpAhead(); gen.syncNeeds();
     // a row picked in a table stays picked when the screen is re-read (a job ending re-reads it)
     Object.entries(gen.picks || {}).forEach(([n, v]) => {
       const r = document.querySelector('#content input.pick[name="' + n + '"][value="' + v + '"]'); if (r) r.checked = true;
     });
-    if (st.job && st.job.id) gen.follow(st.job.id);
-    if (st.live > 0) gen.startLive(st.live);
+    if (st.job && st.job.id) { if (quiet) gen.track(st.job); else gen.follow(st.job.id); }
+    if (st.live > 0 && !quiet) gen.startLive(st.live);
   },
   card(c) {
     if (c.editor) return gen.editorCard(c);
-    const k = card(c.title || "", { half: c.half, aside: c.aside });
+    if (c.sched) return gen.schedCard(c);
+    const acts0 = list(c.actions), form = acts0.find((a) => FORMS.includes(a.mode));
+    // GL's per-row gear (Multi-WAN's Interface Status): a row's own setting opens in the centred dialog - those acts
+    // leave the footer; a table row's gear is a cell ("~gear~<act>=<row>")
+    const rowActs = new Set(list(c.rows).map((r) => r.gear).filter(Boolean));
+    list(c.table).forEach((r) => list(r).forEach((x) => { if (x && x.tone === "gear") rowActs.add(String(x.text).split("=")[0]); }));
+    // at the card header's right, GL's icons: the circular arrow that checks again (Disk Management), then the gear that
+    // opens a setting's slide-out panel (Internet, Clients, OpenVPN Server)
+    const gears = acts0.filter((a) => a.mode === "refresh").concat(acts0.filter((a) => a.mode === "panel" || a.mode === "panel+"));
+    let head = null;
+    if (gears.length) { head = el("span", "gears"); gears.forEach((a) => head.append(gen.gear(a))); }
+    const k = card(c.title || "", { half: c.half, aside: c.aside, action: head });
     // the menu's order: STATUS rows / tables, then what's said about them - a notice about the card comes first
     if (list(c.notices).length) k.body.append(noticeList(c.notices));
-    if (list(c.rows).length) k.body.append(rowsList(c.rows));
+    // GL's Admin Access: the settings as rows (a switch, a value), then the status rows, ONE centred Apply at the bottom
+    const fr = form ? gen.formRows(form) : null;
+    if (fr || list(c.rows).length) k.body.append(gen.rows(c, fr, acts0));
     if (list(c.headers).length || list(c.table).length) {
       k.body.append(tableBlock(list(c.headers), list(c.table).map((r) => list(r).map((x) => gen.cell(x)))));
     }
@@ -13120,14 +14872,154 @@ const gen = {
       });
       k.body.prepend(g);
     }
+    if (fr) k.body.append(fr.bar);
     if (!k.body.childNodes.length) k.body.remove();
-    const acts = list(c.actions);
+    // the footer: the card's buttons - a panel's own button only while it's the way in (panel+: nothing set up yet)
+    const acts = acts0.filter((a) => !FORMS.includes(a.mode) && a.mode !== "panel" && a.mode !== "refresh" && !rowActs.has(a.id));
     if (acts.length) {
       const f = el("footer");
       acts.forEach((a) => f.append(a.mode === "terminal" ? el("p", "terminal-note", a.label + " - " + a.ask) : gen.button(a)));
       k.append(f);
     }
     return k;
+  },
+  // the card's rows in the spec's order: a form's switch sits where its placeholder row is (ws_frow), a field with no
+  // placeholder right after the field before it (a sub-setting under its switch), else at the top; a row with a gear
+  // gets GL's gear at its right
+  rows(c, fr, acts0) {
+    const dl = el("dl", "rows"), placed = new Set();
+    list(c.rows).forEach((r) => {
+      if (r.tone === "field") { const n = fr && fr.byId[r.value]; if (n) { dl.append(n); placed.add(r.value); } return; }
+      const row = rowsList([r]).firstChild, a = r.gear && acts0.find((x) => x.id === r.gear);
+      if (a) { const dd = row.querySelector("dd"); dd.classList.add("hasgear"); dd.append(gen.rowGear(a)); }
+      if (r.when && fr) fr.deps.push({ row: row, when: r.when });   // a status row that only applies while a switch is on
+      dl.append(row);
+    });
+    if (fr) fr.order.forEach((id, i) => {
+      if (placed.has(id)) return;
+      const n = fr.byId[id], prev = i > 0 && fr.byId[fr.order[i - 1]];
+      if (prev && prev.parentNode === dl) prev.after(n); else dl.prepend(n);
+      placed.add(id);
+    });
+    if (fr) fr.upd();
+    return dl;
+  },
+  rowGear(a, rowv) {   // GL's gear at a row's right (Multi-WAN): its setting in the centred dialog
+    const b = el("button", "gear rowgear"); b.type = "button"; b.dataset.act = a.id;
+    const t = rowv != null ? gen.named(a.label, rowv) : a.label;
+    b.setAttribute("aria-label", t);
+    const sv = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    sv.setAttribute("width", "18"); sv.setAttribute("height", "18"); sv.setAttribute("viewBox", "0 0 24 24"); sv.setAttribute("aria-hidden", "true");
+    sv.innerHTML = GEAR_ICON; b.append(sv);
+    tip(b, t);
+    b.addEventListener("click", () => gen.start(a, rowv));
+    return b;
+  },
+  named(t, rowv) { return String(t || "").indexOf("%s") >= 0 ? String(t).replace("%s", rowv) : t; },
+  findAct(id) {
+    const all = list(gen.st && gen.st.actions).concat(...list(gen.st && gen.st.cards).map((c) => list(c.actions)));
+    return all.find((a) => a.id === id);
+  },
+  gear(a) {   // a header icon: the gear (a panel) or the circular arrow (check again), its name in GL's dark tooltip
+    const re = a.mode === "refresh";
+    const b = el("button", re ? "gear refresh" : "gear"); b.type = "button"; b.setAttribute("aria-label", a.label); b.dataset.act = a.id;
+    const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    s.setAttribute("width", re ? "20" : "18"); s.setAttribute("height", re ? "20" : "18"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("aria-hidden", "true");
+    s.innerHTML = re ? REFRESH_ICON : GEAR_ICON; b.append(s);
+    tip(b, a.label);
+    b.addEventListener("click", () => {
+      if (re) { b.classList.remove("spin"); void b.offsetWidth; b.classList.add("spin"); }
+      gen.start(a);
+    });
+    return b;
+  },
+  // a settings card's rows (an action with mode "form"): each field a row - a switch, or a value box - its help under
+  // the label; a field with [when] (a switch's id) shows under that switch, indented, only while it's on. GL's Apply
+  // under them (Network Storage, Admin Access): one, centred, pale until something changes. What a switch also does
+  // when it's staged one way ("on:<text>" / "off:<text>") shows under that switch - where GL puts a row's warning
+  formRows(a) {
+    const fs = list(a.fields), rows = [], ctl = {}, fnote = {}, byId = {}, order = [], deps = [];
+    const isSw = (f) => f.type === "switch" || f.type === "check";
+    const val = (f) => (isSw(f) ? (ctl[f.id].checked ? "1" : "0") : ctl[f.id].value);
+    // [when]: a switch's id ("is on"), or "<id>=<value>" / "<id>!=<value>", joined with & - GL's pattern: a field that
+    // belongs to a switch or a choice shows only while it applies (hidden, not sent). "grey:<cond>" = the field is BLOCKED
+    // by another value (not its parent): it stays in place, greyed and not sent (Vincent 2026-11-19)
+    const greyed = (f) => /^grey:/.test(String(f.when || ""));
+    const shown = (f) => !f.when || String(f.when).replace(/^grey:/, "").split("&").every((w) => {
+      const m = /^(\w+)(!?=)(.*)$/.exec(w), c = ctl[m ? m[1] : w];
+      if (!c) return true;
+      const v = c.type === "checkbox" ? (c.checked ? "1" : "0") : c.value;
+      return m ? (m[2] === "=" ? v === m[3] : v !== m[3]) : c.checked;
+    });
+    const was = (f) => isSw(f) ? (f.value === "1" ? "1" : "0") : (f.type === "password" && f.value === "~saved~" ? "" : String(f.value || ""));
+    const upd = () => {
+      let n = 0;
+      fs.forEach((f) => {
+        const r = byId[f.id], on = shown(f), c = ctl[f.id];
+        if (greyed(f)) r.classList.toggle("off", !on); else r.hidden = !on;
+        r.querySelectorAll("input, button").forEach((x) => { if (!x.classList.contains("keepoff")) x.disabled = !on; });
+        fnote[f.id].hidden = true;
+        if (!on) return;
+        const v = val(f);
+        // a Confirm Password must match its password
+        const mm = /^match:(\w+)$/.exec(f.options || "");
+        if (mm && ctl[mm[1]]) c.setCustomValidity(v === ctl[mm[1]].value ? "" : "The passwords don't match");
+        if (v === was(f)) return;
+        n++;
+        String(f.options || "").split("|").forEach((o) => {
+          const m = /^(on|off|chg):(.+)$/.exec(o);
+          if (m && (m[1] === "chg" || (m[1] === "on") === (v === "1"))) { fnote[f.id].textContent = m[2]; fnote[f.id].hidden = false; }
+        });
+      });
+      // status rows that describe what only happens while a switch is on follow it as it's flipped (GL's DDNS / ZeroTier)
+      deps.forEach((d) => { d.row.hidden = !shown(d); });
+      apply.disabled = n === 0;
+    };
+    fs.forEach((f) => {
+      // a dependent setting sits indented under its switch - except Persistence, which hides with the feature's switch
+      // but always sits flush as the card's last row: indented only while the switch was being turned on, the card
+      // changed shape on Apply (Vincent 2026-11-24)
+      const row = el("div"), dt = el("dt", f.when && f.id !== "persist" ? "sub" : ""), dd = el("dd");
+      dt.append(el("span", "", f.label)); if (f.help) dt.append(el("span", "fhint", f.help));
+      fnote[f.id] = el("span", "fnote"); fnote[f.id].hidden = true; dt.append(fnote[f.id]);
+      let c;
+      if (isSw(f)) {
+        dd.classList.add("swdd");
+        const l = el("label", "switch"); c = el("input"); c.type = "checkbox"; c.checked = f.value === "1"; c.setAttribute("role", "switch");
+        c.setAttribute("aria-label", f.label); l.append(c, el("span", "slider")); dd.append(l);
+        // a switch that can't be changed now (the feature's service is down: Reinstall or Uninstall are the ways out)
+        if (String(f.options || "").split("|").includes("lock")) { c.disabled = true; c.classList.add("keepoff"); l.classList.add("locked"); }
+      } else if (f.type === "select") {
+        // GL's drop-down in the row (Display Management's Auto Lock): its value rides a hidden input
+        dd.classList.add("seldd");
+        const g = gen.glSelect(f); dd.append(g); c = g.querySelector("input[type=hidden]");
+        g.querySelector(".gsel-box").setAttribute("aria-label", f.label);
+      } else if (f.type === "number" && /^-?[\d.]+-[\d.]+(;|$)/.test(f.options || "")) {
+        // a number in a range: GL's slider + box in the row (Display Management's Brightness)
+        dd.classList.add("numdd");
+        c = el("input"); c.type = "number"; c.value = f.value || ""; c.setAttribute("aria-label", f.label);
+        const m = f.options.match(/^(-?[\d.]+)-([\d.]+)/); c.min = m[1]; c.max = m[2]; c.required = true;
+        dd.append(gen.numCtl(Object.assign({}, f, { options: String(f.options).split("|")[0] }), c));
+      } else {
+        dd.classList.add("txtdd");
+        c = el("input", "fval"); c.type = f.type === "password" ? "password" : "text"; c.setAttribute("aria-label", f.label);
+        if (f.type === "password") { c.autocomplete = "new-password"; if (f.value === "~saved~") c.placeholder = "Saved, leave empty to keep"; }
+        else { c.value = f.value || ""; if (f.options && !/^(match|chg|on|off):/.test(f.options)) c.placeholder = f.options; }
+        c.addEventListener("keydown", (e) => { if (e.key === "Enter" && !apply.disabled) { e.preventDefault(); apply.click(); } });
+        dd.append(c);
+      }
+      c.name = f.id; ctl[f.id] = c; c.addEventListener("input", upd); c.addEventListener("change", upd);
+      row.append(dt, dd); rows.push(row); row.dataset.f = f.id; byId[f.id] = row; order.push(f.id);
+    });
+    const { row: bar, ap: apply } = applyRow(() => {
+      // a box out of range or a Confirm Password that doesn't match: the browser says so at that box
+      const bad = fs.find((f) => shown(f) && ctl[f.id].type !== "hidden" && ctl[f.id].type !== "checkbox" && !ctl[f.id].checkValidity());
+      if (bad) { ctl[bad.id].reportValidity(); return; }
+      const args = {}; fs.forEach((f) => { if (shown(f)) args[f.id] = val(f); }); gen.run(a, true, args);
+    });
+    apply.dataset.act = a.id;
+    upd();
+    return { rows, bar, byId, order, deps, upd };
   },
   // a table cell: plain text, a coloured status word, "this router" (green text) or a bar (percent of the best)
   cell(x) {
@@ -13140,6 +15032,10 @@ const gen = {
     }
     // a row you pick in place: pick = one of the table (a radio - the firmware build), pickm = any number of them
     // (a tick box - the keys or backups to delete); the actions read the ticked rows
+    if (x.tone === "gear") {   // a table row's gear (the Limiter's networks): that row's settings in the centred dialog
+      const i = x.text.indexOf("="), a = gen.findAct(x.text.slice(0, i));
+      return a ? gen.rowGear(a, x.text.slice(i + 1)) : "";
+    }
     if (x.tone === "group") { const s = el("span", "", x.text); s.dataset.row = "group"; s.dataset.label = x.text.split(" · ")[0]; return s; }
     if (x.tone === "pick" || x.tone === "pickm") {
       const m = /^(\w+)=([^*]*)(\*?)$/.exec(x.text) || [];
@@ -13173,31 +15069,46 @@ const gen = {
     });
   },
   // ---- an editable table (the Lists Manager on the web): two switches per row, the menu's planned actions, its
-  // Memory Impact meter recomputed as you toggle, and one change bar - nothing happens until Apply Changes ----
+  // Memory Impact meter recomputed as you toggle, and one Apply - nothing happens until it ----
   // the editor's kinds: the Lists Manager (agh), the Package Manager (pkg) and its Features page (feat) - each with
   // the menu's own columns, planned-action words and meter
   edKinds: {
     agh: { cols: ["List", "Type", "Rules", "Installed", "Enabled", "Planned Action"], sw: ["installed", "enabled"], hide: [2, 6],
            cells: (r) => [r.name, r.type, r.est === 2 || r.est === 3 ? el("span", "badge t-red", "FAILED") : (r.est === 1 ? "~" : "") + gen.fmtRules(r.rules)],
            titles: { "> Install + Enable": "Install + Enable", "> Install": "Install (left disabled)", "> Enable": "Enable", "> Disable": "Disable", "> Remove": "Remove" } },
-    pkg: { cols: ["Package", "Size", "Install", "Persist", "Planned Action"], sw: ["installed", "kept across firmware updates"], hide: [5],
-           cells: (r) => [r.name, gen.fmtKB(r.rules)],
+    pkg: { cols: ["Package", "Size", "Install", "Persist", "Planned Action"], sw: ["installed", "kept across firmware updates"], hide: [5], all: true,
+           // est 1 = built into the firmware: N/A (removing it frees nothing) and its Install switch fixed - the note says why
+           cells: (r) => [r.name, r.est === 1 ? "N/A" : gen.fmtKB(r.rules)], fixed: (r) => r.est === 1,
            // the menu's [S] Sort, as GL's sortable headers (Flow Statistics): Size largest-first by default, a click reverses
            sort: { 1: ["name", "asc"], 2: ["size", "desc"] } },
-    feat: { cols: ["Feature", "Persist", "Planned Action"], sw: [null, "kept across firmware updates"], hide: [],
+    feat: { cols: ["Feature", "Persist", "Planned Action"], sw: [null, "kept across firmware updates"], hide: [], all: true,
             cells: (r) => [r.name] },
+    // Router Health's Notification Events: Notify / Bypass (Bypass needs Notify - the same link as Install / Enable), the
+    // CLI's groups and words, and an all / none switch per column (its [A] / [N])
+    ev: { cols: ["Event", "Notify", "Bypass", "Planned Action"], sw: ["notify", "bypass"], hide: [], all: true, cells: (r) => [r.name] },
   },
   // every Planned Action word an editor can show (gen.plan) - the column is sized to the longest, so it never moves
   planWords: { agh: ["No Change", "> Install + Enable", "> Install", "> Enable", "> Disable", "> Remove"],
                pkg: ["No Change", "> Install + Persist", "> Install Package", "> Enable Persistence", "> Disable Persistence",
-                     "> Remove + Unpersist", "> Remove Package"] },
+                     "> Remove + Unpersist", "> Remove Package"],
+               ev: ["No Change", "> Add Notify", "> Add Notify + Bypass", "> Add Bypass", "> Remove Bypass", "> Remove Notify", "> Remove Notify + Bypass"] },
   plan(r, kind) {   // the menu's get_agh_action_text / get_action_text
     if (r.ti === r.oi && r.te === r.oe) return "No Change";
+    if (kind === "ev") {   // rh_choose_events' words
+      const st = (i, e) => (i !== 1 ? "off" : e === 1 ? "bypass" : "on"), o = st(r.oi, r.oe), t = st(r.ti, r.te);
+      if (o === t) return "No Change";
+      return { "off>on": "> Add Notify", "off>bypass": "> Add Notify + Bypass", "on>bypass": "> Add Bypass", "bypass>on": "> Remove Bypass", "on>off": "> Remove Notify" }[o + ">" + t] || "> Remove Notify + Bypass";
+    }
     const pk = kind === "pkg" || kind === "feat";
     if (r.oi === 0 && r.ti === 1) return pk ? (r.te === 1 ? "> Install + Persist" : "> Install Package") : (r.te === 1 ? "> Install + Enable" : "> Install");
     if (r.oi === 1 && r.ti === 1 && r.te !== r.oe) return pk ? (r.te === 1 ? "> Enable Persistence" : "> Disable Persistence") : (r.te === 1 ? "> Enable" : "> Disable");
     if (r.oi === 1 && r.ti === 0) return pk ? (r.oe === 1 ? "> Remove + Unpersist" : "> Remove Package") : "> Remove";
     return "No Change";
+  },
+  // a day's Planned Action (the CLI's _rh_plan_day): > Enable <hours> / > Disable / > Change to <hours>
+  planDay(was, now) {
+    const w = now === "all" ? "All Day" : now;
+    return was === now ? "No Change" : now === "off" ? "> Disable" : was === "off" ? "> Enable " + w : "> Change to " + w;
   },
   fmtRules(n) { return n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1000 ? (n / 1000).toFixed(1) + "K" : String(n); },
   fmtKB(k) { return k <= 0 ? "-" : k >= 1048576 ? (k / 1048576).toFixed(1) + "G" : k >= 1024 ? (k / 1024).toFixed(1) + "M" : k + "K"; },
@@ -13216,17 +15127,9 @@ const gen = {
     if (c.meter) k.body.append(meter);
     const ed = { rows, kind, bar, mtext, m: c.meter, bars: [] };
     const upd = () => gen.edUpdate(ed);
-    // the change bar, twice: under the meter and after the table (inside GL's frame the page has no viewport of its
-    // own to pin a bar to, so it sits where you start and where you finish)
-    const mkBar = () => {
-      const b = el("div", "changebar"); b.hidden = true;
-      const cnt = el("span", "count");
-      const discard = btn("Discard", "", () => { rows.forEach((r) => { r.ti = r.oi; r.te = r.oe; }); upd(); });
-      const apply = btn(act ? act.label : "Apply Changes", "primary", () => gen.edApply(ed, act));
-      b.append(cnt, discard, apply); b.count = cnt; ed.bars.push(b); return b;
-    };
-    if (act) k.body.append(mkBar());
-    const wrap = el("div", "tbl-wrap"), t = el("table", "tbl editor"), thead = el("thead"), hr = el("tr");
+    // GL's Apply: ONE, centred after the table, pale until a row changes (the Planned Action column says what)
+    const mkBar = () => { const { row, ap } = applyRow(() => gen.edApply(ed, act)); row.ap = ap; ed.bars.push(row); return row; };
+    const wrap = el("div", "tbl-wrap edit"), t = el("table", "tbl editor"), thead = el("thead"), hr = el("tr");
     const tb = el("tbody");
     // sortable headers (K.sort: column -> [key, first direction]); the choice is kept for the browser session, as GL
     // keeps its Clients sort
@@ -13284,6 +15187,8 @@ const gen = {
       let col = cells.length;
       if (K.sw[0]) {
         r.inst = sw(r.ti === 1, r.name + " " + K.sw[0], (on) => { r.ti = on ? 1 : 0; if (!on) r.te = 0; upd(); });
+        // a value that can't change (a package built into the firmware): greyed in place, as a locked switch
+        if (K.fixed && K.fixed(r)) { r.fixed = true; r.inst.querySelector("input").disabled = true; r.inst.classList.add("locked"); }
         tr.append(td(r.inst, ++col));
       }
       r.ena = sw(r.te === 1, r.name + " " + K.sw[1], (on) => { r.te = on ? 1 : 0; if (on) r.ti = 1; upd(); });
@@ -13291,6 +15196,13 @@ const gen = {
       r.planTd = td("", ++col); tr.append(r.planTd);
       tb.append(tr);
     });
+    if (K.all) {   // a column's all / none switch in its header: on = every row on, off = every row off (the links hold)
+      const ths = hr.children, first = K.cols.length - 1 - (K.sw[0] ? 2 : 1);
+      ed.hs = [];
+      if (K.sw[0]) { const h = sw(false, "All: " + K.sw[0], (on) => { rows.forEach((r) => { if (r.fixed) return; r.ti = on ? 1 : 0; if (!on) r.te = 0; }); upd(); }); ths[first].append(h); ed.hs[0] = h; }
+      const h2 = sw(false, "All: " + K.sw[1], (on) => { rows.forEach((r) => { r.te = on ? 1 : 0; if (on) r.ti = 1; }); upd(); });
+      ths[first + (K.sw[0] ? 1 : 0)].append(h2); ed.hs[1] = h2;
+    }
     reorder();
     if (act) k.body.append(mkBar());
     upd();
@@ -13319,7 +15231,122 @@ const gen = {
       mtext.textContent = (delta !== 0 && m.st === 1 ? "≈ " : "") + gen.fmtKB(proj) + " free" + (low ? " (low)" : "");
       mtext.className = "metertext" + (low ? " t-y" : "");
     }
-    bars.forEach((b) => { b.hidden = n === 0; b.count.textContent = n === 1 ? "1 change" : n + " changes"; });
+    if (ed.hs) {   // the header switches show on only while EVERY row is on
+      if (ed.hs[0]) ed.hs[0].querySelector("input").checked = rows.every((r) => r.ti === 1);
+      ed.hs[1].querySelector("input").checked = rows.every((r) => r.te === 1);
+    }
+    bars.forEach((b) => { b.ap.disabled = n === 0; });
+  },
+  // ---- Router Health's Notification Schedule (the CLI's Set Notification Schedule): Delivery + summary time, a row
+  // per day (Send / All Day / From / To) with the CLI's Planned Action words, its "Use these hours on the other days
+  // that send?" as a prompt under the day just edited, an all / none switch on Send; Apply Changes sends every value ----
+  schedCard(c) {
+    const S = c.sched, act = list(c.actions)[0];
+    const k = card(c.title || "", { aside: c.aside });
+    const DLW = { immediate: "Immediate", summary: "Daily Summary", both: "Immediate + Summary" };
+    const DLC = { immediate: "IMMEDIATE", summary: "DAILY SUMMARY", both: "IMMEDIATE + SUMMARY" };
+    const parse = (v) => (v === "off" ? { send: 0, all: 1, f: "08:00", t: "22:00" } : v === "all" || !/^\d\d:\d\d-\d\d:\d\d$/.test(v)
+      ? { send: 1, all: 1, f: "08:00", t: "22:00" } : { send: 1, all: 0, f: v.slice(0, 5), t: v.slice(6) });
+    const saved = list(S.days).map((d) => Object.assign({ id: d.id, name: d.name, v: d.v }, parse(d.v)));
+    const cur = { dl: S.dl, at: S.at, days: saved.map((d) => Object.assign({}, d)) };
+    let lastEdit = -1;
+    const word = (d) => (!d.send ? "off" : d.all ? "all" : d.f + "-" + d.t);
+    const valid = (d) => !d.send || d.all || (/^\d\d:\d\d$/.test(d.f) && /^\d\d:\d\d$/.test(d.t) && d.f !== d.t);
+    const dlword = (dl, at) => (dl === "immediate" ? DLC.immediate : DLC[dl] + " (" + at + ")");
+    if (list(c.notices).length) k.body.append(noticeList(c.notices));
+    // Delivery + Summary at
+    const form = el("div", "schedform");
+    const dl = el("select"); Object.entries(DLW).forEach(([v, w]) => { const o = el("option", "", w); o.value = v; dl.append(o); }); dl.value = cur.dl;
+    const at = timePick("Summary at", cur.at, (v) => { cur.at = v; upd(); });
+    const l1 = el("label", "", "Delivery"), was = el("span", "hint"); l1.append(dl, was);
+    const l2 = el("label", "", "Summary at"); l2.append(at);
+    form.append(l1, l2); k.body.append(form);
+    const bars = [];
+    const mkBar = () => { const { row, ap } = applyRow(() => apply()); row.ap = ap; bars.push(row); return row; };
+    const wrap = el("div", "tbl-wrap edit"), t = el("table", "tbl editor sched"), thead = el("thead"), hr = el("tr"), tb = el("tbody");
+    ["Day", "Send", "All Day", "From", "To", "Planned Action"].forEach((h, i) => hr.append(el("th", i === 5 ? "ph-hide" : "", h)));
+    thead.append(hr); t.append(thead, tb); wrap.append(t); k.body.append(wrap);
+    const sw = (label, fn) => { const l = el("label", "switch"), i = el("input"); i.type = "checkbox"; i.setAttribute("role", "switch"); i.setAttribute("aria-label", label);
+      i.addEventListener("change", () => fn(i.checked)); l.append(i, el("span", "slider")); return l; };
+    const tm = (label, v, fn) => timePick(label, v, fn);
+    const hsend = sw("All: send", (on) => { cur.days.forEach((d) => { d.send = on ? 1 : 0; }); lastEdit = -1; upd(); }); hr.children[1].append(hsend);
+    // All Day's own heading switch (the menu's [A] All): every day that sends goes all day, or back to its hours
+    const hall = sw("All: all day", (on) => { cur.days.forEach((d) => { if (d.send) d.all = on ? 1 : 0; }); lastEdit = -1; upd(); }); hr.children[2].append(hall);
+    const td = (x) => { const d = el("td"); if (x instanceof Node) d.append(x); else d.textContent = x; return d; };
+    const rows = cur.days.map((d0, i) => {
+      const r = { d: d0 }, tr = el("tr"); r.tr = tr;
+      r.send = sw(d0.name + " send", (on) => { r.d.send = on ? 1 : 0; if (on && cur.dl === "summary") r.d.all = 1; upd(); });
+      r.all = sw(d0.name + " all day", (on) => { r.d.all = on ? 1 : 0; if (!on) lastEdit = i; upd(); });
+      r.f = tm(d0.name + " from", d0.f, (v) => { r.d.f = v; lastEdit = i; upd(); }); r.t = tm(d0.name + " to", d0.t, (v) => { r.d.t = v; lastEdit = i; upd(); });
+      r.nd = el("span", "nextday", "(next day)");   // To before From: the hours run past midnight
+      const tcell = el("div", "tocell"); tcell.append(r.t, r.nd); const tto = td(tcell);   // beside the box: the row stays level
+      r.hrs = [td(r.all), td(r.f), tto]; r.plan = el("td", "ph-hide");
+      const nm = el("td"); nm.append(el("span", "dfull", d0.name), el("span", "dshort", d0.name.slice(0, 3)));   // a phone: Mon, Tue...
+      tr.append(nm, td(r.send), ...r.hrs, r.plan); tb.append(tr);
+      r.cp = el("tr", "copyrow"); r.cc = el("td"); r.cc.colSpan = 6; r.cp.append(r.cc); r.cp.hidden = true; tb.append(r.cp);
+      return r;
+    });
+    if (act) k.body.append(mkBar());
+    list(c.notes).forEach((n) => k.body.append(el("p", "note", n)));
+    function copyRow(r, i) {   // the CLI's "Use HH:MM-HH:MM on the other days that send?", after a day's hours change
+      const d = r.d, h = d.f + "-" + d.t;
+      const others = cur.days.some((x, j) => j !== i && x.send && (x.all || x.f + "-" + x.t !== h));
+      r.cp.hidden = !(i === lastEdit && cur.dl !== "summary" && d.send && !d.all && valid(d) && others);
+      if (r.cp.hidden) return;
+      const box = el("div", "copybox");
+      box.append(el("span", "", "Use " + h + " on the other days that send?"), btn("Copy to Other Days", "", () => {
+        cur.days.forEach((x) => { if (x.send) { x.all = 0; x.f = d.f; x.t = d.t; } }); lastEdit = -1; upd(); }));
+      r.cc.replaceChildren(box);
+    }
+    function upd() {
+      let n = 0, bad = 0; const summary = cur.dl === "summary";
+      [...hr.children].slice(2, 5).forEach((th) => { th.hidden = summary; });
+      rows.forEach((r, i) => {
+        const d = r.d, s0 = saved[i];
+        r.hrs.forEach((x) => { x.hidden = summary; });
+        r.send.querySelector("input").checked = !!d.send;
+        const ai = r.all.querySelector("input"); ai.checked = !!d.send && !!d.all; ai.disabled = !d.send; r.all.classList.toggle("dis", !d.send);
+        [[r.f, d.f], [r.t, d.t]].forEach(([x, v]) => { if (x.value !== v) x.value = v; x.disabled = !d.send || !!d.all; });
+        const w = word(d), ok = valid(d);
+        r.nd.hidden = !(d.send && !d.all && ok && d.t < d.f);
+        const p = !ok ? "Enter From and To (not the same)" : gen.planDay(s0.v, w);
+        if (!ok) bad++; else if (p !== "No Change") n++;
+        r.tr.classList.toggle("staged", p !== "No Change");
+        r.plan.replaceChildren(el("span", "plan " + (!ok ? "t-warn" : p === "No Change" ? "t-none" : p === "> Disable" ? "t-off" : "t-on"), p));
+        copyRow(r, i);
+      });
+      hsend.querySelector("input").checked = cur.days.every((d) => d.send);
+      const anyS = cur.days.some((d) => d.send), hai = hall.querySelector("input");
+      hai.checked = anyS && cur.days.every((d) => !d.send || d.all); hai.disabled = !anyS; hall.classList.toggle("dis", !anyS);
+      const dch = dlword(cur.dl, cur.at) !== dlword(S.dl, S.at) && !(cur.dl === "immediate" && S.dl === "immediate");
+      if (dch) n++;
+      const atok = cur.dl === "immediate" || /^\d\d:\d\d$/.test(cur.at); if (!atok) bad++;
+      was.textContent = dch ? "Was: " + dlword(S.dl, S.at) : "";
+      l2.hidden = cur.dl === "immediate";
+      bars.forEach((b) => { b.ap.disabled = bad > 0 || n === 0; });
+    }
+    dl.addEventListener("change", () => {   // Daily Summary hides the hours: a day left with unfinished hours sends all day
+      cur.dl = dl.value; lastEdit = -1; if (cur.dl === "summary") cur.days.forEach((d) => { if (!valid(d)) d.all = 1; }); upd(); });
+    function apply() {   // the CLI's Confirm: what changes, then save (the router checks every value again)
+      if (!act) return;
+      const groups = {}, addTo = (key, x) => (groups[key] = groups[key] || []).push(x);
+      if (dlword(cur.dl, cur.at) !== dlword(S.dl, S.at) && !(cur.dl === "immediate" && S.dl === "immediate")) addTo("Delivery", DLW[cur.dl] + (cur.dl === "immediate" ? "" : " (" + cur.at + ")"));
+      rows.forEach((r, i) => { const w = word(r.d); if (w !== saved[i].v) addTo(gen.planDay(saved[i].v, w).replace(/^> /, ""), r.d.name); });
+      const form2 = el("div", "form");
+      Object.keys(groups).sort((x, y) => (x === "Disable") - (y === "Disable")).forEach((key) => {
+        const sec = el("div", "summary"); sec.append(el("strong", key === "Disable" ? "t-off" : "t-on", key));
+        const ul = el("ul"); groups[key].forEach((x) => ul.append(el("li", "", x))); sec.append(ul); form2.append(sec);
+      });
+      overlay({ title: act.ask || "Apply these changes?", content: [form2],
+        buttons: [{ label: "Cancel" }, { label: act.label, cls: "primary", onClick: (ov) => {
+          ov.close();
+          const args = { dl: cur.dl, at: cur.at };
+          rows.forEach((r) => { args[r.d.id] = word(r.d); });
+          gen.run(act, true, args);
+        } }] });
+    }
+    upd();
+    return k;
   },
   // Apply: the menu's Confirm screen (what's added, what's removed) in the dialog, then its own apply as a job
   edApply(ed, act) {
@@ -13396,11 +15423,12 @@ const gen = {
     return b;
   },
   // an action that asks in the menus asks here too; one with fields gathers them first
-  start(a) {
+  start(a, rowv) {
     const all = list(a.fields), fields = all.filter((f) => f.type !== "inline");
     // an inline field's value is the row ticked in the table (its radio), not a question in the dialog
     const inline = {}, picked = [];
     for (const f of all.filter((f) => f.type === "inline")) {
+      if (rowv != null) { inline[f.id] = rowv; continue; }   // a table row's own gear: that row
       const rs = gen.ticked(f);
       if (!gen.needMet(f, rs)) { banner({ tone: "warning", text: f.options === "1" ? "Tick one row in the table first" : "Pick a row in the table first" }); return; }
       const pl = a.mode !== "read" && rs.length === 1 && rs[0].closest("tr").querySelector(".badge.plan[data-state=off]");
@@ -13421,35 +15449,58 @@ const gen = {
     picked.forEach((n) => form.append(n));
     // a field whose value is per row ("~per~<row>=<value>;...") opens with the picked row's value
     const row = Object.values(inline)[0];
+    let pairs = null;   // consecutive "pair" fields: one table (Set Thresholds)
     fields.forEach((f) => {
       if (String(f.value || "").startsWith("~per~")) {
         const m = {}; f.value.slice(5).split(";").forEach((kv) => { const i = kv.indexOf("="); if (i > 0) m[kv.slice(0, i)] = kv.slice(i + 1); });
         f = Object.assign({}, f, { value: m[row] != null ? m[row] : "" });
       }
-      form.append(gen.field(f));
+      if (f.type !== "pair") { pairs = null; form.append(gen.field(f)); return; }
+      if (!pairs) {
+        const t = el("table", "pairs"), hd = el("tr"); ["Metric", "Auto", "Warn", "Critical"].forEach((h) => hd.append(el("th", "", h)));
+        const th = el("thead"); th.append(hd); pairs = el("tbody"); t.append(th, pairs); form.append(t);
+      }
+      pairs.append(gen.pairRow(f));
     });
-    // a field that belongs to a check box shows (and is sent) only while it's ticked; a Confirm Password must match
+    // a field that belongs to a check box is live (and sent) only while it's ticked; a Confirm Password must match
     const sync = () => fields.forEach((f) => {
       const i = form.elements[f.id]; if (!i) return;
-      if (f.when && form.elements[f.when]) { const on = form.elements[f.when].checked; (i.closest(".swfield") || i.closest("label")).hidden = !on; i.disabled = !on; }
+      if (f.when) {
+        const gw = /^grey:/.test(String(f.when));
+        const on = String(f.when).replace(/^grey:/, "").split("&").every((c) => {
+          const m = /^(\w+)(!?=)(.*)$/.exec(c), e = form.elements[m ? m[1] : c];
+          if (!e) return true;
+          return m ? (m[2] === "=" ? e.value === m[3] : e.value !== m[3]) : e.checked;
+        });
+        // shown only while it applies (GL's pattern), not sent; "grey:" = blocked by another value: greyed in place
+        const box = i.closest(".swfield") || i.closest("label");
+        if (gw) box.classList.toggle("off", !on); else box.hidden = !on;
+        box.querySelectorAll("input, button").forEach((x) => { x.disabled = !on; });
+      }
       const m = /^match:(\w+)$/.exec(f.options || "");
       if (m && form.elements[m[1]]) i.setCustomValidity(i.value === form.elements[m[1]].value ? "" : "The passwords don't match");
     });
     form.oninput = sync; form.onchange = sync; sync();
-    const ovr = overlay({ title: a.ask || a.label,
+    // a setting's slide-out panel (the gear): GL's drawer, its button GL's Apply; else the centred dialog
+    const panel = a.mode === "panel" || a.mode === "panel+";
+    const ovr = overlay({ title: gen.named(a.ask || a.label, rowv), panel: panel,
       content: [a.warning ? el("p", "warn", a.warning) : null, (fields.length || picked.length) ? form : null],
       buttons: [{ label: "Cancel" },                     // cancel is quiet
-                { label: a.label, cls: a.style === "danger" ? "danger" : "primary", onClick: (ov) => {
+                { label: panel || rowv != null || a.change ? "Apply" : a.label, cls: a.style === "danger" ? "danger" : "primary", onClick: (ov) => {
         if (!form.reportValidity()) return;
         const args = Object.assign({}, inline);
-        fields.forEach((f) => { const i = form.elements[f.id]; if (i && !i.disabled) args[f.id] = i.type === "checkbox" ? (i.checked ? "1" : "0") : i.value; });
+        fields.forEach((f) => {
+          if (f.type === "pair") { const p = gen.pairVals(form, f); args[f.id + "_w"] = p.auto ? "" : p.w; args[f.id + "_c"] = p.auto ? "" : p.c; return; }
+          const i = form.elements[f.id]; if (i && !i.disabled) args[f.id] = i.type === "checkbox" ? (i.checked ? "1" : "0") : i.value;
+        });
         ov.close(); gen.run(a, !!a.ask, args);
       } }] });
     // a dialog that changes a setting opens on the current values: its button waits for a change (GL's Apply does the
     // same) - applying nothing would still reload (a Wi-Fi restart for a network's state). Change it back: waits again
     if (a.change) {
       const go = ovr.root.querySelector(".glu-ov-foot button:last-child");
-      const now = () => fields.map((f) => form.elements[f.id]).filter(Boolean).map((i) => (i.type === "checkbox" ? String(i.checked) : i.value));
+      const now = () => fields.map((f) => { if (f.type === "pair") { const p = gen.pairVals(form, f); return p.auto ? "auto" : p.w + ":" + p.c; }
+        const i = form.elements[f.id]; return !i ? null : i.type === "checkbox" ? String(i.checked) : i.value; }).filter((v) => v !== null);
       const was = now();
       const dirty = () => { const d = now().some((v, k) => v !== was[k]); go.disabled = !d; go.title = d ? "" : "No changes to apply"; };
       form.addEventListener("input", dirty); form.addEventListener("change", dirty); dirty();
@@ -13463,9 +15514,15 @@ const gen = {
       i.type = "checkbox"; i.name = f.id; i.checked = f.value === "1"; i.setAttribute("role", "switch");
       s.append(i, el("span", "knob")); lab.append(el("span", "", f.label), s); w.append(lab);
       if (f.help) w.append(el("span", "hint", f.help));
-      if (f.options) { const wn = el("p", "offwarn", f.options), up = () => { wn.hidden = i.checked; }; i.addEventListener("change", up); up(); w.append(wn); }
+      // "on:<text>" = shown while it's on instead (Router reachable on all ports: what turning it on exposes)
+      if (f.options) {
+        const m = /^(on|off):([\s\S]*)$/.exec(f.options), onw = !!m && m[1] === "on";
+        const wn = el("p", "offwarn" + (m ? " yw" : ""), m ? m[2] : f.options), up = () => { wn.hidden = onw ? !i.checked : i.checked; };
+        i.addEventListener("change", up); up(); w.append(wn);
+      }
       return w;
     }
+    if (f.type === "note") return el("p", "hint dnote", f.label);   // something the dialog says, not asks
     const lab = el("label", f.type === "check" ? "check" : "");
     let i;
     if (f.type === "select") {
@@ -13475,7 +15532,9 @@ const gen = {
     } else {
       i = el("input");
       i.type = f.type === "check" ? "checkbox" : (["number", "password"].includes(f.type) ? f.type : "text");
-      if (f.type === "check") i.checked = f.value === "1"; else i.value = f.value || "";
+      if (f.type === "check") i.checked = f.value === "1";
+      else if (f.type === "password" && f.value === "~saved~") { i.value = ""; i.placeholder = "Saved, leave empty to keep"; }
+      else i.value = f.value || "";
       if (f.type === "number" && /^-?[\d.]+-[\d.]+(;|$)/.test(f.options || "")) {
         const m = f.options.match(/^(-?[\d.]+)-([\d.]+)/); i.min = m[1]; i.max = m[2]; i.required = true;
       }
@@ -13487,6 +15546,25 @@ const gen = {
     else { lab.append(el("span", "", f.label), i); }
     if (f.help) lab.append(el("span", "hint", f.help));
     return lab;
+  },
+  // a Set Thresholds row: the metric (and what it reads now), Auto, Warn, Critical. value "<warn>:<critical>" (saved;
+  // both empty = Auto), options "<auto warn>:<auto critical>" - shown greyed while Auto, and the start when it's turned off
+  pairRow(f) {
+    const [w0, c0] = String(f.value || ":").split(":"), [aw, ac] = String(f.options || ":").split(":");
+    const tr = el("tr"), name = el("td"); name.append(el("span", "", f.label)); if (f.help) name.append(el("span", "hint", f.help));
+    const sw = el("span", "gsw"), au = el("input"); au.type = "checkbox"; au.name = f.id + "_auto"; au.setAttribute("role", "switch");
+    au.setAttribute("aria-label", f.label + " Auto"); au.checked = !w0 && !c0; sw.append(au, el("span", "knob"));
+    const box = (n, v) => { const i = el("input"); i.type = "text"; i.inputMode = "numeric"; i.name = f.id + "_" + n; i.value = v; i.setAttribute("aria-label", f.label + " " + (n === "w" ? "Warn" : "Critical")); return i; };
+    const iw = box("w", w0 || aw), ic = box("c", c0 || ac);
+    const sync = () => { if (au.checked) { iw.value = aw; ic.value = ac; } iw.disabled = ic.disabled = au.checked; };
+    au.addEventListener("change", sync); sync();
+    const td = (x) => { const d = el("td"); d.append(x); return d; };
+    tr.append(name, td(sw), td(iw), td(ic));
+    return tr;
+  },
+  pairVals(form, f) {
+    const g = (n) => form.querySelector('[name="' + f.id + n + '"]');
+    return { auto: g("_auto").checked, w: g("_w").value.trim(), c: g("_c").value.trim() };
   },
   // a drop-down drawn the GL way (Element's select: a box with a chevron, a list under it - 34 px rows, a tinted hover,
   // the chosen one in GL's control colour, group titles small and grey); the browser's own menu ignores GL's look.
@@ -13630,28 +15708,54 @@ const gen = {
     if (busy) return;
     busy = true;
     // a job's start and end are the Log card's to say - a banner that came and went shifted the whole screen twice
-    if (a.mode !== "job" && a.mode !== "ijob") banner({ tone: "info", text: a.label + " - working" });
+    const isJob = JOBS.includes(a.mode), content = isJob && CONTENT_JOB.test(a.id);
+    if (!content) banner({ tone: "info", text: a.label.replace(/:?\s*%s/, "") + " - working", busy: true });
     document.querySelectorAll("#content button, #pageActions .gen").forEach((b) => { b.disabled = true; });
     try {
+      // a job's start answers at once (the job runs on its own): an answer missing after 12 s was lost on the way. An
+      // Access Point address change restarts the network under it and TCP's retries then took minutes (MT3000
+      // 2026-11-26: the job was done in 4 s, the page said "working" for 2 min) - stop waiting and read the tab instead
       const res = await rpc("do_act", { screen: SCREEN, tab: gen.tab, action: a.id, confirmed: confirmed, args: args },
-                            a.mode === "read" || a.mode === "job" || a.mode === "ijob");
+                            a.mode === "read" || isJob, isJob ? 12000 : 0);
       busy = false;
       if (res.ok === false && !res.cards) { banner(res.message); document.querySelectorAll("#content button").forEach((b) => { b.disabled = false; }); return; }
-      banner(res.message);
+      if (!(isJob && res.job && res.job.quiet)) banner(res.message);   // a change it's following keeps its "- working"
       // the page just removed itself: go to GL's home (its menu reloads without the toolkit) instead of a dead page
       if (a.id === "webui_off" && res.ok !== false && res.message && res.message.tone === "success") {
         leaving = true; stopLive(); gen.stopLive(); setTimeout(goHome, 2000); return;
       }
       // this action started a job: re-read the screen when it ends (a run action's screen still lists the LAST job,
       // finished long ago - that one is not ours, and re-reading for it wiped what the action just showed)
-      if ((a.mode === "job" || a.mode === "ijob") && res.job && res.job.id) gen.mine = res.job.id;
+      if (isJob && res.job && res.job.id) gen.mine = res.job.id;
       gen.render(res);
       if (res.reader) gen.showReader(res.reader);
       // a job started: bring its output into view (a long table can push it below the fold)
-      if ((a.mode === "job" || a.mode === "ijob") && $("jobCard")) $("jobCard").scrollIntoView({ behavior: "smooth", block: "center" });
+      if (content && $("jobCard")) $("jobCard").scrollIntoView({ behavior: "smooth", block: "center" });
       // a log you asked to watch IS the content: open it
       if (a.id === "watch" && $("jobCard")) gen.logOpen(true);
-    } catch (e) { busy = false; document.querySelectorAll("#content button, #pageActions .gen").forEach((b) => { b.disabled = false; }); failed(e); }
+    } catch (e) {
+      busy = false;
+      if (isJob && e instanceof Lost) return gen.resume();
+      document.querySelectorAll("#content button, #pageActions .gen").forEach((b) => { b.disabled = false; }); failed(e);
+    }
+  },
+  // a job start whose answer was lost: read the tab until the router answers - the read carries the job while it runs
+  // (followed as usual) or, once it's over, its result. The start is never sent again (the job may have run)
+  async resume() {
+    gen.mine = SCREEN + "_" + (gen.tab || "");   // the router's id for this tab's job: its end re-reads the tab
+    for (let i = 0; i < 40; i++) {
+      try {
+        const st = await rpc("get_screen", { screen: SCREEN, tab: gen.tab || "" }, true, 8000);
+        if (st.ok === false) return banner(st.message);
+        if (st.message || !(st.job && st.job.quiet)) banner(st.message);   // a quiet job still running keeps "- working"
+        gen.render(st);
+        return;
+      } catch (e) {
+        if (e instanceof SignedOut || e instanceof PageGone) return failed(e);
+        await new Promise((ok) => setTimeout(ok, 2000));
+      }
+    }
+    gen.reconnect();
   },
   // ---- a job's log: GL's log viewer (Refresh-free: it follows the job every second while it runs) ----
   // the output (GL's log viewer) stays minimized - its state and latest line - and opens on demand, when it fails,
@@ -13675,6 +15779,7 @@ const gen = {
     k.id = "jobCard";
     const box = el("pre", "logbox"); box.id = "jobLog";
     k.body.append(box);
+    gen.logSize(box);
     // an interactive job asks the menu's own questions in the log: answer them here (Enter on its own = the default)
     const ask = el("form", "jobask"); ask.id = "jobAsk"; ask.hidden = true;
     const yes = btn("Yes", "primary", () => gen.answer(j.id, "y")); yes.id = "jobYes";
@@ -13686,8 +15791,34 @@ const gen = {
     k.body.append(ask);
     return k;
   },
+  // the log's height (its grip) holds while you stay on this tab - re-reads rebuild the box - and resets on another tab
+  logSize(box) {
+    const h = gen.logH && gen.logH.tab === gen.tab ? gen.logH.h : 0;
+    if (h) box.style.height = h + "px";
+    const grip = el("div", "loggrip"); grip.setAttribute("aria-hidden", "true");
+    box.after(grip);
+    // at most 70% of the browser window: inside GL's frame "the window" is the frame, which grows with the page - so the
+    // limit grew too and the log stretched without end (iPad 2026-11-26)
+    const cap = () => Math.round(viewH() * 0.7);
+    box.style.maxHeight = cap() + "px";
+    let y0 = 0, h0 = 0;
+    const move = (e) => {
+      const max = cap(); box.style.maxHeight = max + "px";
+      box.style.height = Math.max(96, Math.min(max, h0 + e.clientY - y0)) + "px";
+    };
+    const up = () => {
+      grip.classList.remove("drag"); grip.removeEventListener("pointermove", move);
+      gen.logH = { tab: gen.tab, h: box.offsetHeight };
+    };
+    grip.addEventListener("pointerdown", (e) => {
+      e.preventDefault(); y0 = e.clientY; h0 = box.offsetHeight; grip.classList.add("drag");
+      grip.setPointerCapture(e.pointerId); grip.addEventListener("pointermove", move);
+      grip.addEventListener("pointerup", up, { once: true }); grip.addEventListener("pointercancel", up, { once: true });
+    });
+  },
   logOpen(open) {
     const k = $("jobCard"); if (!k) return;
+    if ($("bannerDetails").contains(k)) { if (open) detailsShow(true); return; }   // a change's log: the banner's Details
     k.classList.toggle("open", open);
     gen.logShown = open ? k.dataset.job : null;   // a re-read (the job ending) keeps it open
     $("jobToggle").textContent = open ? "Hide Log" : "Show Log";
@@ -13696,6 +15827,17 @@ const gen = {
   async answer(id, text) {
     try { const r = await rpc("job_input", { id: id, text: text }); if (r.ok === false) banner(r.message); }
     catch (e) { failed(e); }
+  },
+  // a change (any job but one you run to read): the banner follows it - "<label> - working", its latest step, Details
+  // for the log (collapsed) - however long it takes; the controls wait, and when it ends the screen is read again and
+  // its result line replaces "working" (Vincent 2026-11-24 - one rule, no hand-over to a Log card after N seconds)
+  track(j) {
+    if (det.tracking === j.id && gen.job === j.id) return;
+    det.tracking = j.id;
+    if (det.job !== j.id) detailsMount(j);
+    banner({ tone: "info", text: (j.title || "Apply Changes") + " - working", busy: true, job: j.id });
+    document.querySelectorAll("#content button, #content input, #pageActions .gen").forEach((b) => { b.disabled = true; });
+    gen.follow(j.id);
   },
   async follow(id) {
     if (gen.job === id) return;
@@ -13735,6 +15877,24 @@ const gen = {
         $("jobLatest").textContent = r.running ? (lines.length ? lines[lines.length - 1].trim() : "Starting")
           : (r.title || "Job") + " · finished" + (r.ended ? " " + r.ended : "");
         $("jobLatest").classList.toggle("ended", !r.running);   // a sentence, not a log line
+        if (det.tracking === id && r.running) {
+          // the step line is the latest thing it DID: the menu's own prompts (answered for you), page footers, numbered
+          // items and plan bullets aren't steps. A question waiting on you says so - Details opens with the answer box
+          const menuish = (x) => /(\[(y\/N|Y\/n)\]|[:?])\s*$/.test(x) || /Page \d+ of \d+/.test(x) || /^\s*[+\-\u2022]\s/.test(x) || /^\s*\[[A-Za-z0-9?]+\]/.test(x)
+            || /^\s*(Choose|Select)\b/.test(x) || /^\s*\d{1,2}[\s).]/.test(x)
+            || !/\S\s+\S/.test(x.trim())    // one word: a table's section header ("General"), not a step
+            || /\S\s{3,}\S/.test(x.trim()) || /[\u2191\u2193]/.test(x)    // a table's columns or its sort arrows
+            || /^\s*[A-Za-z][A-Za-z ]{0,24}:\s+\S/.test(x);   // a status row ("Persist:  2K" - a size, not a step)
+          const steps = lines.filter((x) => !menuish(x));
+          const waiting = r.interactive && /[:?]\s*$/.test(lines[lines.length - 1] || "");
+          // the line still being written is the spinner's step in progress ("Installing diffutils") - else the last done
+          const part = (r.partial || "").split("\r").pop().replace(/^[^A-Za-z0-9]+/, "").trim()
+            .replace(/\s[-\\|\/]$/, "");   // the terminal spinner's turning character (the banner has its own)
+          // else the newest finished step (a job has no terminal: each step arrives as a finished line - preferring the
+          // step shown before froze the line on a job's first step, 2026-12-07); the one shown stays only while none is
+          const held = det.step && det.step !== "Waiting for your answer" ? det.step : "";
+          detailsStep(waiting ? "Waiting for your answer" : (part && !menuish(part) ? part : (steps.length ? steps[steps.length - 1].trim() : held)));
+        }
         if (oc === "failed" || (r.running && r.interactive && /[:?]\s*$/.test(lines[lines.length - 1] || ""))) gen.logOpen(true);
         const ask = $("jobAsk");
         if (ask) {
@@ -13747,8 +15907,12 @@ const gen = {
           $("jobInput").type = /pass(word|phrase)/i.test(last) ? "password" : "text";
           if (open && /[:?]\s*$/.test(last) && document.activeElement !== $("jobInput") && !yn) $("jobInput").focus();
         }
-        if (r.running) { wasRunning = true; setTimeout(tick, 1000); return; }
+        if (r.running) { wasRunning = true; setTimeout(tick, r.more ? 50 : 1000); return; }
+        // ended, but the log isn't all in yet (one read takes 64 KB): read the rest before saying how it ended
+        if (r.more) { setTimeout(tick, 50); return; }
         gen.job = null;
+        // its result comes with the re-read below - which takes seconds on a slow tab: the step says so meanwhile
+        if (det.tracking === id) { detailsStep("Finishing"); det.tracking = null; }
         // it just finished: re-read the screen once (a service it started, a result it saved) - also when it was so
         // quick that it had already ended by the first poll
         if (wasRunning || gen.mine === id) { gen.mine = null; gen.load(gen.tab, { quiet: true, force: true, ended: true }); }
@@ -13784,10 +15948,18 @@ const gen = {
     };
     setTimeout(again, 5000);
   },
+  // a change in hand: an open overlay, work under way, an Apply waiting, or a box being typed in
+  staged() {
+    if (busy || OV || document.querySelector("#content .applyrow button:not([disabled])")) return true;
+    const a = document.activeElement;
+    return !!(a && a.closest && a.closest("#content") && (a.tagName === "TEXTAREA" || a.tagName === "SELECT" ||
+      (a.tagName === "INPUT" && !/^(checkbox|radio|button|submit)$/.test(a.type))));
+  },
   startLive(sec) {
+    gen.stopLive();
     gen.liveTimer = setInterval(() => {
-      if (document.hidden || busy || OV) return;   // never redraw under an open overlay
-      gen.load(gen.tab, { quiet: true });
+      if (document.hidden || gen.staged()) return;   // never redraw under an overlay, nor over a change not applied yet
+      gen.load(gen.tab, { quiet: true, live: true });
     }, Math.max(1, sec) * 1000);
   },
   stopLive() { if (gen.liveTimer) { clearInterval(gen.liveTimer); gen.liveTimer = null; } }
@@ -13900,8 +16072,15 @@ $("content").addEventListener("click", (e) => {
   else r.checked = true;
   r.dispatchEvent(new Event("change", { bubbles: true }));
 });
-$("tabPrev").addEventListener("click", () => $("tabs").scrollBy({ left: -Math.max(160, $("tabs").clientWidth * 0.7), behavior: "smooth" }));
-$("tabNext").addEventListener("click", () => $("tabs").scrollBy({ left: Math.max(160, $("tabs").clientWidth * 0.7), behavior: "smooth" }));
+// the carets scroll by most of a strip but never past either end: asking Safari for more left its bounce showing -
+// a blank stretch before the first tab or after the last (iPad, 2026-11-25)
+function tabStep(dir) {
+  const bar = $("tabs"), max = bar.scrollWidth - bar.clientWidth;
+  const to = Math.max(0, Math.min(max, bar.scrollLeft + dir * Math.max(160, bar.clientWidth * 0.7)));
+  bar.scrollTo({ left: to, behavior: "smooth" });
+}
+$("tabPrev").addEventListener("click", () => tabStep(-1));
+$("tabNext").addEventListener("click", () => tabStep(1));
 function keepTab(id) {
   try { const u = new URL(location.href); u.searchParams.set("t", id); history.replaceState(null, "", u); } catch (e) {}
   try { sessionStorage.setItem("glu-tab", SCREEN + "|" + id); } catch (e) {}
@@ -13921,6 +16100,32 @@ function reloadTab() {
   } catch (e) { return ""; }
 }
 
+// the header's eye (as GL's Wi-Fi password): shows the full MAC, serial and device ID, and masks them again
+// in place, as GL's does: only the card's values change - the rest of the page (and its live values) stays put
+function eyeBtn() {
+  const b = el("button", "gear eye"); b.type = "button";
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("width", "20"); s.setAttribute("height", "20"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("aria-hidden", "true");
+  b.append(s);
+  const paint = () => {
+    const t = revealed ? "Hide MAC, serial and device ID" : "Show MAC, serial and device ID";
+    b.setAttribute("aria-label", t); b.setAttribute("aria-pressed", revealed ? "true" : "false"); b.dataset.tip = t;
+    s.innerHTML = revealed ? EYE_OFF_ICON : EYE_ICON;
+  };
+  paint(); tip(b, b.dataset.tip);
+  b.addEventListener("click", async () => {
+    if (b.disabled) return;
+    b.disabled = true;
+    try {
+      const st = await rpc("get_status", { feature: "hardware", tab: "overview", reveal: !revealed });
+      const sec = list(st.sections).find((x) => x.title === "System Information"), old = b.closest(".gcard") && b.closest(".gcard").querySelector("dl.rows");
+      if (st.ok === false || !sec || !old) throw new Error("The values couldn't be read");
+      revealed = !revealed; old.replaceWith(rowsList(sec.rows)); paint();
+    } catch (e) { failed(e); }
+    b.disabled = false;
+  });
+  return b;
+}
 const hw = {
   renderTabs() { tabStrip(TABS, tab, (id) => hw.show(id)); },
   // System Information alone; CPU | Memory side by side (peers); Storage with the filesystems
@@ -13929,7 +16134,7 @@ const hw = {
     list(st.sections).forEach((s) => {
       if (s.title === "Storage") return;
       const opts = { half: s.title === "CPU" || s.title === "Memory" };
-      if (s.title === "System Information") opts.action = btn(revealed ? "Hide" : "Reveal", "small", () => { revealed = !revealed; hw.show("overview"); });
+      if (s.title === "System Information") opts.action = eyeBtn();
       const c = card(s.title, opts);
       c.body.append(rowsList(s.rows));
       out.push(c);
@@ -13974,7 +16179,8 @@ const hw = {
     else {
       const labels = list(radios[0].rows).map((r) => r.label);
       c.body.append(tableBlock([""].concat(radios.map((r) => r.radio)), labels.map((l) =>
-        [l].concat(radios.map((r) => { const x = list(r.rows).find((y) => y.label === l); return x ? x.value : "-"; })))));
+        [l].concat(radios.map((r) => { const x = list(r.rows).find((y) => y.label === l);
+          return !x ? "-" : x.tone === "grey" ? el("span", "dim", x.value) : x.value; })))));   // an interface that's off: grey, as the menu
     }
     $("content").replaceChildren(c);
   },
@@ -14032,6 +16238,7 @@ _webui_write_view() {   # one view per screen: each frames /glu/?s=<id>
     local id
     mkdir -p "$WEBUI_VIEW_DIR"
     rm -f "$WEBUI_VIEW_DIR/gl-sdk4-ui-glutils.common.js.gz"    # the single view the first version wrote
+    _webui_drop_orphans "$WEBUI_VIEW_DIR" gl-sdk4-ui-glutils- .common.js.gz
     for id in $(_webui_screen_ids); do
         cat << 'GLUVIEW' | sed "s#@SCREEN@#$id#" | gzip -c > "$WEBUI_VIEW_DIR/gl-sdk4-ui-glutils-$id.common.js.gz"
 ({
@@ -14074,6 +16281,15 @@ _webui_write_menu() {
             '    "show_mode": ["router", "wds", "relay", "mesh", "ap", "agent"]' '}' > "$WEBUI_MENU_DIR/glutils-$id.json"
     done < "$WEBUI_MENU_DIR/.glutils.$$"
     rm -f "$WEBUI_MENU_DIR/.glutils.$$"
+    _webui_drop_orphans "$WEBUI_MENU_DIR" glutils- .json
+}
+# a screen the toolkit no longer lists (after a downgrade, or a screen removed) must not stay in GL's menu pointing at nothing
+_webui_drop_orphans() {   # <dir> <prefix> <suffix> - remove <prefix><id><suffix> files whose id isn't a screen now
+    local f id
+    for f in "$1/$2"*"$3"; do [ -e "$f" ] || continue
+        id=${f##*/}; id=${id#"$2"}; id=${id%"$3"}
+        _webui_screen_ids | grep -qx "$id" || rm -f "$f"
+    done
 }
 # The live sampler: the toolkit's OWN live-value functions copied into a small file, so the page's 1-second
 # refresh costs milliseconds instead of a full toolkit start (1 s of CPU on a MIPS router). Copied from the
@@ -14111,6 +16327,13 @@ _webui_nginx_reload() {
     [ "$hup" = 1 ] || /etc/init.d/nginx reload >/dev/null 2>&1
     sleep 2
 }
+# The page's jobs need nixio to run their shell with SIGPIPE back to the default (_ws_sh). GL ships it in most firmware
+# (luci-lib-nixio); the Brume 3's (4.9.0, 4.9.2) leaves it out - there it's a dependency, installed when the page is
+# turned on (a choice the user makes) and put back after a firmware update. Turning the page off leaves it: GL's own
+# software may use it.
+WEBUI_DEP=luci-lib-nixio
+_webui_dep_ok() { lua -e 'require "nixio"' >/dev/null 2>&1; }
+_webui_dep_install() { _webui_dep_ok || install_package "$WEBUI_DEP"; }   # on screen: index update + install, or its failure report
 webui_enable() {   # write every file, reload, verify the page is served; 0 only when it is
     local paths i=0
     webui_supported && _webui_toolkit_ok || return 1
@@ -14146,6 +16369,7 @@ webui_toggle() {
         DISABLED)
             if ! _webui_toolkit_ok; then
                 print_error "The Admin Panel page needs a saved copy of the toolkit - install it first (option 1)"
+            elif ! _webui_dep_install; then :   # install_package reported why
             elif spin_run "Adding the toolkit to the Admin Panel" webui_enable; then
                 print_success "Admin Panel page enabled"
                 print_info "Choose Router Toolkit in the Admin Panel menu, or open $(webui_url)"
@@ -14160,9 +16384,13 @@ webui_toggle() {
 # again: at startup, when the running toolkit isn't the one that wrote them, write them again (quietly - the
 # page simply shows the new version). Keyed on a checksum, so a same-version build counts too.
 _webui_refresh_if_stale() {
+    # a throwaway copy in /tmp never rewrites it: the page runs the installed copy (a /tmp copy is never one of its
+    # candidates), so this copy's screens + sampler would point GL's menu at screens that copy doesn't know
+    case "$SCRIPT_PATH" in /tmp/*) return 0 ;; esac
     # present in ANY layout (the first version had one menu entry) counts - an older layout is stale too
     [ -f "$WEBUI_RPC" ] && [ -f "$WEBUI_PAGE" ] && webui_supported && _webui_toolkit_ok || return 0
-    webui_installed && [ "$(cat "$WEBUI_BUILD" 2>/dev/null)" = "$(md5sum < "$(_webui_sampler_src)" | cut -c1-32)" ] && return 0
+    _webui_complete && [ "$(cat "$WEBUI_BUILD" 2>/dev/null)" = "$(md5sum < "$(_webui_sampler_src)" | cut -c1-32)" ] && return 0
+    _webui_dep_install   # a page turned on before nixio was its dependency (failing, it says why; the page still updates)
     if spin_run "Updating the Admin Panel page" webui_enable; then return 0; fi
     fail_report "The Admin Panel page could not be updated" "" "Turn it off and on again in Toolkit Management"
 }
@@ -14211,7 +16439,8 @@ check_webui_prompt() {
             _webui_remember_no
             print_info "Skipped - add it later in System Tweaks → Toolkit Management" ;;
         *)
-            if spin_run "Adding the toolkit to the Admin Panel" webui_enable; then
+            if ! _webui_dep_install; then print_info "Add it later in System Tweaks → Toolkit Management"
+            elif spin_run "Adding the toolkit to the Admin Panel" webui_enable; then
                 print_success "Admin Panel page enabled - choose Router Toolkit in the Admin Panel menu"
             else
                 fail_report "The Admin Panel page did not come up" "$(tail -3 /var/log/nginx/error.log 2>/dev/null)" \
@@ -14219,6 +16448,48 @@ check_webui_prompt() {
             fi ;;
     esac
     _STARTUP_GAP=1   # the final step puts the blank line below it (two blocks in a row share one gap)
+}
+
+# Startup answers that must outlive a FIRMWARE update too, whatever is persisted: one small file (no secrets) that is
+# always on the keep list. Router Health's own settings folder is kept only with its Persistence on, so its "no" was
+# lost on every firmware update and the question came back (Flint 2, all four flashes - 2026-12-10).
+TOOLKIT_ANSWERS="${TOOLKIT_ANSWERS:-/etc/glinet_utils/answers}"
+_answer_get() { sed -n "s/^$1=//p" "$TOOLKIT_ANSWERS" 2>/dev/null | tail -n 1; }
+_answer_set() {   # <key> <value> - written, then put on the keep list
+    mkdir -p "$(dirname "$TOOLKIT_ANSWERS")"
+    { grep -v "^$1=" "$TOOLKIT_ANSWERS" 2>/dev/null; printf '%s=%s\n' "$1" "$2"; } > "$TOOLKIT_ANSWERS.t.$$" && mv "$TOOLKIT_ANSWERS.t.$$" "$TOOLKIT_ANSWERS"
+    _glpersist_keep_add "$TOOLKIT_ANSWERS"
+}
+
+# One-time startup question (Vincent 2026-11-12): Router Health's scheduled checks start off, so a router that never
+# opens Router Health had no monitoring at all. Yes turns them on with the defaults and points to Notifications (push
+# alerts need the user's own account, so they can't be defaulted); no says where to turn them on. Either answer is
+# remembered for good - a toolkit update or a firmware update never asks again (kept in TOOLKIT_ANSWERS; a router that
+# answered before that file existed has its answer copied there the next time the toolkit starts). Never for a copy
+# cron can't run (one in /tmp).
+check_health_prompt() {
+    local ans o
+    o=$(rh_config_get offered)
+    if [ -n "$o" ]; then [ -n "$(_answer_get health_offered)" ] || _answer_set health_offered "$o"; return 0; fi
+    [ -n "$(_answer_get health_offered)" ] && return 0
+    rh_checks_on && return 0
+    _webui_toolkit_ok || return 0
+    printf "\n"
+    print_info "Enabling Router Health will check this router every 15 minutes and log any health events"
+    printf "Enable Router Health? [Y/n]: "; read -r ans; printf "\n"
+    case "$ans" in
+        n|N|0)
+            rh_config_set offered no; _answer_set health_offered no
+            print_info "Skipped - enable them later in Router Health → Health Checks" ;;
+        *)
+            rh_config_set offered yes; _answer_set health_offered yes
+            spin_run "Adding the scheduled check" rh_checks_enable
+            if rh_checks_on; then
+                print_success "Health checks enabled, checking every 15 minutes"
+                print_info "Push alerts and which events alert: Router Health → Notifications"
+            else print_error "Health checks couldn't be enabled: there's no installed toolkit copy for cron to run"; fi ;;
+    esac
+    _STARTUP_GAP=1
 }
 
 # =============================================================================
@@ -14633,7 +16904,7 @@ mtu_probe() {
         print_warning "No reply from the public endpoint (it may drop ICMP)"
         if [ -z "$peer_ip" ]; then
             mtu_v_clear "$iface"   # inconclusive: drop any stale Verified -> Basis returns to Calculated
-            print_info "No tunnel peer available to fall back to - probe inconclusive"
+            print_info "Probe inconclusive: no tunnel peer to test against"
             press_any_key; return
         fi
         print_info "Falling back to the through-tunnel probe"
@@ -14772,9 +17043,7 @@ manage_mtu() {
     while true; do
         mtu_detect > "$tf"
         if [ ! -s "$tf" ]; then
-            clear; print_centered_header "VPN MTU Optimizer"
-            print_warning "No active WireGuard or OpenVPN tunnels found"
-            printf "\n"; rm -f "$tf"; press_any_key; return
+            rm -f "$tf"; _vpn_none_screen "VPN MTU Optimizer" show_mtu_help; return
         fi
         count=$(wc -l < "$tf" | tr -dc '0-9')
         [ "$pg" -gt "$count" ] && pg=1
@@ -14833,13 +17102,8 @@ manage_mtu() {
                     press_any_key
                 fi ;;
             2)
-                printf "Enter MTU for %s (1280-1500, 0 to cancel): " "$iface"; read -r val; printf "\n"
-                case "$val" in
-                    ''|0) : ;;
-                    *[!0-9]*) print_error "Invalid MTU"; sleep 1 ;;
-                    *) if [ "$val" -ge 1280 ] && [ "$val" -le 1500 ]; then mtu_apply "$iface" "$val" "$type"; press_any_key
-                       else print_error "MTU must be 1280-1500"; sleep 1; fi ;;
-                esac ;;
+                ASK_LO=1280; ASK_HI=1500
+                if ask_text "Enter MTU for $iface" "1280-1500" ask_chk_num; then printf "\n"; mtu_apply "$iface" "$TEXT_ANS" "$type"; press_any_key; fi ;;
             3) mtu_probe "$type" "$iface" "$endpoint" "$overhead" "$role" "$underlay_mtu" ;;
             4)
                 [ "$_m_keys" = "1/2/3/4" ] || { print_error "Invalid option"; sleep 1; continue; }
@@ -16044,10 +18308,10 @@ K_AUTH=/etc/dropbear/authorized_keys
 K_TAG="glinet_utils-rla"          # comment marker so we can find/revoke only ours
 
 k_key_path() { # prefer a key that already exists; else our own
-    for k in "$K_DIR/id_dropbear" "$K_DIR/id_ed25519" "$K_DIR/id_rsa"; do
+    for k in "${K_DIR:-/root/.ssh}/id_dropbear" "${K_DIR:-/root/.ssh}/id_ed25519" "${K_DIR:-/root/.ssh}/id_rsa"; do
         [ -s "$k" ] && { echo "$k"; return 0; }
     done
-    echo "$K_DIR/id_dropbear"; return 1
+    echo "${K_DIR:-/root/.ssh}/id_dropbear"; return 1
 }
 
 # ---- remote auth -------------------------------------------------------------
@@ -16097,20 +18361,22 @@ rla_link_state() {              # iface type [role] -> what we can actually meas
 
 # Role-aware status label, shared by the MTU and Remote LAN Access screens. A client
 # CONNECTS to a server, so it reads connected/disconnected; a server reports up/down.
-# The WireGuard handshake age (e.g. "58s ago") carries through on either.
+# The WireGuard handshake age (e.g. "58s ago") or "no peer" carries through on either, as the status row's one
+# bracket of detail: "UP (no peer)", "CONNECTED (58s ago)" (status-row standard; was "UP  no peer" - 2026-12-10).
 vpn_state_label() {   # iface type role -> label (status values are ALL CAPS per UX std)
+    local d
     _vs=$(rla_link_state "$1" "$2" "$3")
+    case "$_vs" in *"  "*) d=${_vs#*  } ;; *) d="" ;; esac       # the detail after "up  " / "down  ", if any
     case "$3" in
         [Cc]lient)
             case "$_vs" in
                 down|*"no peer"*) echo "DISCONNECTED" ;;
-                "up  "*)          echo "CONNECTED  ${_vs#up  }" ;;
-                up*)              echo "CONNECTED" ;;
+                up*)              echo "CONNECTED${d:+ ($d)}" ;;
                 *)                echo "$_vs" ;;
             esac ;;
         *)  case "$_vs" in
-                up*)   echo "UP${_vs#up}" ;;
-                down*) echo "DOWN${_vs#down}" ;;
+                up*)   echo "UP${d:+ ($d)}" ;;
+                down*) echo "DOWN${d:+ ($d)}" ;;
                 *)     echo "$_vs" ;;
             esac ;;
     esac
@@ -16198,7 +18464,7 @@ rla_do_lever2() {
                 print_success "Remote access is now $_new"
             fi
         else
-            print_error "The firewall did not follow the setting - reverting"
+            print_error "Firewall change failed: reverting"
         fi
     fi
     press_any_key
@@ -16233,7 +18499,7 @@ rla_do_lever3() {
         if [ "$_new" = 0 ]; then print_success "Devices now show their real addresses to the remote side"
         else print_success "Devices are now hidden behind $A_TUN"; fi
     else
-        print_error "The firewall did not follow the setting - it will revert"
+        print_error "Firewall change failed: it will revert"
     fi
     press_any_key
 }
@@ -16367,14 +18633,14 @@ rla_do_detect() {
     #    just scanned and came up empty, say so first, so the manual prompt has a
     #    reason (the pick-list "type one" path has hits, so it stays silent).
     [ "$_scanned" = 1 ] && [ -z "$_hits" ] && print_warning "No remote LAN found automatically"
-    if [ -n "${GLU_JOB:-}" ]; then   # the Admin Panel: its form's Subnet box is the manual entry
-        [ -n "$_hits" ] && print_info "Enter the right one in Remote LAN subnet and run Detect or Set again"
-        print_info "Left unknown - routing to the remote LAN needs a subnet first"; return
+    if [ -n "${GLU_JOB:-}" ]; then   # the Admin Panel: its Remote LAN box is the manual entry
+        [ -n "$_hits" ] && print_info "Type the right one in the Remote LAN box, then Apply"
+        print_info "Remote LAN subnet required"; return
     fi
     printf 'Enter the remote LAN subnet manually (e.g. 192.168.2.0/24), or press Enter to leave it unknown: '
     read -r _in; printf '\n'
     if [ -n "$_in" ]; then rla_set_remote_lan "$ifc" "$_in"
-    else print_info "Left unknown - routing to the remote LAN needs a subnet first"; fi
+    else print_info "Remote LAN subnet required"; fi
     press_any_key
 }
 # The remote LAN typed by hand (the menu's manual entry and the Admin Panel form's Subnet box), checked first.
@@ -16503,15 +18769,36 @@ rla_rows() {                            # status|from|as|to|change
     fi
 }
 
+# No VPN tunnel to work on (Remote LAN Access, VPN MTU Optimizer): the shape of every screen whose feature can't run here
+# - title, the notice saying why, STATUS, Back and Help (copied from Switch Indicator's) - instead of a pause that only
+# said so and waited for a key (Vincent 2026-12-10). The page shows the same notice over its own Tunnels: NONE row.
+_vpn_none_notice() {
+    if [ -n "$(_vpn_mode_msg)" ]; then printf 'warning|'; _vpn_mode_msg   # outside Router mode, why (its own text)
+    else printf 'warning|%s' "No VPN tunnel is up: start a WireGuard or OpenVPN client or server first"; fi
+}
+_vpn_none_screen() {   # <title> <help function>
+    local choice
+    while true; do
+        clear
+        print_centered_header "$1"
+        _cli_notice "$(_vpn_none_notice)"
+        printf " %b\n" "${CYAN}STATUS${RESET}"
+        printf "   %-18s %b\n" "Tunnels:" "${GREY}NONE${RESET}"
+        printf "\n"
+        printf "%s%sBack\n" "$N0" "$NSEP"
+        printf "%s Help\n" "$NQ"
+        printf "\nChoose [0/?]: "
+        read -r choice || return 0; printf "\n"
+        case "$choice" in 0) return 0 ;; \?|h|H|❓) "$2" ;; *) : ;; esac
+    done
+}
+
 manage_remote_lan_access() {
     local pg=1
     rla_pages_build
     local np; np=$(wc -l < /tmp/rla_pages.$$ | tr -dc '0-9')
     if [ "${np:-0}" -lt 1 ]; then
-        clear; print_centered_header "Remote LAN Access"
-        print_warning "No VPN tunnel is up on this router"
-        print_info "Start a WireGuard or OpenVPN client or server first"
-        press_any_key; rm -f /tmp/rla_pages.$$; return
+        rm -f /tmp/rla_pages.$$; _vpn_none_screen "Remote LAN Access" show_rla_help; return
     fi
     # Collect ALL data up front, on ENTERING the feature, before any page is drawn:
     # detect the remote LAN for every scannable tunnel, then measure each tunnel's
@@ -16691,11 +18978,17 @@ What it does
 ────────────
 Finds each active WireGuard/OpenVPN tunnel and works out the best MTU - the
 largest packet that fits without fragmenting - so tunnelled traffic stops
-silently losing throughput.
+silently losing throughput. VPN tunnels run only in Router mode: in Access Point
+mode or on a mesh node it says so (GL.iNet's Admin Panel hides the VPN pages).
 
 The status block
 ────────────────
+{cli}
 One tunnel per page; [P]/[N] move between tunnels. For the tunnel on screen:
+{/cli}
+{web}
+One card per tunnel. For each tunnel:
+{/web}
   • Status       - CONNECTED / DISCONNECTED for a client, UP / DOWN for a server,
                    with the last WireGuard handshake ("58s ago"), or "no peer"
   • Current MTU  - what is set now: (override) when you've set it, (default)
@@ -16712,7 +19005,14 @@ The actions
 Each action applies to the tunnel currently on screen:
   • Optimize Tunnel     - apply the recommended MTU (reads "Recalculate Recommended
                           MTU" when it is already optimal - a fresh re-read of the link)
+{web}
+                          (on this page, Recalculate is the circular arrow at the
+                          tunnel card's top right)
+{/web}
   • Set MTU Manually    - enter a value by hand
+{web}
+                          (on this page, the gear on the Current MTU row)
+{/web}
   • Verify with an Active Probe - test the real path and mark the Basis "Verified"
   • Reset MTU           - remove the toolkit's override; the router default
                           governs again (listed only while an override is set)
@@ -16758,15 +19058,24 @@ What it does
 ────────────
 Lets a device at one end of a VPN reach the LAN behind the other end - which
 GL.iNet's "Allow Remote Access to LAN" toggle does not fully route on its own.
+VPN tunnels run only in Router mode: in Access Point mode or on a mesh node it
+says so (GL.iNet's Admin Panel hides the VPN pages).
 
 The table
 ─────────
 Each row is a traffic flow (outbound or inbound) with its status: whether the
-route, the firewall masquerade and per-peer access are in place. Use [P]/[N] to
-page between tunnels and directions.
+route, the firewall masquerade and per-peer access are in place.
+{cli}
+Use [P]/[N] to page between tunnels and directions.
+{/cli}
+{web}
+Each tunnel has its own card with its settings, then a card per direction
+(Outbound, Inbound) with the measured flows.
+{/web}
 
 The actions
 ───────────
+{cli}
 Status is measured live on entry and re-checked after any change, so there is no
 separate "test" step. The toggles state what pressing them will do right now:
   • Enable / Disable Routing to the Remote LAN    - outbound.
@@ -16776,6 +19085,24 @@ separate "test" step. The toggles state what pressing them will do right now:
   • Enable / Disable Inbound Access                - let the remote LAN reach you.
   • Detect or Set the Remote LAN                   - its subnet; refuses one that
                         overlaps your own LAN.
+{/cli}
+{web}
+Status is measured with Check Reachability and re-checked after any change. Each
+tunnel's card holds its settings - change them, then Apply:
+  • Remote LAN                 - the subnet behind the remote router. Type it, or
+                                 leave the box empty and Apply detects it (Full
+                                 Scan, greyed while a subnet is typed, adds a
+                                 scan of every private /24). It refuses a subnet
+                                 that overlaps your own LAN.
+  • Routing to the Remote LAN  - outbound.
+  • IP Masquerading            - outbound; hide your devices behind the tunnel
+                                 address, or show their real addresses (GL.iNet's
+                                 "IP Masquerading" VPN setting).
+  • Inbound Access             - let the remote LAN reach you.
+Apply runs each change in turn; one that could cut you off asks first and reverts
+by itself after 30 seconds unless you keep it. The tables' Change column names
+the switch or box that changes a flow.
+{/web}
 
 Notes
 ─────
@@ -16801,6 +19128,7 @@ update - packages, and the toolkit's features and settings.
 
 Install / remove
 ────────────────
+{cli}
   • Toggle a package to mark it for install (or an installed one for removal),
     then Confirm. The right package manager for your firmware (opkg or apk) is
     used automatically.
@@ -16808,20 +19136,34 @@ Install / remove
     installed packages it is kept and reported (you may type YES to force it,
     though that can break the packages that depend on it). A non-package tool
     has all of its files removed, leaving nothing behind.
+{/cli}
+{web}
+  • Switch a package's Install on (or an installed one's off), then Apply
+    Changes. The right package manager for your firmware (opkg or apk) is used
+    automatically.
+  • Removals are verified: if a package you are removing is required by other
+    installed packages it is kept and reported (forcing it is only offered in
+    the menu). A non-package tool has all of its files removed.
+{/web}
 
 Size & storage
 ──────────────
   • Size is the INSTALL size for every package - what it occupies once on disk, not the
-    download. Installed rows are measured directly (a firmware-provided package counts too:
-    it can be removed from the active partition, returning on a firmware reset); not-installed
-    rows are the package index's declared install size, so they are an estimate. "-" means the
-    size could not be determined (e.g. a package the index doesn't list).
-  • Storage is the free space you'll have if you Confirm - with nothing staged, what's free
+    download. Installed rows are measured directly; not-installed rows are the package
+    index's declared install size, so they are an estimate. "-" means the size could not be
+    determined (e.g. a package the index doesn't list).
+  • N/A marks a package built into the firmware: it runs from the firmware image itself, so
+    removing it would free no space, and it stays installed (its persistence can still
+    change). Which packages are built in depends on the router and its firmware.
+  • A package the package feed can't install comes back from the firmware image when the
+    image has it.
+  • Storage is the free space you'll have after the change - with nothing staged, what's free
     now. On a compressing overlay (ubifs/jffs2) a staged change makes it a conservative "≈"
     floor - real free space is usually a little higher; on f2fs/ext4 it is exact. It turns
     amber when it will get low.
   • Each install checks free space first and is skipped, with the shortfall shown, if
     the package won't fit - so a full overlay never leaves a half-installed package.
+{cli}
   • [S] Sort toggles largest-first (the default) and alphabetical, on both pages.
 
 Pages
@@ -16831,6 +19173,18 @@ move between them, and only the numbers on the current page are accepted.
 [A] All and [Z] None act on the current page only: on Packages, All marks
 everything for install + persistence and None for removal; on Features they
 switch persistence on or off.
+{/cli}
+{web}
+  • Click Package or Size to sort; Size is largest-first by default.
+
+Cards
+─────
+Packages and Features are two cards, each with its own Apply. The
+switch under a column's name sets every row in that column: on Packages,
+Persist on marks everything for install + persistence (the menu's [A] All) and
+Install off marks everything for removal (its [Z] None); on Features, Persist
+switches persistence on or off for every feature.
+{/web}
 
 Persistence
 ───────────
@@ -16844,16 +19198,18 @@ packages - uninstalling a tool also clears its persistence.
 
 Features
 ────────
-Page 2 lists the toolkit's own items that an update will otherwise remove:
+Features lists the toolkit's own items that an update will otherwise remove:
 the toolkit itself, the Web Terminal, fan settings, the switch indicator,
-bandwidth limits, OpenSpeedTest, an updated AdGuardHome, SSH keys and backups.
-A row shows only while that thing is in use. Toggling one changes the same
-setting as its own screen - it isn't a second copy.
+Access Point Support, Router Health, bandwidth limits, OpenSpeedTest, an
+updated AdGuardHome, SSH keys, the Remote SSH Key (the key this router logs in
+to remote routers with) and backups. A row shows only while that thing is in
+use. Toggling one changes the same setting as its own screen - it isn't a
+second copy.
 The toolkit stays kept while anything else persists: it's what puts them back.
 
 Persist
 ───────
-The Persist line is how much a firmware update carries if you Confirm - with
+The Persist line is how much a firmware update carries after the change - with
 nothing staged, what it carries now. Opened from Firmware Update, everything the
 update will remove comes pre-staged as Enable Persistence, and the Update
 Memory meter shows whether the image plus what persists fits in the router's
@@ -16907,27 +19263,53 @@ manage_vpn_tools() {
 # central store (bk_* namespace "opkg"). apk devices use apk's own update / fix, since
 # the newline corruption is opkg-specific.
 
+# A package-database backup fits only the firmware it was taken on: the database lists that firmware's own packages (the
+# kernel, its modules, base-files), so after a firmware update an older backup would describe packages that aren't there
+# any more (an op24 opkg backup isn't even offered on op25's apk - each manager keeps its own). New backups record the
+# firmware beside them (firmware.<ts>: version | build | architecture); older ones are matched by their kernel package,
+# whose version carries the build's hash and so changes with every firmware build. (Vincent 2026-11-18)
+_pkgdb_fw_id() { printf '%s|%s|%s\n' "$(cat /etc/glversion 2>/dev/null | tr -d ' \n')" "$(cat /etc/version.build 2>/dev/null | tr -d ' \n')" "$(sed -n "s/^DISTRIB_ARCH='\{0,1\}\([^']*\)'\{0,1\}$/\1/p" /etc/openwrt_release 2>/dev/null)"; }
+_pkgdb_kernel() {   # <database file> -> its kernel package's version (opkg "Package:/Version:", apk "P:/V:")
+    awk '/^(P:|Package: )kernel$/ { k = 1; next } k && /^(V:|Version: )/ { sub(/^(V:|Version: )/, ""); print; exit } /^$/ { k = 0 }' "$1" 2>/dev/null
+}
+_pkgdb_bk_save() {   # -> 0 saved (with its firmware record)
+    local ns ts; ns=$(pkg_db_ns); ts=$(bk_ts)
+    bk_save "$ns" "$ts" "$(pkg_db_path)" || return 1
+    _pkgdb_fw_id > "$(bk_dir "$ns")/firmware.$ts"
+}
+_pkgdb_bk_fits() {   # <ts> -> 0 when it was taken on this firmware; else 1, printing where it's from ("firmware 4.9.1 build 1052")
+    local d f b k1 k2; d=$(bk_dir "$(pkg_db_ns)")
+    if [ -s "$d/firmware.$1" ]; then
+        f=$(cat "$d/firmware.$1"); [ "$f" = "$(_pkgdb_fw_id)" ] && return 0
+        printf '%s' "$f" | awk -F'|' '{ printf "firmware %s%s", ($1 == "" ? "?" : $1), ($2 != "" ? " build " $2 : "") }'; return 1
+    fi
+    b="$d/$(basename "$(pkg_db_path)").$1"; k1=$(_pkgdb_kernel "$b"); k2=$(_pkgdb_kernel "$(pkg_db_path)")
+    if [ -z "$k1" ] || [ -z "$k2" ] || [ "$k1" = "$k2" ]; then return 0; fi
+    printf 'another firmware, kernel %s' "$(printf '%s' "$k1" | cut -c1-18)"; return 1
+}
 pkg_db_restore() {
     local _db _ns _base; _db="$(pkg_db_path)"; _ns="$(pkg_db_ns)"; _base="$(basename "$_db")"
     local list; list=$(bk_list "$_ns" "$_base")
     if [ -z "$list" ]; then printf "\n"; print_info "No database backups saved yet"; press_any_key; return; fi
     clear
     print_centered_header "Restore Package Database"
-    printf " %-3s  %-18s  %s\n" "#" "Date / Time" "Size"
-    printf " ────────────────────────────────────────────\n"
+    printf " %-3s  %-18s  %-7s %s\n" "#" "Date / Time" "Size" "Firmware"
+    printf " ────────────────────────────────────────────────────────────────────\n"
     local map="/tmp/pkg_bk_map.$$"; : > "$map"
-    local i=1 ts
+    local i=1 ts fw
     for ts in $list; do
-        printf " %-3s  %-18s  %sK\n" "$i." "$(bk_date "$ts")" "$(bk_size_kb "$_ns" "$ts")"
+        if fw=$(_pkgdb_bk_fits "$ts"); then fw="${GREEN}THIS FIRMWARE${RESET}"; else fw="${YELLOW}OTHER${RESET} ($fw)"; fi
+        printf " %-3s  %-18s  %-7s %b\n" "$i." "$(bk_date "$ts")" "$(bk_size_kb "$_ns" "$ts")K" "$fw"
         printf "%s|%s\n" "$i" "$ts" >> "$map"; i=$((i+1))
     done
-    printf " ────────────────────────────────────────────\n"
+    printf " ────────────────────────────────────────────────────────────────────\n"
     printf " [#] To Restore   [0] Cancel\n"
     printf "\n Choose [%s/0]: " "$(picker_range $((i-1)))"
     read -r c; printf "\n"
     if [ -z "$c" ] || [ "$c" = "0" ]; then rm -f "$map"; return; fi
     local ts_sel; ts_sel=$(grep "^$c|" "$map" | cut -d'|' -f2); rm -f "$map"
     if [ -z "$ts_sel" ]; then print_error "Invalid selection"; sleep 1; return; fi
+    _pkgdb_bk_refuse "$ts_sel" && { press_any_key; return; }
     print_warning "This overwrites the current installed database with the backup from $(bk_date "$ts_sel")."
     printf "Restore this backup? [y/N]: "; read -r yn; printf "\n"
     case "$yn" in y|Y) ;; *) print_info "Restore cancelled"; press_any_key; return ;; esac
@@ -16935,8 +19317,14 @@ pkg_db_restore() {
     press_any_key
 }
 # Put one database backup back, then check opkg parses it (the menu's Restore and the Admin Panel page's)
+_pkgdb_bk_refuse() {   # <ts> -> 0 (and says why) when that backup is from another firmware
+    local w; w=$(_pkgdb_bk_fits "$1") && return 1
+    print_error "That backup is from $w - it lists that firmware's packages, so it\ncan't be restored on this one"
+    return 0
+}
 pkg_db_restore_ts() {   # <ts>
     local _db _ns ts_sel="$1"; _db="$(pkg_db_path)"; _ns="$(pkg_db_ns)"
+    _pkgdb_bk_refuse "$ts_sel" && return 1
     if bk_restore "$_ns" "$ts_sel" "$_db"; then
         spin_run "Verifying the package index" pkg_update
         if tail -n 80 "$SPIN_LOG" 2>/dev/null | pkg_parse_sig; then
@@ -17049,7 +19437,7 @@ pkg_backup_restore() {
         case "$b" in
             1) printf "\n"
                if [ ! -f "$_db" ]; then print_error "No installed database found at $_db"
-               elif bk_save "$_ns" "$(bk_ts)" "$_db"; then print_success "Backup saved"
+               elif _pkgdb_bk_save; then print_success "Backup saved"
                else print_error "Could not save a backup"; fi
                press_any_key ;;
             2) pkg_db_restore ;;
@@ -17152,7 +19540,8 @@ _pkg_db_repair_flow() {
 # apk's own `apk fix`, then OFFER the factory /rom copy as a lossy last resort (the user judges whether
 # the DB is still misbehaving). Shared by "Repair now" and "Repair the Installed Database".
 _pkg_db_repair_apk() {
-    spin_run "Repairing the package database (apk fix)" apk fix
+    pkg_wait_ui || return 1
+    spin_run "Repairing the package database (apk fix)" apk --wait 30 fix
     rm -f "$SPIN_LOG" 2>/dev/null
     print_success "Ran apk fix"
     [ -f "$(pkg_db_rom)" ] || return 0
@@ -17186,7 +19575,8 @@ _pr_recheck() {
 }
 
 pkg_repair_now() {   # offered only when STATUS shows a problem (healthy -> the slot is "Check for Package System Issues")
-    printf "\n"
+    # the blank under the menu answer; a page job has no answer above it - after the wait line it was a gap (2026-12-08)
+    [ -n "${GLU_JOB:-}" ] || printf "\n"
     spin_run "Rebuilding the package index cache" pkg_cache_rebuild
     if ! tail -n 80 "$SPIN_LOG" 2>/dev/null | pkg_parse_sig; then
         rm -f "$SPIN_LOG" 2>/dev/null
@@ -17210,7 +19600,8 @@ pkg_repair_now() {   # offered only when STATUS shows a problem (healthy -> the 
 }
 
 pkg_cache_rebuild_action() {
-    printf "\n"
+    # the blank under the menu answer; a page job has no answer above it - after the wait line it was a gap (2026-12-08)
+    [ -n "${GLU_JOB:-}" ] || printf "\n"
     spin_run "Rebuilding the package index cache" pkg_cache_rebuild
     if tail -n 80 "$SPIN_LOG" 2>/dev/null | pkg_parse_sig; then
         print_warning "The index was refreshed but opkg still reports parse errors - the installed database\nmay be corrupted (try 'Repair the installed database')"
@@ -17222,7 +19613,8 @@ pkg_cache_rebuild_action() {
 }
 
 pkg_db_repair_action() {
-    printf "\n"
+    # the blank under the menu answer; a page job has no answer above it - after the wait line it was a gap (2026-12-08)
+    [ -n "${GLU_JOB:-}" ] || printf "\n"
     if [ "$(pkg_mgr)" = apk ]; then
         _pkg_db_repair_apk
         press_any_key; return
@@ -17264,17 +19656,26 @@ guessed; offline it falls back to a structural check of the database.
 
 Actions
 ───────
+{cli}
   • Item 1 follows the status. When everything reads HEALTHY it is Check for
     Package System Issues - a fresh check that reports what it found. When
     something is CORRUPT or EMPTY it becomes Repair Now - rebuilds the cache first
     (non-destructive); if the database is still unparseable it asks before
     repairing it (backup first).
-  • Rebuild the Package Index Cache - forces a fresh download of the feed lists.
-  • Repair the Installed Database - backs up, then applies a safe end-of-file
-    repair. Deeper damage is left for a backup restore rather than risking the
-    file.
+{/cli}
+{web}
+  • The circular arrow at the Status card's top right checks again and reports
+    what it found. When something reads CORRUPT or EMPTY, Repair Now fixes it.
+{/web}
+  • Rebuild the Package Index Cache - forces a fresh download of the feed lists
+    (non-destructive).
+  • Repair the Installed Database - asks first, backs up, then applies a safe
+    end-of-file repair. Deeper damage is left for a backup restore rather than
+    risking the file.
   • Backup & Restore the Database - save, restore or delete timestamped copies of
-    the installed database, kept under /etc/glinet_utils/backups.
+    the installed database, kept under /etc/glinet_utils/backups. A backup fits
+    only the firmware it was taken on (it lists that firmware's packages): after
+    a firmware update an older one shows as OTHER and can't be restored.
 
 Note: apk-based firmware keeps its own database; there the repair uses apk's own
 update and fix.
@@ -17282,7 +19683,10 @@ HELPEOF
 }
 
 repair_package_system() {
-    clear; print_centered_header "Package System Repair"; pkg_repair_measure
+    clear; print_centered_header "Package System Repair"
+    # never repair the database while another install writes to it: wait it out first (named), or come back later
+    pkg_wait_ui || { press_any_key; return 0; }
+    pkg_repair_measure
     while true; do
         clear
         print_centered_header "Package System Repair"
@@ -17353,10 +19757,52 @@ _fw_model() {
     [ -n "$m" ] || m=$(cat /proc/gl-hw-info/model 2>/dev/null)
     printf '%s' "$m" | tr 'A-Z' 'a-z' | tr -d ' \n'
 }
+# A GL model's common name ("Brume 3" for mt5000) from what GL itself keeps up to date - no table of ours: the
+# firmware's /etc/gl-model-names.json (shipped since 4.10), else GL's product list (the one Firmware Update reads,
+# every router model incl. old ones: "GL-MT5000 Brume 3"), fetched once into ${FW_TMP:-/tmp/.glfw}. Empty when neither knows it.
+gl_model_name() {   # [model code] - default: this router's
+    local m="${1:-$(_fw_model)}" n="" f="${GL_MODEL_NAMES:-/etc/gl-model-names.json}"
+    [ -n "$m" ] || return 0
+    [ -f "$f" ] && n=$(jsonfilter -i "$f" -e "@[\"$m\"]" 2>/dev/null)
+    if [ -z "$n" ]; then
+        f="${FW_TMP:-/tmp/.glfw}/products.json"
+        [ -s "$f" ] || _gl_products_fetch || return 0
+        n=$(jsonfilter -i "$f" -e "@.info[@.code=\"$m\"].name" 2>/dev/null | head -n 1)
+        case "$n" in GL-*" "*) n=${n#* } ;; esac
+    fi
+    printf '%s' "$n"
+}
+# GL's product list, once per session: a quick answer or none (6 s at most - a screen waits on it), and a list that
+# couldn't be fetched isn't asked for again this session (a leaderboard asks once per model)
+_gl_products_fetch() {
+    [ -s "${FW_TMP:-/tmp/.glfw}/products.json" ] && return 0
+    [ -f "${FW_TMP:-/tmp/.glfw}/products.none" ] && return 1
+    mkdir -p "${FW_TMP:-/tmp/.glfw}"
+    local FW_FETCH_MAX=6 FW_FETCH_CONNECT=3
+    _fw_fetch "$FW_API/products?modelType=ROUTER" "${FW_TMP:-/tmp/.glfw}/products.json" && return 0
+    : > "${FW_TMP:-/tmp/.glfw}/products.none"; return 1
+}
+# Does naming this router's model need GL's product list (firmware older than 4.10 has no name file)? - a screen
+# shows a spinner while it's fetched
+gl_model_name_needs_net() {
+    local m; m=$(_fw_model); [ -n "$m" ] || return 1
+    [ -f "${GL_MODEL_NAMES:-/etc/gl-model-names.json}" ] && [ -n "$(jsonfilter -i "${GL_MODEL_NAMES:-/etc/gl-model-names.json}" -e "@[\"$m\"]" 2>/dev/null)" ] && return 1
+    [ -s "${FW_TMP:-/tmp/.glfw}/products.json" ] || [ -f "${FW_TMP:-/tmp/.glfw}/products.none" ] && return 1
+    return 0
+}
+# The model as GL's own pages name it, with its common name in brackets (the status-row detail standard):
+# "GL-MT3000 (Beryl AX)"; just "GL-MT3000" when no name is known. The code is the router's own (GL's default hostname
+# is the same GL-<MODEL>), not the hostname, which anyone can change
+gl_model_label() {   # [model code]
+    local m="${1:-$(_fw_model)}" n
+    [ -n "$m" ] || return 0
+    n=$(gl_model_name "$m")
+    printf 'GL-%s%s' "$(printf '%s' "$m" | tr 'a-z' 'A-Z')" "${n:+ ($n)}"
+}
 _fw_fetch() {   # <url> <out> - 0 only when a non-empty file arrived
     rm -f "$2"
-    if command -v curl >/dev/null 2>&1; then curl -s -f -L -m 20 --connect-timeout 8 "$1" -o "$2" 2>/dev/null
-    else wget -q -T 20 -O "$2" "$1" 2>/dev/null; fi
+    if command -v curl >/dev/null 2>&1; then curl -s -f -L -m "${FW_FETCH_MAX:-20}" --connect-timeout "${FW_FETCH_CONNECT:-8}" "$1" -o "$2" 2>/dev/null
+    else wget -q -T "${FW_FETCH_MAX:-20}" -O "$2" "$1" 2>/dev/null; fi
     [ -s "$2" ]
 }
 # The installed build, from GL's version files: glversion "4.9.1" / "4.9.1-op25", version.type
@@ -17395,15 +19841,15 @@ _fw_tag() {   # <file name> <version>
     printf '%s' "$t"
 }
 
-# Fetch the catalogue into $FW_TMP/cat, one build per line, channels in menu order, newest first:
+# Fetch the catalogue into ${FW_TMP:-/tmp/.glfw}/cat, one build per line, channels in menu order, newest first:
 #   channel|label|name|link|sha256|size|epoch|build|date|version|stage|src
 # Returns 0 when GL's server answered (even with no builds for this model), 1 when unreachable.
 _fw_catalog() {
     local m src j n i V S D N L H Z k nm ln sh sz chan tag ep bd lbl got=1
-    m=$(_fw_model); mkdir -p "$FW_TMP"; : > "$FW_TMP/cat"; : > "$FW_TMP/cat.raw"
+    m=$(_fw_model); mkdir -p "${FW_TMP:-/tmp/.glfw}"; : > "${FW_TMP:-/tmp/.glfw}/cat"; : > "${FW_TMP:-/tmp/.glfw}/cat.raw"
     [ -n "$m" ] || return 1
     for src in "$m" "$m-open"; do
-        j="$FW_TMP/$src.json"
+        j="${FW_TMP:-/tmp/.glfw}/$src.json"
         _fw_fetch "$FW_API/model/info?model=$src" "$j" || continue
         got=0
         n=$(jsonfilter -i "$j" -e '@.info[*].version' 2>/dev/null | grep -c .)
@@ -17432,12 +19878,11 @@ _fw_catalog() {
             case "$sz" in ''|*[!0-9]*) sz=0 ;; esac
             # annotate (channel order + inverted epoch) so a plain sort gives menu order, newest first
             printf '%s%010d %s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' "$(_fw_chan_ord "$chan")" $((9999999999 - ${ep:-0})) \
-                "$chan" "$lbl" "$nm" "$ln" "$sh" "$sz" "${ep:-0}" "${bd:-0}" "${D%% *}" "$V" "$S" "$src" >> "$FW_TMP/cat.raw"
+                "$chan" "$lbl" "$nm" "$ln" "$sh" "$sz" "${ep:-0}" "${bd:-0}" "${D%% *}" "$V" "$S" "$src" >> "${FW_TMP:-/tmp/.glfw}/cat.raw"
         done
     done
-    sort "$FW_TMP/cat.raw" | sed 's/^[0-9]* //' > "$FW_TMP/cat"
-    _fw_fetch "$FW_API/products?modelType=ROUTER" "$FW_TMP/products.json" \
-        && FW_NAME=$(jsonfilter -i "$FW_TMP/products.json" -e "@.info[@.code=\"$m\"].name" 2>/dev/null | head -1)
+    sort "${FW_TMP:-/tmp/.glfw}/cat.raw" | sed 's/^[0-9]* //' > "${FW_TMP:-/tmp/.glfw}/cat"
+    _fw_fetch "$FW_API/products?modelType=ROUTER" "${FW_TMP:-/tmp/.glfw}/products.json"   # the Model row's name (gl_model_label)
     return $got
 }
 _fw_field() { printf '%s' "$1" | cut -d'|' -f"$2"; }   # <row> <n>
@@ -17477,21 +19922,21 @@ _fw_direction() { printf '0|%s\n' "$1" | _fw_table_rows | cut -d'|' -f7; }   # <
 # UNKNOWN is for a catalogue that couldn't be read at all.
 _fw_update_state() {
     FW_UPD=UNKNOWN; FW_UPD_ROW=""
-    [ -s "$FW_TMP/cat" ] || return 0
-    FW_UPD_ROW=$(awk -F'|' -v c="$FW_CUR_CHAN" '$1==c{print; exit}' "$FW_TMP/cat")
+    [ -s "${FW_TMP:-/tmp/.glfw}/cat" ] || return 0
+    FW_UPD_ROW=$(awk -F'|' -v c="$FW_CUR_CHAN" '$1==c{print; exit}' "${FW_TMP:-/tmp/.glfw}/cat")
     [ -n "$FW_UPD_ROW" ] || { FW_UPD=NONE; return 0; }
     [ "$(_fw_direction "$FW_UPD_ROW")" = UPGRADE ] && FW_UPD=AVAILABLE || FW_UPD=UPTODATE
 }
 # When GL.iNet's catalogue was read: the Update status is as of then (the page keeps it up to an hour; Check for
 # Updates reads it again) - so it says so, instead of an UP TO DATE that could be an hour old
-_fw_checked() { [ -s "$FW_TMP/cat" ] && date -r "$FW_TMP/cat" '+%Y-%m-%d %H:%M %Z' 2>/dev/null; }
+_fw_checked() { [ -s "${FW_TMP:-/tmp/.glfw}/cat" ] && date -r "${FW_TMP:-/tmp/.glfw}/cat" '+%Y-%m-%d %H:%M %Z' 2>/dev/null; }
 # a stored "YYYY-MM-DD HH:MM" with the router's timezone OF THAT DATE (DST-aware), e.g. 2026-10-14 16:09 EDT
 _fw_ts_tz() { date -d "$1" '+%Y-%m-%d %H:%M %Z' 2>/dev/null || printf '%s' "$1"; }
 _fw_build_plain() { printf '%s' "$1" | sed 's/ (/ /; s/)$//'; }   # "4.9.1 (release2)" -> "4.9.1 release2" (no bracket in a bracket)
 # The Firmware Update STATUS rows, once - the menu and the page draw these: Label|VALUE|tone|note|level (1 = a sub-row)
 _fw_status_rows() {   # <items not persisted> <latest history state file or "">
     local ck t
-    echo "Model|${FW_NAME:-$(_fw_model | tr 'a-z' 'A-Z')}|fact||0"
+    echo "Model|$(gl_model_label </dev/null)|fact||0"
     echo "Channel|$FW_CUR_CHAN|$(ws_lc "$FW_CUR_CHAN")||0"
     echo "Version|$FW_CUR_LABEL|fact||1"
     case "$FW_UPD" in
@@ -17513,10 +19958,13 @@ _fw_status_rows() {   # <items not persisted> <latest history state file or "">
 # remove. <items not persisted> <tools ok 1/0> <cli|web> - the menu names its item, the page its tab
 _fw_status_notices() {
     [ "$2" = 1 ] || { printf '%s\n' "warning|Firmware Update can't run here: this firmware lacks the tools to flash safely\n(sysupgrade, sha256sum, jsonfilter)"; return 0; }
+    _fw_ab_platform && printf 'warning|%s\n' "$(_fw_ab_notice)"
     _agh_persist_notice; printf '\n'
     [ "${1:-0}" -gt 0 ] || return 0
-    if [ "$3" = web ]; then printf '%s\n' "warning|Not Persisted is $1 ITEM$([ "$1" = 1 ] || echo S): a firmware update will remove them - keep them on the Packages\ntab, or leave Persist ticked when installing a build"
-    else printf '%s\n' "warning|Not Persisted is $1 ITEM$([ "$1" = 1 ] || echo S): a firmware update will remove them -\nManage Persistence (option 3) keeps them"; fi
+    local it=them; [ "$1" = 1 ] && it=it    # one item: "it"
+    local th="they're"; [ "$1" = 1 ] && th="it's"
+    if [ "$3" = web ]; then printf '%s\n' "warning|Not Persisted is $1 ITEM$([ "$1" = 1 ] || echo S): a firmware update removes $it unless $th kept on the\nPackages tab or Persist stays ticked when installing a build"
+    else printf '%s\n' "warning|Not Persisted is $1 ITEM$([ "$1" = 1 ] || echo S): a firmware update removes $it unless\nManage Persistence (option 3) keeps $it"; fi
 }
 
 # What a firmware update would NOT keep, measured against the router's own keep list (`sysupgrade -l`).
@@ -17547,20 +19995,20 @@ _fw_pkg_files() {   # <pkg> -> the package's installed files, one absolute path 
 }
 _fw_risk_label() {   # short labels - they sit in the 15-wide key column of STATUS and the flash screen
     case "$1" in toolkit) echo Toolkit ;; ttyd) echo "Web Terminal" ;; fan) echo "Fan Control" ;; switch) echo Switch ;;
-        limits) echo Limits ;; ost) echo OpenSpeedTest ;; agh) echo AdGuardHome ;; sshkeys) echo "SSH Keys" ;;
-        backups) echo Backups ;; *) echo "$1" ;; esac
+        limits) echo Limits ;; ost) echo OpenSpeedTest ;; agh) echo AdGuardHome ;; sshkeys) echo "SSH Keys" ;; sshkey) echo "Remote SSH Key" ;;
+        backups) echo Backups ;; health) echo "Router Health" ;; aps) echo "AP Support" ;; *) echo "$1" ;; esac
 }
 _fw_risk_detail() {   # <key> <detail> - the detail reworded where the short label needs it
     case "$1" in switch) echo "position indicator (Web-UI tweak)" ;; limits) echo "bandwidth on $2" ;; *) echo "$2" ;; esac
 }
 _fw_at_risk() {
-    local mode="${1:-keep}" kl="$FW_TMP/keep" p laz key per det
-    mkdir -p "$FW_TMP"; sysupgrade -l > "$kl" 2>/dev/null; : > "$FW_TMP/risk.keys"
+    local mode="${1:-keep}" kl="${FW_TMP:-/tmp/.glfw}/keep" p laz key per det
+    mkdir -p "${FW_TMP:-/tmp/.glfw}"; _keep_files > "$kl"; : > "${FW_TMP:-/tmp/.glfw}/risk.keys"
     _kept() { [ "$mode" = keep ] && grep -qxF "$1" "$kl" 2>/dev/null; }
     [ "$mode" = wipe ] && printf 'Settings|Wi-Fi, admin password, network, VPNs - every setting\n'
     # features and settings - the same rows the Package & Persistence Manager shows (keys recorded so
     # the manager, opened from here, stages exactly these)
-    _pm_feat_rows "$kl" > "$FW_TMP/feat"
+    _pm_feat_rows "$kl" > "${FW_TMP:-/tmp/.glfw}/feat"
     while IFS='|' read -r key _ per _ det; do
         [ -n "$key" ] || continue
         if [ "$mode" = keep ]; then
@@ -17568,33 +20016,33 @@ _fw_at_risk() {
             # an updated AdGuardHome only matters when GL's build can't read its config (probability x impact)
             [ "$key" = agh ] && ! _agh_fw_risk 2>/dev/null && continue
         fi
-        echo "$key" >> "$FW_TMP/risk.keys"
+        echo "$key" >> "${FW_TMP:-/tmp/.glfw}/risk.keys"
         printf '%s|%s\n' "$(_fw_risk_label "$key")" "$(_fw_risk_detail "$key" "$det")"
-    done < "$FW_TMP/feat"
+    done < "${FW_TMP:-/tmp/.glfw}/feat"
     laz=$(cat "$(_lazlist)" 2>/dev/null)
-    _fw_toolkit_pkgs > "$FW_TMP/pk.tk"
-    { _fw_installed_pkgs | sed 's/^stress-ng$/stress/' | sort -u | grep -xF -f "$FW_TMP/pk.tk"; } | while read -r p; do [ -n "$p" ] || continue
+    _fw_toolkit_pkgs > "${FW_TMP:-/tmp/.glfw}/pk.tk"
+    { _fw_installed_pkgs | sed 's/^stress-ng$/stress/' | sort -u | grep -xF -f "${FW_TMP:-/tmp/.glfw}/pk.tk"; } | while read -r p; do [ -n "$p" ] || continue
         [ "$p" = stress ] && ! _stress_installed && continue   # the Package Manager's test for stress, so the two agree
         # persisted = on the re-install list AND both the list and the service that re-installs it are kept
         if [ "$mode" = keep ] && printf '%s\n' "$laz" | grep -qxF "$p" && _kept "$(_lazlist)" && _kept "$GLPERSIST_INIT"; then continue; fi
         # ...or kept as files, the Package Manager's other way (its executable is on the keep list)
         if [ "$mode" = keep ] && _fw_pkg_files "$p" | grep -E '^/(usr/)?s?bin/' | grep -qxF -f "$kl" 2>/dev/null; then continue; fi
-        printf '%s\n' "$p"; done > "$FW_TMP/pk.lost"
+        printf '%s\n' "$p"; done > "${FW_TMP:-/tmp/.glfw}/pk.lost"
     # catalogue entries that aren't packages (the Ookla / GitHub speed test binaries): lost unless kept as files.
     # A re-install row counts as kept when it's on the (kept) re-install list - even if only its program file is
     # there (an older version restored files, so the package manager may not know it; found on .8.1 2026-09-29)
     _pm_utility_db | while IFS='|' read -r p b t _; do
-        grep -qxF "$p" "$FW_TMP/pk.lost" && continue
+        grep -qxF "$p" "${FW_TMP:-/tmp/.glfw}/pk.lost" && continue
         [ "$t" = R ] && [ "$mode" = keep ] && printf '%s\n' "$laz" | grep -qxF "$p" && _kept "$(_lazlist)" && _kept "$GLPERSIST_INIT" && continue
-        [ -f "${FW_ROOTFS:-}$b" ] && [ ! -e "${FW_ROOTFS:-}/rom$b" ] || continue
+        _pm_has_bin "${FW_ROOTFS:-}$b" && [ ! -e "${FW_ROOTFS:-}/rom$b" ] || continue
         pkg_is_installed "$p" && continue                           # a package - judged above
         [ "$mode" = keep ] && _kept "$b" && continue
-        printf '%s\n' "$p"; done >> "$FW_TMP/pk.lost"
+        printf '%s\n' "$p"; done >> "${FW_TMP:-/tmp/.glfw}/pk.lost"
     # the full list, inline (the toolkit's list is short - at most the Package Manager's 15)
-    [ -s "$FW_TMP/pk.lost" ] && printf 'Packages|%s\n' "$(awk '{printf "%s%s", (NR>1 ? ", " : ""), $0}' "$FW_TMP/pk.lost")"
+    [ -s "${FW_TMP:-/tmp/.glfw}/pk.lost" ] && printf 'Packages|%s\n' "$(awk '{printf "%s%s", (NR>1 ? ", " : ""), $0}' "${FW_TMP:-/tmp/.glfw}/pk.lost")"
     return 0
 }
-_fw_risk_scan() { _fw_at_risk "${1:-keep}" > "$FW_TMP/risk.${1:-keep}" 2>/dev/null; }   # spin_run-able
+_fw_risk_scan() { _fw_at_risk "${1:-keep}" > "${FW_TMP:-/tmp/.glfw}/risk.${1:-keep}" 2>/dev/null; }   # spin_run-able
 _fw_risk_rows() {   # <risk-file> - indented white key, blue value (the indent cascade); long values wrap
     local k v                                  # under the value column (col 20), never mid-word
     while IFS='|' read -r k v; do
@@ -17605,7 +20053,7 @@ _fw_risk_rows() {   # <risk-file> - indented white key, blue value (the indent c
 
 # ---- flashing steps: each returns a real result, callers never assume success ----
 _fw_download() {   # <link> <size> - progress line, then the gear line stays (spin_run convention)
-    local link="$1" want="$2" pid got pct c spin='-\|/' mb
+    local link="$1" want="$2" pid got pct c spin='-\|/' mb last=""
     rm -f "$FW_IMG"
     if command -v curl >/dev/null 2>&1; then curl -s -f -L --connect-timeout 10 -m 1800 "$link" -o "$FW_IMG" 2>/dev/null &
     else wget -q -T 30 -O "$FW_IMG" "$link" 2>/dev/null & fi
@@ -17613,8 +20061,12 @@ _fw_download() {   # <link> <size> - progress line, then the gear line stays (sp
     while kill -0 "$pid" 2>/dev/null; do
         got=$(ls -l "$FW_IMG" 2>/dev/null | awk '{print $5}'); : "${got:=0}"
         pct=0; [ "$want" -gt 0 ] && pct=$(( got / (want / 100 + 1) )); [ "$pct" -gt 100 ] && pct=100
-        c=${spin%"${spin#?}"}; spin=${spin#?}$c
-        printf "\r${BOLD}${CYAN}${_S_ACT}${RESET}${CYAN}Downloading the firmware${RESET} %s%% of %s MB %s " "$pct" "$mb" "$c"
+        if [ -n "${GLU_JOB:-}" ]; then   # a page job: only as the percentage changes (see spin_run)
+            [ "$pct" != "${last:-}" ] && printf "\r${BOLD}${CYAN}${_S_ACT}${RESET}${CYAN}Downloading the firmware${RESET} %s%% of %s MB\033[K" "$pct" "$mb"; last=$pct
+        else
+            c=${spin%"${spin#?}"}; spin=${spin#?}$c
+            printf "\r${BOLD}${CYAN}${_S_ACT}${RESET}${CYAN}Downloading the firmware${RESET} %s%% of %s MB %s " "$pct" "$mb" "$c"
+        fi
         usleep 200000 2>/dev/null || sleep 1
     done
     wait "$pid"; FW_DL_RC=$?
@@ -17634,6 +20086,43 @@ _fw_image_test() {   # <keep|wipe> - OpenWrt's own check: right board, and (when
     rm -f /tmp/sysupgrade.meta; fwtool -q -i /tmp/sysupgrade.meta "$FW_IMG" >/dev/null 2>&1
     if [ "$1" = wipe ]; then sysupgrade -T -n "$FW_IMG"; else sysupgrade -T "$FW_IMG"; fi
 }
+# EXPERIMENTAL (Vincent 2026-11-20): a router on GL's A/B updater (Mudi 7: Quectel's abfota_update) flashes the way GL's
+# own Upgrade page does - read from the firmware itself (2026-11-19), never run on a unit: the image goes to
+# /cache/ufs/update.zip (persistent storage - the updater runs from there, for minutes), GL's readiness test
+# (`abfota_update start-fota -T`: the package is there, unzips, has its updater) gates it, then GL's modem-network
+# step and `abfota_update start-fota [-k]` (-k = keep: what /lib/upgrade/keep.d lists - _ab_keep_sync mirrors the
+# toolkit's keep list there; without -k everything is wiped). The updater writes the inactive slot, switches to it and
+# reboots by itself. AB_UFS / AB_FOTA / AB_FOTAINFO / AB_MODEM_NET = e2e.
+_fw_ab_ufs() { printf '%s' "${AB_UFS:-/cache/ufs}"; }
+_fw_ab_tools() { command -v "${AB_FOTA:-abfota_update}" >/dev/null 2>&1 && command -v "${AB_FOTAINFO:-fotainfo}" >/dev/null 2>&1; }
+_fw_ab_space_kb() { df -k "$(_fw_ab_ufs)" 2>/dev/null | awk 'NR > 1 { a = $(NF-2) } END { print a + 0 }'; }
+_fw_ab_test() {   # GL's own readiness test of /cache/ufs/update.zip
+    "${AB_FOTAINFO:-fotainfo}" -p update.zip >/dev/null 2>&1 || return 1
+    "${AB_FOTA:-abfota_update}" start-fota -T
+}
+# GL's flash sequence as one detached command (the updater reboots the router when it succeeds): <keep|wipe> -> the
+# arguments for `sh -c "$(_fw_ab_cmd)" sh ...` - a plain command, so setsid can start it in its own session
+_fw_ab_cmd() { printf '%s' '[ -f "$1" ] && sh "$1" >/dev/null 2>&1; "$2" -p update.zip >/dev/null 2>&1; [ "$4" = keep ] && exec "$3" start-fota -k; exec "$3" start-fota'; }
+# The slot the router runs from (a | b; empty when unreadable) - the updater writes the other slot and switches to it,
+# so a changed slot is the proof a flash took (a reinstall keeps the version). GL's own getters, read-only: a tester's
+# unit printed "_b" (abctl --boot_slot) and "activepart:1" (fotainfo --get-activepart). AB_ABCTL = e2e.
+_fw_ab_slot() {
+    local s
+    s=$("${AB_ABCTL:-abctl}" --boot_slot 2>/dev/null | sed -n 's/^_\{0,1\}\([ab]\)[[:space:]]*$/\1/p' | head -1)
+    [ -n "$s" ] || case "$("${AB_FOTAINFO:-fotainfo}" --get-activepart 2>/dev/null | sed -n 's/^activepart:[[:space:]]*//p' | head -1)" in
+        0) s=a ;; 1) s=b ;; esac
+    printf '%s' "$s"
+}
+# The updater's own state and the end of its log, for the attempt's log when a flash didn't take (the log survives a
+# failed run - only a later successful update clears it). Indented: View Update History shows it line by line.
+_fw_ab_log_tail() {
+    local f="${AB_FOTA_LOG:-/cache/fota/abfota_script.log}" s
+    s=$("${AB_FOTAINFO:-fotainfo}" --get-stat 2>/dev/null | head -1)
+    [ -s "$f" ] || [ -n "$s" ] || return 0
+    printf "  GL.iNet's A/B updater%s - the end of its log:\n" "${s:+ ($s)}"
+    tail -20 "$f" 2>/dev/null | sed 's/^/    /'
+}
+_fw_ab_notice() { printf '%s' "Experimental on this router: it updates through GL.iNet's A/B updater, which\nhasn't been tested with the toolkit yet"; }
 _fw_reset_parts() {   # files GL's metadata says this build must NOT keep (GL removes them before flashing)
     [ -s /tmp/sysupgrade.meta ] || return 0
     jsonfilter -i /tmp/sysupgrade.meta -e '@.upgrade_control.not_keep_config_part[*].path' 2>/dev/null
@@ -17684,7 +20173,7 @@ _fw_hist_init() {
 # The attempt's record joins the history: pruning and the keep-list entry happen here too (both change
 # what persists, so they wait for the measurement).
 _fw_record_commit() {
-    case "${FW_STATE:-}" in "$FW_TMP"/*) ;; *) return 0 ;; esac
+    case "${FW_STATE:-}" in "${FW_TMP:-/tmp/.glfw}"/*) ;; *) return 0 ;; esac
     _fw_hist_init
     mv "$FW_STATE" "$FW_HIST/" 2>/dev/null && FW_STATE="$FW_HIST/${FW_STATE##*/}"
     mv "$FW_LOG" "$FW_HIST/" 2>/dev/null && FW_LOG="$FW_HIST/${FW_LOG##*/}"
@@ -17697,7 +20186,7 @@ _fw_begin() {   # <row> <keep|wipe> <risk-file>
     # The record starts in the flow's RAM work dir and joins the history (which IS kept) only after
     # "Measuring what persists" (_fw_record_commit): writing kept files first would change what persists
     # between the background measurement and the flash flow, forcing a second 20 s+ measurement.
-    mkdir -p "$FW_TMP"; FW_STATE="$FW_TMP/$ts.state"; FW_LOG="$FW_TMP/$ts.log"; : > "$FW_STATE"; : > "$FW_LOG"
+    mkdir -p "${FW_TMP:-/tmp/.glfw}"; FW_STATE="${FW_TMP:-/tmp/.glfw}/$ts.state"; FW_LOG="${FW_TMP:-/tmp/.glfw}/$ts.log"; : > "$FW_STATE"; : > "$FW_LOG"
     for t in fan ttyd switch; do glwebui_is_on "$t" 2>/dev/null && glpersist_is_on "$t" 2>/dev/null && tw="${tw:+$tw }$t"; done
     laz=$(cat "$(_lazlist)" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//')
     n=$(grep -c . /etc/dropbear/authorized_keys 2>/dev/null); : "${n:=0}"
@@ -17717,10 +20206,10 @@ _fw_begin() {   # <row> <keep|wipe> <risk-file>
         # can survive while a library it needs doesn't (e.g. across an opkg <-> apk firmware change)
         printf 'kept_bins=%s\n' "$( [ "$2" = keep ] && _pm_utility_db | while IFS='|' read -r n b t _; do
             # a link isn't a kept program (apk's alternatives: /usr/bin/diff -> /usr/libexec/diff-gnu, found on .3.1)
-            [ "$t" = B ] && [ -f "$b" ] && [ ! -L "$b" ] && grep -qxF "$b" "$FW_TMP/keep" 2>/dev/null && printf '%s:%s ' "$n" "$b"; done | sed 's/ *$//')"
+            [ "$t" = B ] && [ -f "$b" ] && [ ! -L "$b" ] && grep -qxF "$b" "${FW_TMP:-/tmp/.glfw}/keep" 2>/dev/null && printf '%s:%s ' "$n" "$b"; done | sed 's/ *$//')"
     } >> "$FW_STATE"
     while IFS='|' read -r k v; do [ -n "$k" ] && [ "$k" != Packages ] && printf 'lost=%s: %s\n' "$k" "$v" >> "$FW_STATE"; done < "$3"
-    [ "$2" = keep ] && printf 'lost_pkgs=%s\n' "$(cat "$FW_TMP/pk.lost" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//')" >> "$FW_STATE"
+    [ "$2" = keep ] && printf 'lost_pkgs=%s\n' "$(cat "${FW_TMP:-/tmp/.glfw}/pk.lost" 2>/dev/null | tr '\n' ' ' | sed 's/ *$//')" >> "$FW_STATE"
     _fw_log "Firmware update - $(_fw_now)"
     _fw_log "  From:      $(_fw_from_line)"
     _fw_log "  To:        $(_fw_to_line "$1")"
@@ -17789,7 +20278,7 @@ _fw_mem_free_kb() {
 # Package Manager or the flash flow needs it; they wait only for the rest. Session files, removed on exit.
 FW_ARCH_CACHE="/tmp/.glinet_fwarch.$$"
 _fw_keep_list() {   # <file> - what the flash would pack, from sysupgrade itself (foreground only: see above)
-    sysupgrade -l > "$1" 2>/dev/null
+    _keep_files > "$1"
 }
 _fw_keep_fp() {   # <list> - its fingerprint
     while IFS= read -r f; do [ -e "$f" ] && ls -ln "$f" 2>/dev/null; done < "$1" | md5sum | cut -c1-32
@@ -17902,8 +20391,8 @@ _fw_end() {   # <status> [note] - close the record for an attempt that didn't fl
 # $2 = show. Re-runnable: a PENDING result is checked again on the next start / Firmware Update visit.
 _fw_health() {   # <state-file> [show]
     local st="$1" show="${2:-}" log="${1%.state}.log" want chan mode age up iss=0 pen=0 okn=0 p n now t
-    local out="$FW_TMP/health.$$" busy=0 rpt=/dev/null
-    mkdir -p "$FW_TMP"; : > "$out"
+    local out="${FW_TMP:-/tmp/.glfw}/health.$$" busy=0 rpt=/dev/null
+    mkdir -p "${FW_TMP:-/tmp/.glfw}"; : > "$out"
     # glinet_persist's report counts only when it was written for THIS firmware (its ver line ends with it) -
     # a leftover from an earlier update would report that update's results
     grep -q "^ver|.*|$(glpersist_curver 2>/dev/null)\$" "${GLPERSIST_REPORT:-/nonexistent}" 2>/dev/null && rpt="$GLPERSIST_REPORT"
@@ -17917,9 +20406,23 @@ _fw_health() {   # <state-file> [show]
     [ "$age" -gt "$FW_PENDING_MAX" ] && { busy=0; up=99999; }
     _r() { printf '%s|%s\n' "$1" "$2" >> "$out"; case "$1" in OK) okn=$((okn+1)) ;; ISSUE) iss=$((iss+1)) ;; PENDING) pen=$((pen+1)) ;; esac; }
     _fw_cur
-    if [ "$FW_CUR_LABEL" = "$want" ]; then _r OK "Firmware: $want on the $chan channel"
-    else _r ISSUE "Firmware is still $FW_CUR_LABEL - the update to $want didn't complete"; fi
-    if [ "$mode" = keep ]; then
+    local took=1 sb sn=""; [ "$FW_CUR_LABEL" = "$want" ] || took=0
+    # GL's A/B updater writes the other slot and switches to it: the same slot means nothing was flashed, even when
+    # the version matches (a reinstall)
+    sb=$(_fw_st "$st" ab_slot); [ -n "$sb" ] && sn=$(_fw_ab_slot)
+    [ -n "$sn" ] && [ "$sn" = "$sb" ] && took=0
+    if [ "$took" = 1 ]; then _r OK "Firmware: $want on the $chan channel"
+        [ -n "$sn" ] && _r OK "A/B slot: $sn (was $sb)"
+    else
+        if [ "$FW_CUR_LABEL" = "$want" ]; then _r ISSUE "Firmware: the reinstall of $want didn't take"
+        else _r ISSUE "Firmware is still $FW_CUR_LABEL - the update to $want didn't take"; fi
+        [ -n "$sn" ] && [ "$sn" = "$sb" ] && _r ISSUE "A/B slot: still $sn - the updater didn't switch slots"
+        # GL's A/B updater (Mudi 7) keeps its own log across a failed run: its last error says why
+        t=$(grep 'ERROR\]' "${AB_FOTA_LOG:-/cache/fota/abfota_script.log}" 2>/dev/null | tail -1 | sed 's/^.*ERROR\] *//')
+        [ -n "$t" ] && _fw_ab_platform && _r ISSUE "GL.iNet's A/B updater reported: $t"
+    fi
+    # a flash that didn't take changed nothing: there's nothing to check came back (it never left)
+    if [ "$mode" = keep ] && [ "$took" = 1 ]; then
         n=$(grep -c . /etc/dropbear/authorized_keys 2>/dev/null); : "${n:=0}"; p=$(_fw_st "$st" keys); : "${p:=0}"
         if [ "$p" -gt 0 ]; then
             [ "$n" -ge "$p" ] && _r OK "SSH keys: $n" || _r ISSUE "SSH keys: $n of $p came back - add them again in Network and VPN Tools → SSH Key Management"
@@ -17984,7 +20487,7 @@ _fw_health() {   # <state-file> [show]
         p=$(_fw_st "$st" fan_static)
         if [ -n "$p" ]; then
             n=$(( (p * 255 + 50) / 100 ))
-            if [ "$(cat "${FAN_PWM:-/sys/class/thermal/cooling_device0/cur_state}" 2>/dev/null)" = "$n" ] && ! _proc_running gl_fan; then
+            if [ "$(cat "$(_fan_pwm)" 2>/dev/null)" = "$n" ] && ! _proc_running gl_fan; then
                 _r OK "Fan: held at $p%"
             elif [ "$up" -lt 180 ] || [ "$busy" = 1 ]; then _r PENDING "Fan: not at $p% yet"
             else _r ISSUE "Fan isn't held at $p% - set it again in System Tweaks → Device Fan Settings"; fi
@@ -17997,14 +20500,14 @@ _fw_health() {   # <state-file> [show]
             else _r ISSUE "Web-UI tweak not restored: $(_glpersist_label "$t") - re-enable it in System Tweaks"; fi
         done
     fi
-    sed -n 's/^lost=//p' "$st" | while IFS= read -r p; do printf 'REMOVED|%s\n' "$p"; done >> "$out"
+    [ "$took" = 1 ] && sed -n 's/^lost=//p' "$st" | while IFS= read -r p; do printf 'REMOVED|%s\n' "$p"; done >> "$out"
     # packages that might not survive: measured now - back (GL restores some of its own) or really gone
     local back="" gone=""
-    for p in $(_fw_st "$st" lost_pkgs); do if _pm_present "$p" || command -v "$p" >/dev/null 2>&1; then back="$back $p"; else gone="$gone $p"; fi; done
+    [ "$took" = 1 ] && for p in $(_fw_st "$st" lost_pkgs); do if _pm_present "$p" || command -v "$p" >/dev/null 2>&1; then back="$back $p"; else gone="$gone $p"; fi; done
     [ -n "$back" ] && _r OK "Came back after the update:$(printf '%s' "$back" | sed 's/^ //; s/ /, /g; s/^/ /')"
     [ -n "$gone" ] && printf 'REMOVED|Packages (%s): %s\n' "$(printf '%s' "$gone" | wc -w | tr -d ' ')" "$(printf '%s' "$gone" | sed 's/^ //; s/ /, /g')" >> "$out"
     if [ "$iss" -gt 0 ]; then now=issues; elif [ "$pen" -gt 0 ]; then now=pending; else now=ok; fi
-    if [ "$FW_CUR_LABEL" != "$want" ]; then
+    if [ "$took" = 0 ]; then
         now=failed
         # the flash never happened - free what the attempt left in RAM (image + keep archive, 100+ MB)
         [ -f /tmp/firmware.img ] && { rm -f /tmp/firmware.img /tmp/sysupgrade.tgz; _r ISSUE "The flash never started - removed its unused image and keep archive from memory"; }
@@ -18012,15 +20515,17 @@ _fw_health() {   # <state-file> [show]
     _fw_st_set "$st" status "$now"
     { printf 'After the update - checked %s (router up %s min)\n' "$(_fw_now)" "$(( $(_fw_uptime) / 60 ))"
       while IFS='|' read -r k v; do printf '  [%s] %s\n' "$k" "$v"; done < "$out" | _fw_wrap 88 4
+      [ "$now" = failed ] && _fw_ab_platform && _fw_ab_log_tail
       printf 'Result: %s\n' "$(printf '%s' "$now" | tr 'a-z' 'A-Z')"; } >> "$log"
     if [ "$show" = show ]; then
         case "$now" in
-            failed) print_error "Firmware is still $FW_CUR_LABEL - the update to $want didn't complete" ;;
+            failed) if [ "$FW_CUR_LABEL" = "$want" ]; then print_error "The reinstall of $want didn't take"
+                    else print_error "Firmware is still $FW_CUR_LABEL - the update to $want didn't take"; fi ;;
             ok)     print_success "Firmware updated to $want on the $chan channel - everything came back ($okn checks)" ;;
             *)      print_success "Firmware updated to $want on the $chan channel" ;;
         esac
         [ "$iss" -gt 0 ] && print_warning "$(grep '^ISSUE|' "$out" | cut -d'|' -f2- | _fw_wrap 84 2 | awk 'NR==1{printf "%s",$0; next}{printf "\\n%s",$0}')"
-        [ "$pen" -gt 0 ] && print_info "Still coming back - checked again later:\n$(grep '^PENDING|' "$out" | cut -d'|' -f2- | _fw_wrap 84 2 | awk 'NR==1{printf "%s",$0; next}{printf "\\n%s",$0}')"
+        [ "$pen" -gt 0 ] && print_info "Not back yet:\n$(grep '^PENDING|' "$out" | cut -d'|' -f2- | _fw_wrap 84 2 | awk 'NR==1{printf "%s",$0; next}{printf "\\n%s",$0}')"
         grep -q '^REMOVED|' "$out" && print_info "Removed by the update (weren't set to persist):\n$(grep '^REMOVED|' "$out" | cut -d'|' -f2- | _fw_wrap 84 2 | awk 'NR==1{printf "%s",$0; next}{printf "\\n%s",$0}')"
         [ "$now" != ok ] && print_info "Full report: System Tweaks → Firmware Update → View Update History"
     fi
@@ -18096,7 +20601,7 @@ _fw_in_ttyd() {
 _fw_open_persistence() {   # [image KB]
     local t
     if [ -n "${GLU_JOB:-}" ]; then   # the Admin Panel: what the update would remove, set to persist through
-        t=$( { sed 's/^/F:/; s/$/=1/' "$FW_TMP/risk.keys"; sed 's/$/=1:1/' "$FW_TMP/pk.lost"; } 2>/dev/null | grep -v '^F:=1$\|^=1:1$')
+        t=$( { sed 's/^/F:/; s/$/=1/' "${FW_TMP:-/tmp/.glfw}/risk.keys"; sed 's/$/=1:1/' "${FW_TMP:-/tmp/.glfw}/pk.lost"; } 2>/dev/null | grep -v '^F:=1$\|^=1:1$')
         [ -n "$t" ] && printf 'y\n' | PM_TARGETS="$t" manage_packages     # the Package Manager's own Confirm
         _fw_arch_bg_start; return
     fi
@@ -18111,12 +20616,12 @@ _fw_keep_toolkit() {
         cp "$SCRIPT_PATH" "$INSTALL_PATH" 2>/dev/null && chmod +x "$INSTALL_PATH" || return 1
     fi
     grep -qFx "$INSTALL_PATH" "$FW_KEEPCONF" 2>/dev/null || printf '%s\n' "$INSTALL_PATH" >> "$FW_KEEPCONF"
-    sysupgrade -l 2>/dev/null | grep -qxF "$INSTALL_PATH"
+    _keep_files | grep -qxF "$INSTALL_PATH"
 }
 
 _fw_notes() {   # <row> - the build's release notes as plain text
     local v s src j
-    v=$(_fw_field "$1" 10); s=$(_fw_field "$1" 11); src=$(_fw_field "$1" 12); j="$FW_TMP/$src.json"
+    v=$(_fw_field "$1" 10); s=$(_fw_field "$1" 11); src=$(_fw_field "$1" 12); j="${FW_TMP:-/tmp/.glfw}/$src.json"
     jsonfilter -i "$j" -e "@.info[@.version=\"$v\" && @.stage=\"$s\"].release_note" 2>/dev/null | head -c 20000 \
       | sed 's/<h[12][^>]*>/\n/g; s/<\/h[12]>/\n/g; s/<li[^>]*>/\n  • /g; s/<br[^>]*>/\n/g; s/<\/p>/\n/g; s/<[^>]*>//g' \
       | sed "s/&amp;/\&/g; s/&lt;/</g; s/&gt;/>/g; s/&quot;/\"/g; s/&#39;/'/g; s/&nbsp;/ /g" \
@@ -18140,7 +20645,7 @@ _fw_notes() {   # <row> - the build's release notes as plain text
 # image test -> what happens next -> confirm -> countdown -> flash. Every step's result goes in the record.
 # The installed build's release date: its catalogue row (same version + build), else GL's own version.date.
 _fw_cur_date() {
-    local d; d=$(awk -F'|' -v v="${FW_CUR_VER%%-op*}" -v b="${FW_CUR_BUILD:-x}" '$10==v && $8==b {print $9; exit}' "$FW_TMP/cat" 2>/dev/null)
+    local d; d=$(awk -F'|' -v v="${FW_CUR_VER%%-op*}" -v b="${FW_CUR_BUILD:-x}" '$10==v && $8==b {print $9; exit}' "${FW_TMP:-/tmp/.glfw}/cat" 2>/dev/null)
     [ -n "$d" ] || d=$(cut -c1-10 "$FW_ETC/version.date" 2>/dev/null | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
     printf '%s' "$d"
 }
@@ -18173,10 +20678,15 @@ _fw_countdown() {   # 10 s to read what's on screen; Enter starts now, any other
     printf "\r\033[K"; [ -n "$tty" ] && stty "$tty" 2>/dev/null; return 0
 }
 _fw_install() {   # <row> [reinstall]
-    local row="$1" mode="${2:-}" chan lbl size dir keep=keep ans sig_rc parts log lan tl
+    local row="$1" mode="${2:-}" chan lbl size dir keep=keep ans sig_rc parts log lan tl ab=0
     chan=$(_fw_field "$row" 1); lbl=$(_fw_field "$row" 2); size=$(_fw_field "$row" 6); dir=$(_fw_direction "$row")
     FW_STATE=""; FW_LOG=""; FW_FLASHING=""
+    # GL's A/B updater (experimental): the image is written where the updater reads it (dynamic scope: every helper
+    # below, and the Ctrl-C clean-up, sees this FW_IMG)
+    _fw_ab_platform && ab=1
+    local FW_IMG="$FW_IMG"; [ "$ab" = 1 ] && FW_IMG="$(_fw_ab_ufs)/update.zip"
     clear; print_centered_header "Firmware Update"; _fw_summary "$row"
+    [ "$ab" = 1 ] && print_warning "$(_fw_ab_notice)"
     case "$dir" in
         SAME)      if [ "$mode" = reinstall ]; then print_info "This reinstalls $lbl, the build already on the router"
                    else print_info "$lbl is already installed"; press_any_key; return; fi ;;
@@ -18203,16 +20713,16 @@ _fw_install() {   # <row> [reinstall]
     case "$ans" in
         0) print_info "No change"; return ;;
         n|N) keep=wipe
-             _fw_at_risk wipe > "$FW_TMP/risk"
+             _fw_at_risk wipe > "${FW_TMP:-/tmp/.glfw}/risk"
              print_warning "Wiping returns the router to GL.iNet's first-time setup and erases:"
-             _fw_risk_rows "$FW_TMP/risk"; printf "\n"
+             _fw_risk_rows "${FW_TMP:-/tmp/.glfw}/risk"; printf "\n"
              print_info "To get the toolkit back afterwards, run on the router:\nwget -O glinet_utils.sh https://raw.githubusercontent.com/phantasm22/GL-iNet_utils/main/glinet_utils.sh && sh glinet_utils.sh"
              printf "Wipe all settings? This can't be undone [y/N]: "; read_ans FW_ANS_WIPE; ans=$REPLY; printf "\n"
              case "$ans" in y|Y) ;; *) return ;; esac ;;
-        *)   spin_run "Checking what persists" _fw_risk_scan keep; cp "$FW_TMP/risk.keep" "$FW_TMP/risk"
-             if [ -s "$FW_TMP/risk" ]; then
+        *)   spin_run "Checking what persists" _fw_risk_scan keep; cp "${FW_TMP:-/tmp/.glfw}/risk.keep" "${FW_TMP:-/tmp/.glfw}/risk"
+             if [ -s "${FW_TMP:-/tmp/.glfw}/risk" ]; then
                  print_warning "These aren't set to persist and may not survive the update:"
-                 _fw_risk_rows "$FW_TMP/risk"; printf "\n"
+                 _fw_risk_rows "${FW_TMP:-/tmp/.glfw}/risk"; printf "\n"
                  # the fix, not just the warning: the Package & Persistence Manager with these staged
                  printf "Persist them across the update? [Y/n]: "; read_ans FW_ANS_PERSIST; ans=$REPLY; printf "\n"
                  case "$ans" in
@@ -18220,10 +20730,10 @@ _fw_install() {   # <row> [reinstall]
                      n|N) : ;;
                      *) _fw_open_persistence "$(( (size + 1023) / 1024 ))"
                         clear; print_centered_header "Firmware Update"; _fw_summary "$row"
-                        spin_run "Checking what persists" _fw_risk_scan keep; cp "$FW_TMP/risk.keep" "$FW_TMP/risk"
-                        if [ -s "$FW_TMP/risk" ]; then
+                        spin_run "Checking what persists" _fw_risk_scan keep; cp "${FW_TMP:-/tmp/.glfw}/risk.keep" "${FW_TMP:-/tmp/.glfw}/risk"
+                        if [ -s "${FW_TMP:-/tmp/.glfw}/risk" ]; then
                             print_warning "Still not set to persist - may not survive the update:"
-                            _fw_risk_rows "$FW_TMP/risk"; printf "\n"
+                            _fw_risk_rows "${FW_TMP:-/tmp/.glfw}/risk"; printf "\n"
                         else
                             print_success "Everything the toolkit manages is set to persist"
                         fi ;;
@@ -18233,32 +20743,52 @@ _fw_install() {   # <row> [reinstall]
              fi ;;
     esac
 
+    # what GL's A/B updater keeps (read from the updater): keep.d's paths under these folders only
+    [ "$ab" = 1 ] && [ "$keep" = keep ] && print_info "GL.iNet's A/B updater keeps only /etc, /usr, /lib, /bin, /sbin, /data and /var -\nfiles elsewhere (such as /root) won't survive the update"
     # from here on every step is recorded (View Update History, and the check after the update)
-    _fw_begin "$row" "$keep" "$FW_TMP/risk"
+    _fw_begin "$row" "$keep" "${FW_TMP:-/tmp/.glfw}/risk"
     # memory: the image AND the keep archive sit in RAM, and running services count against it
     local img_kb=$(( (size + 1023) / 1024 )) kept_kb=0 mrc host
-    [ "$keep" = keep ] && { spin_run "Measuring what persists" _fw_arch_kb; kept_kb=$(tr -dc '0-9' < "$SPIN_LOG"); }
-    _fw_record_commit                       # measured - now the attempt's record can join the (kept) history
-    printf "\n"; _fw_mem_meter "$img_kb" "${kept_kb:-0}"; mrc=$?; printf "\n"
-    # tight or won't fit stops services BEFORE the download (see the table above _fw_mem_reserve_kb). Not asked
-    # (Vincent 2026-10-14): it's safe - they start again with the reboot, or straight away if the update ends early
-    # (_fw_end; Ctrl-C or the page's Stop via _session_cleanup), and one the router needs to reach GL.iNet keeps running
-    if [ "$mrc" = 2 ] || [ "$mrc" = 3 ]; then
-        _fw_mem_hogs > "$FW_TMP/hogs"
-        if [ -s "$FW_TMP/hogs" ]; then
-            local hl; hl=$(awk -F'|' '{printf "%s%s (%d MB)", (NR>1 ? ", " : ""), $2, ($3 + 1023) / 1024}' "$FW_TMP/hogs")
-            host=$(_fw_field "$row" 4 | sed 's|^[a-z]*://||; s|/.*||')
-            # a job on the page has no terminal traps: Stop (TERM) must still start them again
-            [ -n "${__GL_HEADLESS:-}" ] && { trap '_session_cleanup; exit 143' TERM; trap '_session_cleanup; exit 130' INT; }
-            spin_run "Stopping $hl to free memory - $([ "$(grep -c . "$FW_TMP/hogs")" -gt 1 ] && echo "they start" || echo "it starts") again after the update" \
-                _fw_stop_hogs "$FW_TMP/hogs" "$host"
-            FW_STOPPED=$(tr '\n' ' ' < "$FW_TMP/hogs.stopped" 2>/dev/null)
-            [ -s "$FW_TMP/hogs.running" ] && print_info "Left running (the router needs it to reach GL.iNet): $(awk '{printf "%s%s", (NR>1 ? ", " : ""), $0}' "$FW_TMP/hogs.running")"
-            _fw_log "  stopped for the update:$FW_STOPPED"
-            printf "\n"; _fw_mem_meter "$img_kb" "${kept_kb:-0}"; mrc=$?; printf "\n"
+    if [ "$ab" = 1 ]; then
+        # the image goes to the updater's storage, not RAM, and the updater makes no keep archive in /tmp: space there
+        # is what counts (the image + 10 MB)
+        _fw_record_commit
+        local ufs_kb; ufs_kb=$(_fw_ab_space_kb)
+        if [ "${ufs_kb:-0}" -lt $(( img_kb + 10240 )) ]; then
+            _fw_end failed "[FAILED] not enough space for the image in $(_fw_ab_ufs): $(_fw_mb "$img_kb") MB needed, $(_fw_mb "${ufs_kb:-0}") MB free"
+            fail_report "Not enough space in $(_fw_ab_ufs) for the image, so nothing was changed" "" \
+                "$(_fw_mb "$(( img_kb + 10240 ))") MB is needed and $(_fw_mb "${ufs_kb:-0}") MB is free"
+            press_any_key; return
         fi
+        _fw_log "  [OK] space for the image in $(_fw_ab_ufs): $(_fw_mb "$img_kb") MB of $(_fw_mb "$ufs_kb") MB free"
+        # the slot before the flash: the check afterwards compares it (the updater writes the other one)
+        local slot; slot=$(_fw_ab_slot)
+        [ -n "$slot" ] && { _fw_st_set "$FW_STATE" ab_slot "$slot"; _fw_log "  A/B slot before the update: $slot (the update writes the other slot)"; }
+        mrc=0
+    else
+        [ "$keep" = keep ] && { spin_run "Measuring what persists" _fw_arch_kb; kept_kb=$(tr -dc '0-9' < "$SPIN_LOG"); }
+        _fw_record_commit                       # measured - now the attempt's record can join the (kept) history
+        printf "\n"; _fw_mem_meter "$img_kb" "${kept_kb:-0}"; mrc=$?; printf "\n"
+        # tight or won't fit stops services BEFORE the download (see the table above _fw_mem_reserve_kb). Not asked
+        # (Vincent 2026-10-14): it's safe - they start again with the reboot, or straight away if the update ends early
+        # (_fw_end; Ctrl-C or the page's Stop via _session_cleanup), and one the router needs to reach GL.iNet keeps running
+        if [ "$mrc" = 2 ] || [ "$mrc" = 3 ]; then
+            _fw_mem_hogs > "${FW_TMP:-/tmp/.glfw}/hogs"
+            if [ -s "${FW_TMP:-/tmp/.glfw}/hogs" ]; then
+                local hl; hl=$(awk -F'|' '{printf "%s%s (%d MB)", (NR>1 ? ", " : ""), $2, ($3 + 1023) / 1024}' "${FW_TMP:-/tmp/.glfw}/hogs")
+                host=$(_fw_field "$row" 4 | sed 's|^[a-z]*://||; s|/.*||')
+                # a job on the page has no terminal traps: Stop (TERM) must still start them again
+                [ -n "${__GL_HEADLESS:-}" ] && { trap '_session_cleanup; exit 143' TERM; trap '_session_cleanup; exit 130' INT; }
+                spin_run "Stopping $hl to free memory - $([ "$(grep -c . "${FW_TMP:-/tmp/.glfw}/hogs")" -gt 1 ] && echo "they start" || echo "it starts") again after the update" \
+                    _fw_stop_hogs "${FW_TMP:-/tmp/.glfw}/hogs" "$host"
+                FW_STOPPED=$(tr '\n' ' ' < "${FW_TMP:-/tmp/.glfw}/hogs.stopped" 2>/dev/null)
+                [ -s "${FW_TMP:-/tmp/.glfw}/hogs.running" ] && print_info "Left running (the router needs it to reach GL.iNet): $(awk '{printf "%s%s", (NR>1 ? ", " : ""), $0}' "${FW_TMP:-/tmp/.glfw}/hogs.running")"
+                _fw_log "  stopped for the update:$FW_STOPPED"
+                printf "\n"; _fw_mem_meter "$img_kb" "${kept_kb:-0}"; mrc=$?; printf "\n"
+            fi
+        fi
+        _fw_log "  memory: $(_fw_mb "$FW_MEM_NEED") MB needed of $(_fw_mb "$FW_MEM_FREE") MB free (image $(_fw_mb "$img_kb") + kept $(_fw_mb "${kept_kb:-0}"))"
     fi
-    _fw_log "  memory: $(_fw_mb "$FW_MEM_NEED") MB needed of $(_fw_mb "$FW_MEM_FREE") MB free (image $(_fw_mb "$img_kb") + kept $(_fw_mb "${kept_kb:-0}"))"
     if [ "$mrc" = 2 ]; then
         _fw_end failed "[FAILED] not enough free memory: $(_fw_mb "$FW_MEM_NEED") MB needed, $(_fw_mb "$FW_MEM_FREE") MB free"
         fail_report "Not enough free memory to flash safely, so nothing was changed" "" \
@@ -18267,11 +20797,11 @@ _fw_install() {   # <row> [reinstall]
     fi
     # still tight: measured to work - unless Tailscale was left running because this session comes through it
     if [ "$mrc" = 3 ] && _fw_ts_session; then
-        print_warning "Memory is tight and Tailscale stays running, because this session comes through it\nThe update could reboot without installing - nothing is lost, the router keeps its current firmware"
+        print_warning "Low memory: Tailscale stays on for this session\nThe update could reboot without installing - nothing is lost, the router keeps its current firmware"
         printf "Update anyway? [y/N]: "; read_ans FW_ANS_TIGHT; ans=$REPLY; printf "\n"
         case "$ans" in y|Y) ;; *) _fw_end cancelled "[CANCELLED] memory tight with Tailscale left running (this session)"; press_any_key; return ;; esac
     fi
-    _fw_log "  [OK] free memory for the update$([ "$mrc" = 3 ] && echo " (tight)")"
+    [ "$ab" = 1 ] || _fw_log "  [OK] free memory for the update$([ "$mrc" = 3 ] && echo " (tight)")"
     if ! _fw_download "$(_fw_field "$row" 4)" "$size"; then
         rm -f "$FW_IMG"; _fw_end failed "[FAILED] download incomplete (curl rc ${FW_DL_RC:-?}) from $(_fw_field "$row" 4)"
         fail_report "The firmware didn't download completely, so nothing was changed" "" "Check the router's internet connection, then retry"
@@ -18292,17 +20822,25 @@ _fw_install() {   # <row> [reinstall]
         2) _fw_log "  [SKIPPED] signature - this router has no GL.iNet signing key"
            print_warning "This router has no GL.iNet signing key, so the signature can't be checked" ;;
     esac
-    if ! spin_run "Checking the image against this router" _fw_image_test "$keep"; then
+    if [ "$ab" = 1 ]; then
+        if ! spin_run "Checking the image with GL.iNet's A/B updater" _fw_ab_test; then
+            log=$(grep 'ERROR\]' "$SPIN_LOG" 2>/dev/null | tail -1 | sed 's/^.*ERROR\] *//'); [ -n "$log" ] || log=$(tail -2 "$SPIN_LOG" 2>/dev/null | tr '\n' ' ')
+            rm -f "$FW_IMG"; _fw_end failed "[FAILED] the A/B updater's test (start-fota -T) rejected the image: $log"
+            fail_report "GL.iNet's A/B updater rejected this image, so nothing was changed" "$log"
+            press_any_key; return
+        fi
+        _fw_log "  [OK] the A/B updater's test (start-fota -T) accepted the image"
+    elif ! spin_run "Checking the image against this router" _fw_image_test "$keep"; then
         log=$(tail -3 "$SPIN_LOG" 2>/dev/null); rm -f "$FW_IMG"
         _fw_end failed "[FAILED] sysupgrade -T rejected the image: $(printf '%s' "$log" | tr '\n' ' ')"
         if [ "$keep" = keep ] && printf '%s' "$log" | grep -qi 'config'; then
-            fail_report "This build can't keep the current settings, so nothing was changed" "$log" "Pick another build, or update again and choose not to keep settings"
+            fail_report "This build can't keep settings: nothing changed" "$log" "Pick another build, or update again and choose not to keep settings"
         else
             fail_report "sysupgrade rejected this image for this router, so nothing was changed" "$log"
         fi
         press_any_key; return
     fi
-    _fw_log "  [OK] sysupgrade -T accepted the image$( [ "$keep" = keep ] && echo ' with settings kept')"
+    [ "$ab" = 1 ] || _fw_log "  [OK] sysupgrade -T accepted the image$( [ "$keep" = keep ] && echo ' with settings kept')"
     print_success "Firmware verified: complete download, checksum, signature and compatibility"
     parts=$(_fw_reset_parts)
     if [ "$keep" = keep ] && [ -n "$parts" ]; then
@@ -18313,14 +20851,15 @@ _fw_install() {   # <row> [reinstall]
     # what happens next - on screen BEFORE the prompt, so nothing depends on the session surviving
     printf "\n"
     lan=$(uci -q get network.lan.ipaddr 2>/dev/null)
+    local dur="about 5 minutes"; [ "$ab" = 1 ] && dur="several minutes (GL.iNet's A/B updater)"
     if [ -n "${GLU_JOB:-}" ] && [ "$keep" = keep ]; then
-        print_info "What happens next:\n1. The router flashes $lbl and reboots - about 5 minutes, keep the power on\n2. This page waits for the router and reconnects when it's back\n3. Sign in again - the update's result shows here"
+        print_info "What happens next:\n1. The router flashes $lbl and reboots - $dur, keep the power on\n2. This page reconnects when the router is back\n3. Sign in again - the update's result shows here"
     elif [ -n "${GLU_JOB:-}" ]; then
-        print_info "What happens next:\n1. The router flashes $lbl and reboots - about 5 minutes, keep the power on\n2. Every setting is gone - GL.iNet's first-time setup opens at 192.168.8.1"
+        print_info "What happens next:\n1. The router flashes $lbl and reboots - $dur, keep the power on\n2. Every setting is gone - GL.iNet's first-time setup opens at 192.168.8.1"
     elif [ "$keep" = keep ]; then
-        print_info "What happens next:\n1. The router flashes $lbl and reboots - about 5 minutes, keep the power on\n2. This session closes; reconnect to ${lan:-the router} when it's back\n3. Start the toolkit again - it checks the update and reports anything that didn't come back"
+        print_info "What happens next:\n1. The router flashes $lbl and reboots - $dur, keep the power on\n2. This session closes; reconnect to ${lan:-the router} when it's back\n3. Start the toolkit again - it checks the update and reports anything that didn't come back"
     else
-        print_info "What happens next:\n1. The router flashes $lbl and reboots - about 5 minutes, keep the power on\n2. This session closes; every setting is gone - browse to GL.iNet's default address\n   (usually 192.168.8.1) and complete the first-time setup"
+        print_info "What happens next:\n1. The router flashes $lbl and reboots - $dur, keep the power on\n2. This session closes; every setting is gone - browse to GL.iNet's default address\n   (usually 192.168.8.1) and complete the first-time setup"
     fi
     printf "Flash the firmware now? [y/N]: "; read_ans FW_ANS_GO; ans=$REPLY; printf "\n"
     case "$ans" in y|Y) ;; *) rm -f "$FW_IMG"; _fw_end cancelled "[CANCELLED] at the final confirmation"; return ;; esac
@@ -18343,7 +20882,9 @@ _fw_install() {   # <row> [reinstall]
     local vmark="" vfile="${GLPERSIST_VERFILE:-/etc/glinet_utils/persist/glversion}"
     if [ "$dir" = SAME ] && [ -f "$vfile" ]; then vmark=$(cat "$vfile" 2>/dev/null); printf 'reinstall' > "$vfile"; sync; fi
     : > "$slog"
-    if [ "$keep" = wipe ]; then ( trap '' HUP INT PIPE TERM; exec $ss sysupgrade -n "$FW_IMG" ) </dev/null >"$slog" 2>&1 &
+    if [ "$ab" = 1 ]; then ( trap '' HUP INT PIPE TERM; exec $ss sh -c "$(_fw_ab_cmd)" sh "${AB_MODEM_NET:-/usr/bin/process_modem_network}" \
+            "${AB_FOTAINFO:-fotainfo}" "${AB_FOTA:-abfota_update}" "$keep" ) </dev/null >"$slog" 2>&1 &
+    elif [ "$keep" = wipe ]; then ( trap '' HUP INT PIPE TERM; exec $ss sysupgrade -n "$FW_IMG" ) </dev/null >"$slog" 2>&1 &
     else ( trap '' HUP INT PIPE TERM; exec $ss sysupgrade "$FW_IMG" ) </dev/null >"$slog" 2>&1 & fi
     spid=$!
     while kill -0 "$spid" 2>/dev/null; do
@@ -18355,12 +20896,21 @@ _fw_install() {   # <row> [reinstall]
     # ends the session); OpenWrt 25.12+ hands the flash to procd and RETURNS - often with a ubus
     # "Connection failed" as the system shuts down - while the flash carries on. Measured on a
     # BE14000 going 4.11.0 -> 4.9.1 (2026-09-27): treating that return as a refusal was a false failure.
-    if grep -q 'Commencing upgrade' "$slog" 2>/dev/null; then
-        print_info "The router is flashing $lbl - reconnect in about 5 minutes"
+    # GL's A/B updater says "abfota update successfully, reboot now" and reboots by itself
+    if grep -q 'Commencing upgrade\|abfota update successfully' "$slog" 2>/dev/null; then
+        print_info "The router is flashing $lbl - reconnect in ${dur%% (*}"
         sleep 600; exit 0                  # the reboot closes this session
     fi
     # it never started - record why and say so
     [ -n "$vmark" ] && printf '%s' "$vmark" > "$vfile"
+    if [ "$ab" = 1 ]; then
+        log=$(grep 'ERROR\]' "$slog" 2>/dev/null | tail -1 | sed 's/^.*ERROR\] *//')
+        _fw_log "  A/B updater output: $(tail -5 "$slog" 2>/dev/null | tr '\n' ' ')"
+        [ -n "${FW_LOG:-}" ] && _fw_ab_log_tail >> "$FW_LOG"
+        _fw_end failed "[FAILED] GL.iNet's A/B updater didn't finish${log:+: $log}"; rm -f "$slog" "$FW_IMG"
+        fail_report "GL.iNet's A/B updater didn't finish, so the router stays on its current firmware" "$log" "Update from the Admin Panel's Upgrade page instead"
+        press_any_key; return
+    fi
     _fw_log "  sysupgrade output: $(tr '\n' ' ' < "$slog" 2>/dev/null)"
     _fw_end failed "[FAILED] sysupgrade didn't start the flash"; rm -f "$slog" "$FW_IMG"
     fail_report "sysupgrade didn't start the flash, so the firmware is unchanged" "" "Check the router's log (logread), then retry"
@@ -18382,15 +20932,15 @@ _fw_pick_head() {   # <channel> - its section heading: one word (a table L2 head
 _fw_build_list() {
     local chan
     for chan in STABLE BETA NIGHTLY RC "OPENWRT 25" "OPENWRT 24"; do
-        awk -F'|' -v c="$chan" '$1==c' "$FW_TMP/cat" | head -10
+        awk -F'|' -v c="$chan" '$1==c' "${FW_TMP:-/tmp/.glfw}/cat" | head -10
     done | awk '{print NR "|" $0}'
 }
 _fw_pick() {
-    local map="$FW_TMP/pick" per=12 page=1 pages total start end sel="" inst="" reinst=0 ans row idx chan lastc
+    local map="${FW_TMP:-/tmp/.glfw}/pick" per=12 page=1 pages total start end sel="" inst="" reinst=0 ans row idx chan lastc
     local lbl dir box act acol div foot vw
-    if [ ! -s "$FW_TMP/cat" ]; then   # never a dead end: no catalogue -> fetch it again, report the result
+    if [ ! -s "${FW_TMP:-/tmp/.glfw}/cat" ]; then   # never a dead end: no catalogue -> fetch it again, report the result
         spin_run "Checking GL.iNet's firmware catalogue" _fw_catalog; _fw_update_state
-        [ -s "$FW_TMP/cat" ] || { fail_report "Couldn't reach GL.iNet's firmware server" "" "Check the router's internet connection, then retry"; press_any_key; return; }
+        [ -s "${FW_TMP:-/tmp/.glfw}/cat" ] || { fail_report "Couldn't reach GL.iNet's firmware server" "" "Check the router's internet connection, then retry"; press_any_key; return; }
     fi
     _fw_build_list > "$map"
     total=$(grep -c . "$map"); : "${total:=0}"
@@ -18459,15 +21009,15 @@ _fw_pick() {
 
 manage_firmware() {
     local ans reach=0 need upd_label fw_ok=1 t
-    mkdir -p "$FW_TMP"
+    mkdir -p "${FW_TMP:-/tmp/.glfw}"
     # the tools GL's own pipeline relies on - without them there is no safe way to flash (menu rule 1)
     for t in sysupgrade sha256sum jsonfilter; do command -v "$t" >/dev/null 2>&1 || fw_ok=0; done
+    _fw_ab_platform && ! _fw_ab_tools && fw_ok=0           # GL's A/B updater: its own two tools
     clear; print_centered_header "Firmware Update"
     _fw_cur
-    if [ "$fw_ok" = 1 ] && [ ! -s "$FW_TMP/cat" ]; then
+    if [ "$fw_ok" = 1 ] && [ ! -s "${FW_TMP:-/tmp/.glfw}/cat" ]; then
         spin_run "Checking GL.iNet's firmware catalogue" _fw_catalog
     fi
-    [ -s "$FW_TMP/products.json" ] && FW_NAME=$(jsonfilter -i "$FW_TMP/products.json" -e "@.info[@.code=\"$(_fw_model)\"].name" 2>/dev/null | head -1)
     _fw_update_state
     [ "$fw_ok" = 1 ] && spin_run "Checking what persists" _fw_risk_scan keep
     # the last update is still coming back (packages re-installing, services starting) - check it again
@@ -18481,7 +21031,7 @@ manage_firmware() {
         # Package Manager changes the persisted set) - a no-op when the set is already measured or measuring
         [ "$fw_ok" = 1 ] && _fw_arch_bg_start
         clear; print_centered_header "Firmware Update"
-        need=$(awk -F'|' '$1=="Packages" {n += split($2, a, ", "); next} NF {n++} END {print n+0}' "$FW_TMP/risk.keep" 2>/dev/null); : "${need:=0}"   # each package counts
+        need=$(awk -F'|' '$1=="Packages" {n += split($2, a, ", "); next} NF {n++} END {print n+0}' "${FW_TMP:-/tmp/.glfw}/risk.keep" 2>/dev/null); : "${need:=0}"   # each package counts
         _ls=$(_fw_hist_latest)
         # the screen's notices, then the STATUS rows the page shows too (_fw_status_rows) - a level-1 row is indented
         _fw_status_notices "$need" "$fw_ok" cli | _cli_notices
@@ -18496,7 +21046,7 @@ manage_firmware() {
         if [ "$fw_ok" != 1 ]; then
             printf "%s%sBack\n" "$N0" "$NSEP"; printf "%s Help\n" "$NQ"
             printf "\nChoose [0/?]: "; read -r ans; printf "\n"
-            case "$ans" in \?|h|H|❓) show_firmware_help ;; *) rm -rf "$FW_TMP"; return ;; esac
+            case "$ans" in \?|h|H|❓) show_firmware_help ;; *) rm -rf "${FW_TMP:-/tmp/.glfw}"; return ;; esac
             continue
         fi
         # one permanent slot, labelled by context (the AGH / Toolkit update pattern)
@@ -18530,7 +21080,7 @@ manage_firmware() {
                spin_run "Checking what persists" _fw_risk_scan keep ;;
             4) _fw_history_view ;;
             \?|h|H|❓) show_firmware_help ;;
-            0) rm -rf "$FW_TMP"; return ;;
+            0) rm -rf "${FW_TMP:-/tmp/.glfw}"; return ;;
             *) print_error "Invalid option"; sleep 1 ;;
         esac
     done
@@ -18570,10 +21120,14 @@ Actions
 ───────
   • Update to <build> / Check for Updates - the newest build in the current
     channel, or a fresh check when there's nothing newer.
+{web}
+  • The circular arrow at the Status card's top right - Check for Updates:
+    reads GL.iNet's list again.
+{/web}
   • Choose a Build - every build GL.iNet offers this router in one list,
     grouped by channel (newest first, up to 10 each). The installed build starts
-    selected and its Planned Action says Installed; [#] picks another and [R]
-    shows the selected build's release notes. In your own channel a newer build
+    selected and its Planned Action says Installed; picking another row selects
+    it, and Release Notes shows the selected build's notes. In your own channel a newer build
     is an Update and an older one a Downgrade; a build in another channel is an
     Install (up or down depends on your point of view - an older version still
     warns that newer settings may not carry back). Picking the installed build
@@ -18601,7 +21155,13 @@ because you're connected through it, a tight update asks first.
 Then the download, GL.iNet's checksum, GL.iNet's signature, and OpenWrt's
 own image test (right board; settings compatible).
 Only then does it say what happens next and ask to flash, followed by a
-10-second countdown (Enter starts now, any other key cancels). The router reboots and is unreachable for
+{cli}
+10-second countdown (Enter starts now, any other key cancels).
+{/cli}
+{web}
+10-second countdown (Stop cancels it).
+{/web}
+The router reboots and is unreachable for
 about 5 minutes - keep the power on. In the Web-UI Terminal it warns first:
 the terminal disconnects too, and only returns if ttyd persists.
 
@@ -18615,6 +21175,17 @@ shows the result - OK, ISSUES (something didn't come back), PENDING (still
 coming back; checked again later) or FAILED. The toolkit itself must survive
 the update to do this - it's the first row offered to keep. Details are in View
 Update History.
+
+Routers on GL.iNet's A/B updater (Mudi 7) - experimental
+──────────────────────────────────────────────────────
+These keep two copies of the system and update the one not running, then
+switch to it. The toolkit hands the image to GL.iNet's own A/B updater, the
+way the Admin Panel's Upgrade page does, after the updater's own test. It
+hasn't been tested on a real unit yet, so the screen says so. The image goes
+to the router's storage, not RAM, so the memory meter isn't used. The updater
+keeps only files under /etc, /usr, /lib, /bin, /sbin, /data and /var - other
+files (such as /root) don't survive. If it doesn't finish, the router stays
+on its current firmware; GL.iNet's Upgrade page is the fallback.
 
 Not offered: CLEAN (a plain OpenWrt image without GL.iNet's interface) and
 LEGACY builds - use GL.iNet's Download Center for those.
@@ -18633,9 +21204,10 @@ system_tweaks() {
         printf "%s%sPackage System Repair\n" "$N6" "$NSEP"
         printf "%s%sToolkit Management\n" "$N7" "$NSEP"
         printf "%s%sFirmware Update\n" "$N8" "$NSEP"
+        printf "%s%sAccess Point Support\n" "$N9" "$NSEP"
         printf "%s%sMain Menu\n" "$N0" "$NSEP"
         printf "%s Help\n" "$NQ"
-        printf "\nChoose [1-8/0/?]: "
+        printf "\nChoose [1-9/0/?]: "
         read -r st_choice
         printf "\n"
         case $st_choice in
@@ -18647,10 +21219,376 @@ system_tweaks() {
             6) repair_package_system ;;
             7) manage_toolkit ;;
             8) manage_firmware ;;
+            9) manage_ap_support ;;
             \?|h|H|❓) show_system_tweaks_help ;;
             0) return ;;
             *) print_error "Invalid option"; sleep 1 ;;
         esac
+    done
+}
+
+# -----------------------------
+# Access Point Support (System Tweaks)
+# -----------------------------
+show_ap_support_help() {
+    show_paged "Access Point Support - Help" << 'HELPEOF'
+Access Point Support – Quick Help
+
+What it does
+────────────
+In Access Point mode GL.iNet's Admin Panel hides pages that still work on an
+access point, and its switch to Access Point mode turns their services off.
+Access Point Support shows those pages again in GL.iNet's own Admin Panel and
+fixes only what breaks on an access point. Every setting stays in GL.iNet's
+pages - this screen shows what's in place.
+
+GL.iNet pages it shows again
+────────────────────────────
+• WireGuard Server, OpenVPN Server - remote access into this network
+• Tailscale, ZeroTier - this access point as a subnet router
+• AdGuardHome, DNS - ad blocking and DNS on the access point
+• LAN (Subnet on firmware 4.9.2 to 4.10) - this access point's address,
+  changed there once the address is fixed; its VLAN ID, DHCP server and
+  reservations are hidden (firmware before 4.9.2 shows the page only with a
+  fixed address)
+• Ethernet Port - the network each port joins
+A page this firmware doesn't have reads NOT SUPPORTED.
+
+Fixes
+─────
+• VPN server LAN access: devices on this network answer VPN clients through
+  the access point (they'd otherwise reply to the main router, which has no
+  way back to the tunnel)
+• DNS service: kept running (GL.iNet's firmware turns it off on an access
+  point), for AdGuardHome and GL.iNet's DNS page
+• DHCP server: held OFF - the main router hands out addresses. GL.iNet turns
+  the access point's DHCP server back on when a VPN server starts, so the
+  toolkit holds it off
+• Tailscale: allowed outside Router mode, advertising this network
+• Fixed address: sets the current address as static, so it no longer
+  changes with the main router's DHCP. Change it in GL.iNet's LAN page.
+  Off: the address comes from the main router again (it may change)
+• Guest and IoT VLANs (firmware 4.9.2 and later): GL.iNet's Guest and IoT
+  networks go to the main router, tagged with their VLAN IDs (GL.iNet's LAN
+  page) on the WAN port, and their Wi-Fi shows again. The access point gives
+  them no address and no DHCP - the main router serves them. Off: back as
+  GL.iNet had them (their Wi-Fi off)
+
+Guest and IoT VLANs: setting up the main router
+───────────────────────────────────────────────
+The main router serves Guest and IoT, so the port cabled to this access point
+must carry both networks tagged, with the same VLAN IDs as this access point
+(its STATUS shows them). On a GL.iNet main router in Router mode:
+  1. LAN page: enable Guest Network and IoT Network, with the same VLAN IDs
+  2. Ethernet Port page: open the port cabled to this access point
+  3. VLAN Mode: Multiple VLANs
+  4. Allowed Tagged Networks: Guest and IoT
+  5. Untagged Traffic Handling stays LAN, Drop Untagged Packets stays off -
+     this access point's own traffic is untagged
+  6. Apply
+Any other main router: tag both VLAN IDs on that port, each with its own
+network and DHCP server.
+Then turn on Guest and IoT Wi-Fi here, in GL.iNet's Wireless page - Guest and
+IoT VLANs doesn't turn them on.
+Until the main router does this, Guest and IoT Wi-Fi clients connect but get
+no address. Their traffic stays tagged, so devices on the LAN ignore it.
+
+On the main router
+──────────────────
+• Guest and IoT VLANs: see "Guest and IoT VLANs: setting up the main router"
+• Speed limits for Guest or IoT: set them here, in the Bandwidth Limiter -
+  the access point only passes their traffic on
+• A VPN server here needs its port forwarded to this access point
+• Clients use AdGuardHome here only when the main router hands out this
+  access point as their DNS server
+
+Switching modes
+───────────────
+The fixes follow every switch: on in Access Point mode, off in Router mode,
+where the router's own address comes back. GL.iNet's switch to Access Point
+mode turns the servers, Tailscale and AdGuardHome off each time - Turn Back
+On restores the ones that were on.
+In Router mode it stays enabled (AP mode only) and comes back on by itself at
+the next switch to Access Point mode. Turn it off there to remove it.
+{cli}Persistence keeps it all across firmware updates.
+{web}Persistence keeps it all across firmware updates. Applying a change
+{web}reloads GL.iNet's Admin Panel, so its menu shows the pages.
+HELPEOF
+}
+# STATUS rows, shared by the menu and the page: "<group>|<label>|<VALUE>|<tone>|<note>" (group: st, pg = GL.iNet pages,
+# fx = Fixes - only while enabled in Access Point mode)
+aps_rows() {
+    local st per ip a n w lab
+    st=$(_lc_state 0 : aps_enabled aps_intact)
+    if aps_in_ap; then
+        case "$st" in ENABLED) echo "st|Access Point Support|ENABLED|green|" ;; SERVICE_DOWN) echo "st|Access Point Support|SERVICE DOWN|red|" ;;
+                      *) echo "st|Access Point Support|DISABLED|grey|" ;; esac
+    elif aps_enabled; then echo "st|Access Point Support|ENABLED|green|AP mode only"
+    else echo "st|Access Point Support|NOT AVAILABLE|grey|Access Point mode only"; return 0; fi
+    aps_in_ap || return 0
+    ip=$(_aps_lan_cidr); ip=${ip%/*}
+    if [ "$(_apsu get network.lan.proto)" = static ]; then echo "st|Address|FIXED|fact|$ip"; else echo "st|Address|DHCP|fact|$ip"; fi
+    if aps_enabled; then   # a setting while it's on (the menu's Enable/Disable Guest and IoT VLANs)
+        if ! aps_vlan_supported; then echo "st|Guest and IoT VLANs|NOT SUPPORTED|grey|"
+        elif ! aps_vlan_on; then echo "st|Guest and IoT VLANs|DISABLED|grey|"
+        elif _aps_vlan_ok; then echo "st|Guest and IoT VLANs|ENABLED|green|$(aps_vlan_ids)"
+        else echo "st|Guest and IoT VLANs|MISSING|red|"; fi
+    fi
+    glpersist_is_on aps && per=ENABLED || per=DISABLED
+    echo "st|Persistence|$per|$([ "$per" = ENABLED ] && echo green || echo grey)|"
+    aps_page_rows | sed 's/^/pg|/'
+    aps_enabled || return 0
+    # VPN servers: the rule matters while a server runs
+    a=""; [ "$(_apsu get network.wgserver.disabled)" = 0 ] && a="WireGuard Server"
+    [ "$(_apsu get network.ovpnserver.disabled)" = 0 ] && a="${a:+$a, }OpenVPN Server"
+    if [ -z "$(_aps_nat_want)" ]; then echo "fx|VPN server LAN access|NOT SUPPORTED|grey|"
+    elif [ -z "$a" ]; then echo "fx|VPN server LAN access|NOT NEEDED|grey|servers off"
+    elif ! _aps_nat_all_ok; then echo "fx|VPN server LAN access|MISSING|red|"
+    else echo "fx|VPN server LAN access|ACTIVE|green|$a"; fi
+    if _aps_dns_running; then echo "fx|DNS service|ACTIVE|green|"; else echo "fx|DNS service|SERVICE DOWN|red|"; fi
+    if [ "$(aps_dhcp_state)" = on ]; then echo "fx|DHCP server|ON|red|a second DHCP server"
+    else echo "fx|DHCP server|OFF|grey|uses main router"; fi
+    case "$(aps_ts_state)" in
+        none)    echo "fx|Tailscale|NOT SUPPORTED|grey|" ;;
+        unknown) echo "fx|Tailscale|NOT SUPPORTED|grey|GL.iNet's code changed" ;;
+        off)     echo "fx|Tailscale|MISSING|red|" ;;
+        *)       if [ "$(_apsu get tailscale.settings.enabled)" = 1 ]; then echo "fx|Tailscale|ACTIVE|green|"
+                 else echo "fx|Tailscale|NOT NEEDED|grey|off"; fi ;;
+    esac
+}
+# warnings that need the user, menu and page alike: "tone|text" (<where> = cli | web)
+_aps_agh_dhcp_on() {   # AdGuardHome's own DHCP server is switched on (its config.yaml: dhcp -> enabled: true)
+    local f; f=${APS_AGH_YAML:-$(get_agh_config 2>/dev/null)}; [ -f "$f" ] || return 1
+    [ "$(awk '/^dhcp:/ { p = 1; next } p && /^[^ ]/ { exit } p && $1 == "enabled:" { print $2; exit }' "$f")" = true ]
+}
+aps_notices() {
+    local ip p
+    if ! aps_in_ap; then
+        # enabled: its row says it (AP mode only) - nothing to warn about (Vincent 2026-11-24: plain words)
+        aps_enabled || echo "warning|Access Point mode required: this router is $(_aps_mode_words)"
+        return 0
+    fi
+    aps_enabled || return 0
+    aps_intact || echo "error|Access Point Support: part of it is missing - Reinstall puts it back"
+    ip=$(_aps_lan_cidr); ip=${ip%/*}; ip=${ip:+ ($ip)}   # never an empty "()" (read between addresses)
+    if [ "$(_apsu get network.wgserver.disabled)" = 0 ]; then
+        p=$(_apsu get wireguard_server.main_server.port); echo "warning|WireGuard Server: the main router must forward UDP ${p:-51820} to this access point$ip"
+    fi
+    if [ "$(_apsu get network.ovpnserver.disabled)" = 0 ]; then
+        p=$(_apsu get ovpnserver.vpn.proto | tr 'a-z' 'A-Z'); echo "warning|OpenVPN Server: the main router must forward ${p:-UDP} $(_apsu get ovpnserver.vpn.port) to this access point$ip"
+    fi
+    aps_vlan_on && aps_vlan_supported && echo "warning|Guest and IoT VLANs: the main router must tag VLAN $(_aps_vlan_vids) to this access point - see Help"
+    [ "$(_apsu get adguardhome.config.enabled)" = 1 ] && echo "warning|AdGuardHome: clients use it only when the main router hands out this\naccess point$ip as their DNS server"
+    # AdGuardHome's own DHCP server (off by default; GL never turns it on): on an access point it would hand out
+    # addresses next to the main router's
+    _aps_agh_dhcp_on && echo "error|AdGuardHome DHCP server is on: disable it in AdGuardHome's DHCP settings"
+    p=$(nm_ap_items | grep -c .)
+    [ "$p" -gt 0 ] && echo "info|GL.iNet turned off $p setting$([ "$p" = 1 ] || echo s) that work$([ "$p" = 1 ] && echo s) on an access point: Turn Back On restores $([ "$p" = 1 ] && echo it || echo them)"
+    return 0
+}
+_aps_status_block() {   # the menu's STATUS: rows by group, a blank line + coloured header between groups
+    local g l v t n last="" f=/tmp/.aps_rows.$$
+    aps_rows > "$f"
+    while IFS='|' read -r g l v t n; do
+        [ -n "$g" ] || continue
+        if [ "$g" != "$last" ]; then
+            [ -n "$last" ] && printf "\n"
+            case "$g" in st) printf " %b\n" "${CYAN}STATUS${RESET}" ;; pg) printf " %b\n" "${CYAN}GL.iNet Pages${RESET}"; _aps_cols "$f" pg ;;
+                         fx) printf " %b\n" "${CYAN}Fixes${RESET}"; _aps_cols "$f" fx ;; esac
+            last=$g
+        fi
+        [ "$g" = st ] && printf "   %-22s %b\n" "$l:" "$(_row_value "$l|$v|$t|$n")"
+    done < "$f"
+    rm -f "$f"
+    printf "\n"
+}
+# GL.iNet Pages and Fixes in two columns, down then across (Vincent 2026-12-07: with the everyday notices up the screen
+# must still fit the 34-row window). The left column lines up with STATUS's values; one column when two would pass 108.
+_aps_cols() {   # <rows file> <group>
+    local f="$1" grp="$2" g l v t x n h i=0 j a w rw=0 vw=0 vr=0
+    n=$(grep -c "^$grp|" "$f"); h=$(( (n + 1) / 2 ))
+    while IFS='|' read -r g l v t x; do
+        [ "$g" = "$grp" ] || continue
+        i=$((i + 1)); eval "_APC_$i=\"\$l|\$v|\$t|\$x\""
+        w=${#v}; [ -n "$x" ] && w=$(( w + ${#x} + 3 ))
+        if [ "$i" -le "$h" ]; then [ "$w" -gt "$vw" ] && vw=$w
+        else [ $(( ${#l} + 1 )) -gt "$rw" ] && rw=$(( ${#l} + 1 )); [ "$w" -gt "$vr" ] && vr=$w; fi
+    done < "$f"
+    [ $(( 3 + 22 + 1 + vw + 3 + rw + 1 + vr )) -gt 108 ] && h=$n      # too wide: one column
+    i=1
+    while [ "$i" -le "$h" ]; do
+        eval "a=\$_APC_$i"; v=${a#*|}; x=${v#*|}; x=${x#*|}; v=${v%%|*}
+        w=${#v}; [ -n "$x" ] && w=$(( w + ${#x} + 3 ))
+        printf "   %-22s %b" "${a%%|*}:" "$(_row_value "$a")"
+        j=$((i + h))
+        if [ "$j" -le "$n" ]; then
+            eval "a=\$_APC_$j"; printf "%-$(( vw - w + 3 ))s%-${rw}s %b" "" "${a%%|*}:" "$(_row_value "$a")"
+        fi
+        printf "\n"; i=$((i + 1))
+    done
+    i=1; while [ "$i" -le "$n" ]; do unset "_APC_$i"; i=$((i + 1)); done
+}
+_aps_enable_flow() {
+    if spin_run "Enabling Access Point Support" aps_enable; then
+        print_success "Access Point Support enabled - refresh GL.iNet's Admin Panel to see the pages"
+    else
+        print_error "Access Point Support is enabled, but part of it didn't take: Reinstall tries again"
+    fi
+}
+_aps_disable_flow() {
+    if spin_run "Disabling Access Point Support" aps_disable; then
+        print_success "Access Point Support disabled - GL.iNet's pages and settings are back as GL.iNet had them"
+    else
+        print_error "Access Point Support wasn't disabled: another change to it was still running - try again"
+    fi
+}
+_aps_do() {   # <lifecycle action>
+    case "$1" in
+        enable|reinstall) _aps_enable_flow ;;
+        disable) _aps_disable_flow ;;
+    esac
+}
+_aps_toggle_persistence() {
+    if glpersist_is_on aps; then glpersist_disable aps; _persist_msg off "Access Point Support"
+    elif glpersist_enable aps; then _persist_msg on "Access Point Support"
+    else print_error "Could not enable persistence (no installable toolkit copy found)"; fi
+}
+# the address: FIXED (the current one by default - D3) or from the main router's DHCP
+_aps_ip_ok() {   # <address> -> on this access point's subnet, a host address, not the main router
+    local c n; c=$(_aps_lan_cidr)
+    printf '%s' "$1" | grep -qE '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' || return 1
+    n=$(ipcalc.sh "$1/${c#*/}" 2>/dev/null | sed -n 's/^NETWORK=//p')
+    [ "$n" = "$(ipcalc.sh "$c" 2>/dev/null | sed -n 's/^NETWORK=//p')" ] || return 1
+    [ "$1" != "$(_aps_gw)" ] && [ "${1##*.}" != 0 ] && [ "${1##*.}" != 255 ]
+}
+_aps_fixed_flow() {
+    local cur a ip net; cur=$(_aps_lan_cidr); net=${cur%.*}; cur=${cur%/*}
+    printf "Use %s as this access point's fixed address? [Y/n]: " "$cur"; read -r a; printf "\n"
+    case "$a" in
+        0) print_info "No change"; return 0 ;;
+        n|N) printf "Enter the fixed address (%s.1-254): " "$net"; read -r ip; printf "\n"
+             while :; do
+                 [ "$ip" = 0 ] && return 0
+                 _aps_ip_ok "$ip" && break
+                 print_error "Invalid entry: valid values are $net.1-254, other than the main router"
+                 printf "Enter the fixed address (%s.1-254, 0 to cancel): " "$net"; read -r ip; printf "\n"
+             done ;;
+        *) ip=$cur ;;
+    esac
+    if spin_run "Setting the fixed address" aps_fixed_set "$ip" && aps_sync 30; then
+        print_success "Fixed address enabled: $ip"
+    else print_error "The fixed address wasn't set: the main router's address couldn't be read"; fi
+}
+_aps_dhcp_flow() {
+    local a
+    printf "Take this access point's address from the main router's DHCP? Its address may change [y/N]: "; read -r a; printf "\n"
+    case "$a" in y|Y) ;; *) print_info "No change"; return 0 ;; esac
+    spin_run "Switching to the main router's DHCP" aps_fixed_clear; aps_sync 30
+    print_success "Fixed address disabled"
+}
+_aps_vlan_wifi_on() { _apsux show wireless | sed -n -e "s/^wireless\.\([^.]*\)\.network='guest'$/\1/p" -e "s/^wireless\.\([^.]*\)\.network='iot'$/\1/p" | while read -r w; do [ "$(_apsu get "wireless.$w.disabled")" = 1 ] || { echo y; break; }; done | grep -q y; }
+_aps_vlan_flow() {
+    local a
+    if aps_vlan_on; then
+        if _aps_vlan_wifi_on; then
+            printf "Guest and IoT Wi-Fi turns off too. Disable Guest and IoT VLANs? [y/N]: "; read -r a; printf "\n"
+            case "$a" in y|Y) ;; *) print_info "No change"; return 0 ;; esac
+        fi
+        spin_run "Disabling Guest and IoT VLANs" aps_vlan_disable
+        print_success "Guest and IoT VLANs disabled"
+    elif spin_run "Enabling Guest and IoT VLANs" aps_vlan_enable; then
+        print_success "Guest and IoT VLANs enabled: $(aps_vlan_ids)"
+    else
+        print_error "Guest and IoT VLANs weren't enabled - try again"
+    fi
+}
+aps_turn_back_on_screen() {
+    local k nm was a s
+    [ -n "$(nm_ap_items)" ] || { print_info "Nothing to turn back on"; press_any_key; return 0; }
+    s=$(nm_ap_since)
+    printf " %bTurned off by GL.iNet at the switch to Access Point mode%b%s\n" "$CYAN" "$RESET" "${s:+ ($s)}"
+    nm_ap_items | while IFS='|' read -r k nm was; do [ -n "$k" ] && printf "   %-24s %bwas %s%b\n" "$nm:" "$GREY" "$was" "$RESET"; done
+    printf "\nTurn these back on? [Y/n]: "; read -r a; printf "\n"
+    case "$a" in
+        0) print_info "No change"; press_any_key; return 0 ;;
+        n|N) printf "Forget them instead? [y/N]: "; read -r a; printf "\n"
+             case "$a" in y|Y) nm_ap_done; print_info "No change - settings left as they are" ;; *) print_info "No change" ;; esac
+             press_any_key; return 0 ;;
+    esac
+    aps_turn_back_on
+    press_any_key
+}
+manage_ap_support() {
+    local state acts n a key choice FX_N VL_N TB_N PER_N
+    while true; do
+        clear
+        print_centered_header "Access Point Support"
+        aps_notices | _cli_notices
+        _aps_status_block
+        if ! aps_in_ap; then
+            # not an access point: the AdGuardHome-unavailable shape (STATUS + Back); still enabled -> Disable too
+            n=0
+            aps_enabled && { n=1; printf "%s%sDisable\n" "$N1" "$NSEP"; }
+            printf "%s%sBack\n" "$N0" "$NSEP"
+            printf "%s Help\n" "$NQ"
+            if [ "$n" = 1 ]; then printf "\nChoose [1/0/?]: "; else printf "\nChoose [0/?]: "; fi
+            read -r choice; printf "\n"
+            case "$choice" in
+                0) return ;;
+                \?|h|H|❓) show_ap_support_help ;;
+                1) if [ "$n" = 1 ]; then _aps_disable_flow; press_any_key; else print_error "Invalid option"; sleep 1; fi ;;
+                *) print_error "Invalid option"; sleep 1 ;;
+            esac
+            continue
+        fi
+        state=$(_lc_state 0 : aps_enabled aps_intact)
+        acts=$(_lc_actions "$state" 0); n=0
+        for a in $acts; do
+            n=$((n + 1)); eval "APS_ACT_${n}=\"$a\""
+            printf "%s%s%s\n" "$(_lc_num "$n")" "$NSEP" "$(_lc_label "$a")"
+        done
+        FX_N=""; TB_N=""
+        if [ "$state" != DISABLED ]; then
+            n=$((n + 1)); FX_N=$n
+            if aps_fixed_on || [ "$(_apsu get network.lan.proto)" = static ]; then a="Use the Main Router's DHCP"; else a="Use a Fixed Address"; fi
+            printf "%s%s%s\n" "$(_lc_num "$n")" "$NSEP" "$a"
+            VL_N=""
+            if aps_vlan_supported; then
+                n=$((n + 1)); VL_N=$n
+                if aps_vlan_on; then a="Disable Guest and IoT VLANs"; else a="Enable Guest and IoT VLANs"; fi
+                printf "%s%s%s\n" "$(_lc_num "$n")" "$NSEP" "$a"
+            fi
+            if [ -n "$(nm_ap_items)" ]; then n=$((n + 1)); TB_N=$n; printf "%s%sTurn Back On\n" "$(_lc_num "$n")" "$NSEP"; fi
+        fi
+        n=$((n + 1)); PER_N=$n
+        if glpersist_is_on aps; then a="Disable Persistence"; else a="Enable Persistence"; fi
+        printf "%s%s%s\n" "$(_lc_num "$n")" "$NSEP" "$a"
+        printf "%s%sBack\n" "$N0" "$NSEP"
+        printf "%s Help\n" "$NQ"
+        printf "\nChoose [1-%s/0/?]: " "$n"
+        read -r choice; printf "\n"
+        case "$choice" in
+            0) return ;;
+            \?|h|H|❓) show_ap_support_help; continue ;;
+            *[!0-9]*|"") print_error "Invalid option"; sleep 1; continue ;;
+        esac
+        if [ "$choice" = "$PER_N" ]; then
+            if [ "$state" = DISABLED ]; then print_warning "Enable Access Point Support first, then enable persistence"
+            else _aps_toggle_persistence; fi
+            press_any_key; continue
+        fi
+        if [ "$choice" = "$FX_N" ]; then
+            if aps_fixed_on || [ "$(_apsu get network.lan.proto)" = static ]; then _aps_dhcp_flow; else _aps_fixed_flow; fi
+            press_any_key; continue
+        fi
+        if [ "$choice" = "$VL_N" ]; then _aps_vlan_flow; press_any_key; continue; fi
+        if [ "$choice" = "$TB_N" ]; then aps_turn_back_on_screen; continue; fi
+        if [ "$choice" -ge 1 ] && [ "$choice" -le "$(echo $acts | wc -w)" ]; then
+            eval "key=\$APS_ACT_${choice}"
+            _aps_do "$key"; press_any_key
+        else
+            print_error "Invalid option"; sleep 1
+        fi
     done
 }
 
@@ -18750,6 +21688,7 @@ The Service line shows one of:
 • ENABLED       - on and listening on port 8989.
 • SERVICE DOWN  - it's enabled but nothing is listening (it didn't start).
 
+{cli}
 Actions by state:
 • Install and enable - installs the librespeed-go package, configures it, and starts
   the service. (Shown when NOT INSTALLED.)
@@ -18761,6 +21700,18 @@ Actions by state:
 • Uninstall - removes the librespeed-go package and its persistence entries entirely.
 • Enable/Disable Persistence - keep the binary and settings across firmware updates
   (adds them to the sysupgrade backup). Available once it is enabled.
+{/cli}
+{web}
+On this page:
+• NOT INSTALLED - Install and Enable installs the librespeed-go package and turns
+  it on.
+• Installed - the Service switch turns it on or off, and the Persistence
+  switch keeps it across firmware updates (it appears once Service is on).
+  Change them, then Apply - it stays pale until something changes. Uninstall
+  (red) removes it and its settings.
+• SERVICE DOWN - the Service switch is greyed: Reinstall repairs it,
+  Uninstall removes it.
+{/web}
 HELPEOF
 }
 
@@ -18839,6 +21790,7 @@ _ls_disable_flow() {
     print_success "LibreSpeed disabled (the package is kept - Enable is instant)"
 }
 _ls_reinstall_flow() {
+    pkg_wait_ui || return 0     # another install running: wait for it with the countdown (it waited silently under the step)
     spin_run "Reinstalling the librespeed-go package" _ls_reinstall_pkg
     if spin_run "Starting the LibreSpeed service" _ls_start_service; then
         print_success "LibreSpeed reinstalled and running"
@@ -18851,7 +21803,12 @@ _ls_uninstall_flow() {
     local ans
     printf "This removes the librespeed-go package and its config. Uninstall? [y/N]: "; read -r ans; printf "\n"
     case "$ans" in y|Y) : ;; *) print_info "No change"; return ;; esac
+    pkg_wait_ui || return 0     # another install running: wait for it first - it waited silently under the step
     spin_run "Uninstalling the librespeed-go package" _ls_uninstall
+    # said "uninstalled" whatever happened: the package still there is said plainly (2026-12-08)
+    if pkg_is_installed librespeed-go; then
+        fail_report "The librespeed-go package couldn't be removed" "" "Try Uninstall again in a few minutes"; return 0
+    fi
     print_success "LibreSpeed uninstalled"
 }
 _ls_toggle_persistence() {
@@ -18952,8 +21909,7 @@ install_ookla_speedtest() {   # [ondemand] - a benchmark run may use RAM (/tmp) 
                 # Ookla publishes no MIPS binary, and it couldn't be persisted to the
                 # tiny flash here anyway, so explain that and point at the path that works.
                 print_error "Ookla Speedtest can't be installed as a package here"
-                print_info "Ookla ships no MIPS build ($arch), so there's no binary to"
-                print_info "persist to this router's flash"
+                print_info "Ookla ships no MIPS build ($arch), so there's no binary to\npersist to this router's flash"
                 printf "\n"
                 print_info "The speedtest.net test still runs on MIPS, via speedtest-go, on demand\n(System Benchmarks → Ookla Internet Speedtest)"
                 press_any_key
@@ -18980,7 +21936,7 @@ install_ookla_speedtest() {   # [ondemand] - a benchmark run may use RAM (/tmp) 
         if "$_odest/speedtest" --version 2>&1 | grep -qi "ookla"; then
             [ "$SPACE_ALT" = tmp ] && OOKLA_BIN="$_odest/speedtest"
             print_success "Installed: $("$_odest/speedtest" --version | head -n1)"
-            [ "$SPACE_ALT" = tmp ] && print_info "Running from RAM - it's gone after a reboot"
+            [ "$SPACE_ALT" = tmp ] && print_info "Running from RAM: removed at restart"
             rm -f "$SPIN_LOG" 2>/dev/null
         else
             rm -f "$_odest/speedtest"      # never leave a partial/broken binary behind
@@ -19077,6 +22033,15 @@ bench_rsa_col() {
 # Render one cipher leaderboard table: rows sorted by throughput (1420 B)
 # descending, this device highlighted. Args: title small_col tput_col ceil_col
 # datafile my_id. Columns in datafile are 1=id 2=label 3=cpu 4..9=cipher sizes.
+# A leaderboard's Device names: GL's common name for each model (gl_model_name - GL keeps the list, so no table of
+# ours goes stale), else GL-<MODEL>. The reference tables carry an empty label column, filled here
+_bench_name() { local n; n=$(gl_model_name "$1" </dev/null); [ -n "$n" ] && printf '%s' "$n" || printf 'GL-%s' "$(printf '%s' "$1" | tr 'a-z' 'A-Z')"; }
+_bench_named() {   # <table text> -> the same rows, column 2 filled
+    _gl_products_fetch >/dev/null 2>&1
+    printf '%s\n' "$1" | while IFS='|' read -r id _l rest; do
+        [ -n "$id" ] && printf '%s|%s|%s\n' "$id" "$(_bench_name "$id")" "$rest"
+    done
+}
 bench_render_cipher() {
     local title="$1" sc="$2" tc="$3" cc="$4" df="$5" id="$6" base
     base=$(awk -F'|' -v id="$id" -v c="$tc" '$1==id{print $c; exit}' "$df")
@@ -19207,13 +22172,16 @@ bench_cpu_stress() {
         stress_what="$cpu_logical $_cw"
     fi
     
-    printf "\nHow many seconds to run stress test? [default: 60]: "
-    read -r duration
-    [ -z "$duration" ] && duration=60
-    
-    case "$duration" in
-        ''|*[!0-9]*) duration=60 ;;
-    esac
+    printf "\n"
+    if [ -n "${1:-}" ]; then duration=$1          # the page's job passes its seconds
+    else
+        ask_yes_default "Run for 60 seconds?"
+        case $? in
+            0) duration=60 ;;
+            2) press_any_key; return 0 ;;
+            *) ASK_LO=10; ASK_HI=600; ask_text "Enter seconds" "10-600" ask_chk_num || return 0; duration=$TEXT_ANS ;;
+        esac
+    fi
 
     raw_start=$(get_cpu_temp)
     start_temp_str=$(get_temp)
@@ -19311,22 +22279,23 @@ bench_crypto() {
 
     # Reference results, keyed on /proc/gl-hw-info/model. Add a tested
     # device by appending one line in the same column order:
-    # id|label|cpu|aes64|aes1420|aes16k|cha64|cha1420|cha16k|rsa_sign|rsa_verify
-    bench_ref='be14000|Flint 4|MT7988a|342047|662912|715487|116011|214298|259237|163.5|6140.7
-mt3600be|Beryl 7|MT7987a|267728|621208|721917|126357|258082|323188|182.9|6850.8
-be3600|Slate 7|IPQ5332|148704|390262|469676|68462|158269|185704|103.4|3908.5
-mt6000|Flint 2|MT7986a|35969|403625|784938|128188|285938|336125|186.4|6906.5
-mt3000|Beryl AX|MT7981|174738|403199|465470|84051|166484|209360|118.7|4446.3
-mt5000|Brume 3|MT7987a|268078|621323|723411|126278|257233|323477|181.8|6816.4
-be9300|Flint 3|IPQ5332|186703|533571|639020|84930|216067|250916|139.7|5180.6
-mt1300|Beryl|MT7621|5522|5944|5759|21915|27148|27613|10.4|397.6
-mg1300|Mango 2|MT7621|5754|5947|5969|22320|27500|28326|10.5|411.1'
+    # id||cpu|aes64|aes1420|aes16k|cha64|cha1420|cha16k|rsa_sign|rsa_verify  (column 2 stays empty: _bench_named fills in GL's name)
+    bench_ref='be14000||MT7988a|342047|662912|715487|116011|214298|259237|163.5|6140.7
+mt3600be||MT7987a|267728|621208|721917|126357|258082|323188|182.9|6850.8
+be3600||IPQ5332|148704|390262|469676|68462|158269|185704|103.4|3908.5
+mt6000||MT7986a|35969|403625|784938|128188|285938|336125|186.4|6906.5
+mt3000||MT7981|174738|403199|465470|84051|166484|209360|118.7|4446.3
+mt5000||MT7987a|268078|621323|723411|126278|257233|323477|181.8|6816.4
+be9300||IPQ5332|186703|533571|639020|84930|216067|250916|139.7|5180.6
+mt1300||MT7621|5522|5944|5759|21915|27148|27613|10.4|397.6
+mg1300||MT7621|5754|5947|5969|22320|27500|28326|10.5|411.1'
 
     my_id=$(cat /proc/gl-hw-info/model 2>/dev/null)
     [ -z "$my_id" ] && my_id="thisdevice"
+    bench_ref=$(_bench_named "$bench_ref")   # each model's common name, from GL (gl_model_name)
     my_label=$(printf '%s\n' "$bench_ref" | awk -F'|' -v id="$my_id" '$1==id{print $2; exit}')
     my_cpu=$(printf '%s\n' "$bench_ref" | awk -F'|' -v id="$my_id" '$1==id{print $3; exit}')
-    [ -z "$my_label" ] && my_label="$my_id"
+    [ -z "$my_label" ] && my_label=$(_bench_name "$my_id")
     [ -z "$my_cpu" ] && my_cpu=$(get_cpu_vendor_model | awk '{print $NF}')
 
     print_info "Measuring this device - stop VPN, SQM and heavy traffic for accurate, comparable numbers"
@@ -19434,22 +22403,23 @@ bench_disk_io() {
     read_speed=$(awk -v sz="$test_size" -v ms="$r_ms" 'BEGIN{printf "%.2f", (sz*1000)/ms}')
 
     # Reference results, keyed on /proc/gl-hw-info/model. Add a tested
-    # device by appending one line: id|label|cpu|write_mbs|read_mbs
-    bench_ref='be14000|Flint 4|MT7988a|149.48|165.29
-mt3600be|Beryl 7|MT7987a|124.70|11.00
-be3600|Slate 7|IPQ5332|75.72|51.50
-mt6000|Flint 2|MT7986a|52.72|154.00
-mt3000|Beryl AX|MT7981|82.78|16.21
-mt5000|Brume 3|MT7987a|38.93|42.32
-be9300|Flint 3|IPQ5332|13.72|81.70
-mt1300|Beryl|MT7621|0.24|12.54
-mg1300|Mango 2|MT7621|22.07|4.80'
+    # device by appending one line: id||cpu|write_mbs|read_mbs (column 2 stays empty: GL's name is filled in)
+    bench_ref='be14000||MT7988a|149.48|165.29
+mt3600be||MT7987a|124.70|11.00
+be3600||IPQ5332|75.72|51.50
+mt6000||MT7986a|52.72|154.00
+mt3000||MT7981|82.78|16.21
+mt5000||MT7987a|38.93|42.32
+be9300||IPQ5332|13.72|81.70
+mt1300||MT7621|0.24|12.54
+mg1300||MT7621|22.07|4.80'
 
     my_id=$(cat /proc/gl-hw-info/model 2>/dev/null)
     [ -z "$my_id" ] && my_id="thisdevice"
+    bench_ref=$(_bench_named "$bench_ref")   # each model's common name, from GL (gl_model_name)
     my_label=$(printf '%s\n' "$bench_ref" | awk -F'|' -v id="$my_id" '$1==id{print $2; exit}')
     my_cpu=$(printf '%s\n' "$bench_ref" | awk -F'|' -v id="$my_id" '$1==id{print $3; exit}')
-    [ -z "$my_label" ] && my_label="$my_id"
+    [ -z "$my_label" ] && my_label=$(_bench_name "$my_id")
     [ -z "$my_cpu" ] && my_cpu=$(get_cpu_vendor_model | awk '{print $NF}')
 
     bench_data="/tmp/.glnet-bench.$$"
@@ -19501,22 +22471,23 @@ bench_memory_io() {
     mem_speed=$(awk -v sz="$test_size" -v ms="$m_ms" 'BEGIN{printf "%.2f", (sz*1000)/ms}')
 
     # Reference results, keyed on /proc/gl-hw-info/model. Add a tested
-    # device by appending one line: id|label|cpu|mem_mbs
-    bench_ref='be14000|Flint 4|MT7988a|5271.48
-mt3600be|Beryl 7|MT7987a|4361.12
-be3600|Slate 7|IPQ5332|3006.13
-mt6000|Flint 2|MT7986a|5401.50
-mt3000|Beryl AX|MT7981|2983.29
-mt5000|Brume 3|MT7987a|4492.36
-be9300|Flint 3|IPQ5332|4277.16
-mt1300|Beryl|MT7621|179.39
-mg1300|Mango 2|MT7621|465.66'
+    # device by appending one line: id||cpu|mem_mbs (column 2 stays empty: GL's name is filled in)
+    bench_ref='be14000||MT7988a|5271.48
+mt3600be||MT7987a|4361.12
+be3600||IPQ5332|3006.13
+mt6000||MT7986a|5401.50
+mt3000||MT7981|2983.29
+mt5000||MT7987a|4492.36
+be9300||IPQ5332|4277.16
+mt1300||MT7621|179.39
+mg1300||MT7621|465.66'
 
     my_id=$(cat /proc/gl-hw-info/model 2>/dev/null)
     [ -z "$my_id" ] && my_id="thisdevice"
+    bench_ref=$(_bench_named "$bench_ref")   # each model's common name, from GL (gl_model_name)
     my_label=$(printf '%s\n' "$bench_ref" | awk -F'|' -v id="$my_id" '$1==id{print $2; exit}')
     my_cpu=$(printf '%s\n' "$bench_ref" | awk -F'|' -v id="$my_id" '$1==id{print $3; exit}')
-    [ -z "$my_label" ] && my_label="$my_id"
+    [ -z "$my_label" ] && my_label=$(_bench_name "$my_id")
     [ -z "$my_cpu" ] && my_cpu=$(get_cpu_vendor_model | awk '{print $NF}')
 
     bench_data="/tmp/.glnet-bench.$$"
@@ -19720,12 +22691,19 @@ show_uci_help() {
 System Configuration Viewer - Quick Help
 
 Read-only, curated views of the router's live UCI configuration - nothing here
-changes anything. Each screen pages so long output never scrolls off: [N]/[P]
-to move between pages, [0] to go back.
+changes anything.
+{cli}
+Each screen pages so long output never scrolls off: [N]/[P] to move between
+pages, [0] to go back.
 
 The screens
 ───────────
   1 Wireless   2 Network   3 Firewall   4 VPN   5 System   6 Cloud
+{/cli}
+{web}
+Each view is a tab: Wireless Networks, Network Configuration, Firewall, VPN
+Configuration, System Settings and Cloud Services, one card per section.
+{/web}
 
 Network now covers every interface, DHCP pools + static leases, routes and DNS;
 Firewall shows the default policy, zones, forwardings, port forwards and rules;
@@ -20344,6 +23322,12 @@ _ost_space_check() {
     return 0
 }
 
+# <url> <file|-> - curl when the router has it, else wget. GL's 4.9.3 (BE14000, 2026-11-23) ships a uclient-fetch
+# (its wget) that times out on every HTTPS connection to GitHub while curl on the same router gets the 31 MB in ~1 s
+_ost_get() {
+    if command -v curl >/dev/null 2>&1; then curl -fsSL -m 600 -o "$2" "$1" 2>/dev/null
+    else wget -O "$2" "$1" >/dev/null 2>&1; fi
+}
 # Download + (re)install the app: deps, source pick, space gate, fetch/extract, write config +
 # init, start. Used by Install-and-enable (fresh) and by Reinstall (SERVICE_DOWN remediation).
 # No press_any_key - the menu loop owns the single pause after the action.
@@ -20358,7 +23342,7 @@ _ost_do_install() {
     if [ "${OST_DL_MODE:-stream}" = stream ]; then
         # Official: stream the .tar.gz straight into the docroot - no archive ever lands on flash,
         # so peak flash use is just the ~31M extracted app (not zip + app).
-        _ost_stream() { wget -O - "$OST_DL_URL" 2>/dev/null | tar -xz -C "$OST_INSTALL_DIR" 2>/dev/null; [ -d "$OST_INSTALL_DIR/Speed-Test-main" ]; }
+        _ost_stream() { _ost_get "$OST_DL_URL" - | tar -xz -C "$OST_INSTALL_DIR" 2>/dev/null; [ -d "$OST_INSTALL_DIR/Speed-Test-main" ]; }
         if ! spin_run "Downloading and extracting OpenSpeedTest" _ost_stream; then
             fail_report "Download or extract failed" "" "Check the router's internet connection, then retry"
             rm -rf "$OST_INSTALL_DIR/Speed-Test-main"; return 1
@@ -20366,7 +23350,7 @@ _ost_do_install() {
     else
         # Mirror: a .zip can't be streamed (central directory is at the end), so stage it in /tmp (RAM),
         # extract to flash, then drop the temp zip - flash peak stays at just the extracted app.
-        _ost_fetch_zip() { wget -O /tmp/ost_main.zip "$OST_DL_URL" >/dev/null 2>&1 && [ -s /tmp/ost_main.zip ]; }
+        _ost_fetch_zip() { _ost_get "$OST_DL_URL" /tmp/ost_main.zip && [ -s /tmp/ost_main.zip ]; }
         _ost_extract()   { unzip -o /tmp/ost_main.zip -d "$OST_INSTALL_DIR" >/dev/null 2>&1; rm -f /tmp/ost_main.zip; [ -d "$OST_INSTALL_DIR/Speed-Test-main" ]; }
         if ! spin_run "Downloading OpenSpeedTest" _ost_fetch_zip; then
             fail_report "Download failed" "" "Check the router's internet connection, then retry"
@@ -20489,6 +23473,7 @@ The Service line shows one of:
 • ENABLED       - on and serving on port 8888.
 • SERVICE DOWN  - it's enabled but nginx isn't running (the page won't load).
 
+{cli}
 Actions by state:
   • Install and enable: installs any missing dependencies (nginx, unzip, wget),
     downloads the web app from your chosen source (offering a mounted external
@@ -20503,6 +23488,19 @@ Actions by state:
     its files to the sysupgrade backup). Off by default to save space.
   • Diagnostics: reports whether the service is running and the port is listening,
     and shows the URL to open.
+{/cli}
+{web}
+On this page:
+• NOT INSTALLED - Install and Enable installs the web app (choosing the download
+  source) and turns it on.
+• Installed - the Service switch turns it on or off, and the Persistence
+  switch keeps it across firmware updates (it appears once Service is on).
+  Change them, then Apply - it stays pale until something changes. Uninstall
+  (red) removes it and its settings.
+• Diagnostics stays a button: it checks the service and port and shows the URL.
+• SERVICE DOWN - the Service switch is greyed: Reinstall repairs it,
+  Uninstall removes it.
+{/web}
 
 Space needed
 ────────────
@@ -20679,7 +23677,7 @@ _api_hw_status() {   # <overview|crypto|network|wireless> [--reveal]
             printf '"revealed":%s,"sections":[' "$([ "$rv" = 1 ] && echo true || echo false)"
             printf '{"title":"System Information","rows":['
             sep=""
-            for r in "Model|$hostname|fact|" "Firmware|$fw|fact|" "Uptime|$(hw_uptime_text)|fact|uptime" "Device MAC|$m|fact|" "Device SN|$sn|fact|" "Device ID|$dd|fact|"; do
+            for r in "Model|$model_label|fact|" "Firmware|$fw|fact|" "Uptime|$(hw_uptime_text)|fact|uptime" "Device MAC|$m|fact|" "Device SN|$sn|fact|" "Device ID|$dd|fact|"; do
                 lbl=${r%%|*}; r=${r#*|}; val=${r%%|*}; r=${r#*|}; tone=${r%%|*}; r=${r#*|}
                 [ -n "$val" ] || continue; printf '%s' "$sep"; sep=","; _api_hw_row "$lbl" "$val" "$tone" "$r"
             done
@@ -20718,7 +23716,7 @@ _api_hw_status() {   # <overview|crypto|network|wireless> [--reveal]
             printf '"radios":['; first=1
             while IFS='|' read -r radio iface band wgen proto htmode mimo ch; do
                 [ "$first" = 1 ] || printf ','; first=0
-                printf '{"radio":%s,"rows":[%s,%s,%s,%s,%s,%s]}' "$(_json_str "$radio")" "$(_api_hw_row Interface "$iface" fact)" \
+                printf '{"radio":%s,"rows":[%s,%s,%s,%s,%s,%s]}' "$(_json_str "$radio")" "$(case "$iface" in *" (off)") _api_hw_row Interface "$iface" grey ;; *) _api_hw_row Interface "$iface" fact ;; esac)" \
                     "$(_api_hw_row Band "$band${wgen:+  ($wgen)}" fact)" "$(_api_hw_row Protocol "$proto" fact)" "$(_api_hw_row "HT Mode" "$htmode" fact)" \
                     "$(_api_hw_row MIMO "$mimo" fact)" "$(_api_hw_row Channel "$ch" fact)"
             done < "/tmp/.glhwapi.$$"
@@ -20759,7 +23757,10 @@ ws_msg()   { ws msg "$1" "$2" "${3:-}"; }           # <tone> <text> [fix]
 ws_detail(){ ws detail "$1"; }
 ws_card()  { ws card "$1" "${2:-}" "${3:-}"; }    # <title> [half] [aside - a note at the header's right]
 ws_end()   { ws endcard; }
-ws_row()   { ws row "$1" "$2" "${3:-fact}" "${4:-}" "${5:-}" "${6:-0}"; }   # <label> <value> [tone] [key] [note] [level: 1 = a sub-row]
+ws_row()   { ws row "$1" "$2" "${3:-fact}" "${4:-}" "${5:-}" "${6:-0}" "${7:-}" "${8:-}"; }   # <label> <value> [tone] [key] [note] [level: 1 = a sub-row] [gear: an act id] [when: a form switch's id - shown only while it's on]
+# [gear] = GL's per-row gear (Multi-WAN's Interface Status): the row's setting opens in GL's centred dialog - that act's
+# fields - and the act leaves the card's footer
+ws_frow()  { ws row "" "$1" field; }   # <field id> - where a form's (switch) row sits among the status rows
 ws_notice() { [ -n "$2" ] && ws notice "$1" "$(printf '%s' "$2" | sed 's/\\n/ /g')"; }   # <warning|error|info> <text> - top of the card it's in, else of the tab
 ws_note()  { ws note "$1"; }
 ws_pre()   { printf '%s\n' "$1" | while IFS= read -r _wl; do ws pre "$_wl"; done; }
@@ -20767,7 +23768,8 @@ ws_th()    { ws th "$@"; }
 ws_tr()    { ws tr "$@"; }
 ws_act()   { ws act "$1" "$2" "${3:-}" "${4:-}" "${5:-}" "${6:-run}"; }   # <id> <label> [style] [ask] [warning] [mode]
 ws_field() { ws field "$1" "$2" "${3:-text}" "${4:-}" "${5:-}" "${6:-}" "${7:-}"; } # <id> <label> [type] [value] [options] [help] [when]
-# [when] = the id of a check box the field belongs to: shown (and sent) only while it's ticked.
+# [when] = the id of a check box the field belongs to: shown (and sent) only while it's ticked - or conditions on other
+# fields' values, "<id>=<value>" / "<id>!=<value>", joined with & (Set Up Heartbeat: "beat_svc=hc&beat_how=auto").
 # A password's [options] "match:<id>" = must equal that field (a Confirm Password)
 ws_live()  { ws live "$1"; }
 ws_change() { ws change; }   # after ws_act: a setting dialog (opens on current values) - its button waits for a change
@@ -20795,8 +23797,9 @@ _ws_json() {   # <screen> <tab>
     function flushcard() { flushact(); if (!incard) return
         c = "{\"title\":" e(ct) ",\"half\":" (chalf ? "true" : "false") ",\"aside\":" e(caside) ",\"rows\":[" crows "],\"notes\":[" cnotes "],\"pre\":" e(cpre) ",\"headers\":[" cth "],\"table\":[" ctr "],\"actions\":[" cacts "]" \
             (ced != "" ? ",\"editor\":" e(ced) ",\"kind\":" e(ckind) ",\"meter\":" (cmeter == "" ? "null" : cmeter) ",\"erows\":[" cerows "]" : "") \
-            (ctiles != "" ? ",\"tiles\":[" ctiles "]" : "") (cnot != "" ? ",\"notices\":[" cnot "]" : "") "}"
-        cards = add(cards, c); incard = 0; crows = cnotes = cth = ctr = cacts = cpre = ced = cmeter = cerows = ctiles = cnot = ""; cpn = 0 }
+            (ctiles != "" ? ",\"tiles\":[" ctiles "]" : "") (cnot != "" ? ",\"notices\":[" cnot "]" : "") \
+            (csched != "" ? ",\"sched\":{" csched ",\"days\":[" csdays "]}" : "") "}"
+        cards = add(cards, c); incard = 0; crows = cnotes = cth = ctr = cacts = cpre = ced = cmeter = cerows = ctiles = cnot = csched = csdays = ""; cpn = 0 }
     $1 == "title"  { title = $2 }
     $1 == "tab"    { tabs = add(tabs, "{\"id\":" e($2) ",\"title\":" e($3) ",\"wait\":" e($4) "}") }
     $1 == "tabsel" { tsel = $2 }
@@ -20804,7 +23807,7 @@ _ws_json() {   # <screen> <tab>
     $1 == "detail" { if (msg == 1 && !mdone) md = add(md, e($2)) }
     $1 == "card"   { flushcard(); incard = 1; ct = $2; chalf = ($3 == "half"); caside = $4; if (msg == 1) mdone = 1 }
     $1 == "endcard"{ flushcard() }
-    $1 == "row"    { crows = add(crows, "{\"label\":" e($2) ",\"value\":" e($3) ",\"tone\":" e($4 == "" ? "fact" : $4) ",\"key\":" e($5) ",\"note\":" e($6) ",\"level\":" ($7 + 0) "}") }
+    $1 == "row"    { crows = add(crows, "{\"label\":" e($2) ",\"value\":" e($3) ",\"tone\":" e($4 == "" ? "fact" : $4) ",\"key\":" e($5) ",\"note\":" e($6) ",\"level\":" ($7 + 0) ",\"gear\":" e($8) ",\"when\":" e($9) "}") }
     # a notice sits at the top of what it is about: inside a card -> that card; before the first card -> the tab
     $1 == "notice" { nt = "{\"tone\":" e($2) ",\"text\":" e($3) "}"; if (incard) cnot = add(cnot, nt); else snot = add(snot, nt) }
     $1 == "note"   { cnotes = add(cnotes, e($2)) }
@@ -20816,16 +23819,20 @@ _ws_json() {   # <screen> <tab>
     $1 == "field"  { af = add(af, "{\"id\":" e($2) ",\"label\":" e($3) ",\"type\":" e($4 == "" ? "text" : $4) ",\"value\":" e($5) ",\"options\":" e($6) ",\"help\":" e($7) ",\"when\":" e($8) "}") }
     $1 == "change" { if (ah != "") ah = ah ",\"change\":true" }
     $1 == "live"   { live = $2 + 0 }
+    $1 == "glreload" { glr = 1 }
     $1 == "editor" { ced = $2; ckind = ($3 == "" ? "agh" : $3) }
     $1 == "tile"   { ctiles = add(ctiles, "{\"label\":" e($2) ",\"value\":" e($3) ",\"unit\":" e($4) ",\"note\":" e($5) "}") }
     $1 == "emeter" { cmeter = "{\"mt\":" ($2 + 0) ",\"st\":" ($3 + 0) ",\"cap\":" ($4 + 0) "}" }
+    $1 == "sched"  { csched = "\"dl\":" e($2) ",\"at\":" e($3) }
+    $1 == "sday"   { csdays = add(csdays, "{\"id\":" e($2) ",\"name\":" e($3) ",\"v\":" e($4) "}") }
     $1 == "erow"   { cerows = add(cerows, "{\"id\":" e($2) ",\"name\":" e($3) ",\"type\":" e($4) ",\"sec\":" e($5) ",\"oi\":" ($6 + 0) ",\"oe\":" ($7 + 0) ",\"ti\":" ($8 + 0) ",\"te\":" ($9 + 0) ",\"rules\":" ($10 + 0) ",\"est\":" ($11 + 0) "}") }
-    $1 == "job"    { job = "{\"id\":" e($2) ",\"title\":" e($3) "}" }
+    $1 == "msgjob" { mj = $2 }
+    $1 == "job"    { job = "{\"id\":" e($2) ",\"title\":" e($3) ($4 == "run" ? ",\"quiet\":true" : "") "}" }
     $1 == "reader" { reader = "{\"title\":" e($2) ",\"format\":" e($3) ",\"text\":" e($4) "}" }
     END { flushcard(); flushact()
-        m = msg == 1 ? "{\"tone\":" e(mt) ",\"text\":" e(mx) ",\"details\":[" md "],\"fix\":" e(mf) "}" : "null"
-        printf "{\"ok\":true,\"screen\":%s,\"title\":%s,\"tab\":%s,\"tabs\":[%s],\"message\":%s,\"notices\":[%s],\"actions\":[%s],\"cards\":[%s],\"live\":%d,\"job\":%s,\"reader\":%s}\n", \
-            e(scr), e(title), e(tsel), tabs, m, snot, pacts, cards, live, (job == "" ? "null" : job), (reader == "" ? "null" : reader) }'
+        m = msg == 1 ? "{\"tone\":" e(mt) ",\"text\":" e(mx) ",\"details\":[" md "],\"fix\":" e(mf) (mj != "" ? ",\"job\":" e(mj) : "") "}" : "null"
+        printf "{\"ok\":true,\"screen\":%s,\"title\":%s,\"tab\":%s,\"tabs\":[%s],\"message\":%s,\"notices\":[%s],\"actions\":[%s],\"cards\":[%s],\"live\":%d,\"job\":%s,\"reader\":%s%s}\n", \
+            e(scr), e(title), e(tsel), tabs, m, snot, pacts, cards, live, (job == "" ? "null" : job), (reader == "" ? "null" : reader), (glr ? ",\"glreload\":true" : "") }'
 }
 
 # A menu screen's own coloured text -> cards: a heading at column 0 starts a card; a section whose lines are all
@@ -20955,6 +23962,44 @@ _ws_known() { command -v "$1" >/dev/null 2>&1; }
 _ws_tabs() {   # <screen> -> "id<TAB>title" lines (one tab = no strip on the page)
     if _ws_known "_wt_$1"; then "_wt_$1"; else printf '%s\t%s\n' main ""; fi
 }
+# A quiet Apply's result lines: the menus' print_success / print_error / print_warning / print_info lines in its log
+# (bold + green / red / yellow / blue), as "tone<TAB>text" - what the page shows instead of a Log card
+_ws_quiet_lines() {   # <job dir>
+    awk -v E="$(printf '\033')" -v OFS='\t' 'index($0, E "[1m" E "[3") == 1 {
+        c = substr($0, 8, 1); t = substr($0, 10); gsub(E "\\[[0-9;?]*[a-zA-Z]", "", t); sub(/^[ \t]+/, "", t)
+        if (t !~ /[A-Za-z0-9]/ || c !~ /^[1234]$/) next
+        print (c == 1 ? "error" : c == 2 ? "success" : c == 3 ? "warning" : "info"), t }' "$1/log" 2>/dev/null
+}
+_ws_quiet_failed() {   # <job dir> - it ended badly: a non-zero exit, or an error line
+    [ "$(cat "$1/rc" 2>/dev/null)" = 0 ] || return 0
+    _ws_quiet_lines "$1" | grep -q '^error'
+}
+_ws_quiet_result() {   # <job dir> - once, after a quiet Apply ends: its last result line as the screen's message, the
+    local d="$1" n tone text   # others as its details (an error leads when there is one)
+    [ -f "$d/quiet" ] && [ -f "$d/rc" ] && [ ! -f "$d/shown" ] || return 0
+    : > "$d/shown"
+    ws msgjob "$(basename "$d")"   # the banner's Details opens this job's log
+    _ws_result_reload "$d"          # with its result, every ending (done, stopped, failed)
+    n=$(_ws_quiet_lines "$d")
+    if [ "$(cat "$d/rc" 2>/dev/null)" = 143 ]; then ws_msg info "$(cat "$d/title" 2>/dev/null) stopped"; return 0; fi
+    if [ -z "$n" ]; then
+        if _ws_quiet_failed "$d"; then ws_msg error "$(cat "$d/title" 2>/dev/null) failed - see Details"
+        else ws_msg success "$(cat "$d/title" 2>/dev/null) - done"; fi
+        return 0
+    fi
+    if printf '%s\n' "$n" | grep -q '^error'; then tone=error; text=$(printf '%s\n' "$n" | grep '^error' | tail -1 | cut -f2-)
+    elif printf '%s\n' "$n" | grep -q '^success'; then   # the result leads; a warning after it colours the banner and
+        text=$(printf '%s\n' "$n" | grep '^success' | tail -1 | cut -f2-)   # follows as a detail ("Changes applied" +
+        printf '%s\n' "$n" | grep -q '^warning' && tone=warning || tone=success   # "1 list still downloading: X")
+    else tone=$(printf '%s\n' "$n" | tail -1 | cut -f1); text=$(printf '%s\n' "$n" | tail -1 | cut -f2-); fi
+    ws_msg "$tone" "$text"
+    printf '%s\n' "$n" | cut -f2- | grep -vxF -- "$text" | tail -4 | while IFS= read -r _l; do ws_detail "$_l"; done
+}
+# a change that shows or hides GL's own pages (Access Point Support): GL's Admin Panel reloads with its result, once
+_ws_result_reload() {   # <job dir>
+    [ "$(basename "$1")" = tweaks_aps ] && [ -f "$(_ws_aps_reload_flag)" ] || return 0
+    rm -f "$(_ws_aps_reload_flag)"; ws glreload 1
+}
 _ws_body() {   # <screen> <tab> -> spec lines for that screen; sets WS_TAB to the tab it drew
     local s="$1" t="$2" tabs
     tabs=$(_ws_tabs "$s")
@@ -20965,6 +24010,7 @@ _ws_body() {   # <screen> <tab> -> spec lines for that screen; sets WS_TAB to th
         ws tab "$_i" "$_n" "$(_ws_known "_wl_${s}_$_i" && "_wl_${s}_$_i")"; done
     ws tabsel "$t"
     WS_RESULTS=""
+    _ws_quiet_result "$WS_JOBS/${s}_$t"
     "_ws_${s}_${t}"
     ws_end
     # a benchmark's last run, the web way: its tables and readings as cards above the raw output
@@ -20973,6 +24019,17 @@ _ws_body() {   # <screen> <tab> -> spec lines for that screen; sets WS_TAB to th
             elif _ws_known "_ws_resultslog_${s}_$t"; then "_ws_resultslog_${s}_$t" "$WS_JOBS/${s}_$t/log"
             else _ws_job_results "${s}_$t"; fi
         } | _ws_lastrun "$(_ws_job_ended "${s}_$t" | awk '{ print $1, substr($2, 1, 5), $3 }')"
+    fi
+    # a quiet Apply (formwait): no Log card - while it runs the page waits on it; once it ends, its result lines become
+    # the screen's message (once). One that failed keeps its Log card, so what went wrong can be read
+    # a change (quiet): while it runs the page's banner follows it, however long it takes; once it ends, its result
+    # line is the screen's message (once) with Details for its log - never a Log card, a failure included
+    if [ -f "$WS_JOBS/${s}_$t/quiet" ]; then
+        if _ws_job_alive "${s}_$t"; then ws job "${s}_$t" "$(cat "$WS_JOBS/${s}_$t/title" 2>/dev/null)" run; return 0; fi
+        # it ended while this screen was being drawn - after its result was looked for at the top: its result now (once),
+        # else the page got neither a job to wait on nor a result line (Persistence on the MT3000, 2026-11-24)
+        _ws_quiet_result "$WS_JOBS/${s}_$t"
+        return 0
     fi
     # the Log: this tab's job - not one left from an action that has since become a read action (no job any more)
     if [ -d "$WS_JOBS/${s}_$t" ] && ! { _ws_known "_wr_${s}_$t" && "_wr_${s}_$t" | grep -qx -- "$(cat "$WS_JOBS/${s}_$t/action" 2>/dev/null)"; }; then
@@ -21011,13 +24068,22 @@ _ws_act() {   # <screen> <tab> <action> <confirmed 0|1>
         # something to read (release notes, the change log): only its text comes back - re-reading the whole screen
         # for it was most of the wait (0.8 s of 1.4 s on a Flint 4, 6 s of 7.3 s on MIPS)
         read) "_wa_${s}_$t" "$a" | _ws_json "$s" "$t"; return ;;
-        job)  _ws_job_start "$s" "$t" "$a" "$(printf '%s' "$line" | cut -f3)"; return ;;
-        ijob) WS_IJOB=1 _ws_job_start "$s" "$t" "$a" "$(printf '%s' "$line" | cut -f3)"; return ;;
+        # every change (Apply, Install, Reinstall, Restore, Delete...) runs behind the page's banner - "<label> - working",
+        # its latest step, Details for the log, then one result line (Vincent 2026-11-24, replacing the Log card and the
+        # 6-second hand-over). What you run to read its output keeps the Log card: it IS the content (_ws_content_job)
+        job|formjob) _ws_content_job "$a" || WS_QUIET=1
+                     _ws_job_start "$s" "$t" "$a" "$(printf '%s' "$line" | cut -f3 | sed "s|%s|$(ws_args nw | tr -d '|\\&')|")"; return ;;
+        formwait) WS_QUIET=1 _ws_job_start "$s" "$t" "$a" "$(printf '%s' "$line" | cut -f3)"; return ;;
+        ijob|formijob) _ws_content_job "$a" || WS_QUIET=1
+                       WS_IJOB=1 _ws_job_start "$s" "$t" "$a" "$(printf '%s' "$line" | cut -f3)"; return ;;
     esac
     { "_wa_${s}_$t" "$a"; _ws_body "$s" "$t"; } | _ws_json "$s" "$t"
 }
 
 # ---- jobs: a long action (benchmark, server, install) runs detached; the page tails its log ------------------
+# a job whose output is what you came for (a benchmark, a measurement, live logs, a menu item's own screen): the Log
+# card shows it. Every other job is a change, shown by the banner. The page keeps the same list (CONTENT_JOB)
+_ws_content_job() { case "$1" in run|diagnose|probe_*|measure|watch|item_*) return 0 ;; esac; return 1; }
 _ws_job_ended() {   # <job id> -> "2026-10-13 00:05:12 EDT" (router time; a job from before "ended" was kept: its rc file's)
     if [ -s "$WS_JOBS/$1/ended" ]; then cat "$WS_JOBS/$1/ended"; else date -r "$WS_JOBS/$1/rc" '+%Y-%m-%d %H:%M:%S %Z' 2>/dev/null; fi
 }
@@ -21026,6 +24092,18 @@ _ws_lastrun() {   # <date> < spec lines
     awk -F '\t' -v OFS='\t' -v when="$1" '!done && $1 == "card" { if ($2 == "Results") $2 = "Last Run"; $3 = $3; $4 = when; done = 1 } { print }'
 }
 _ws_job_alive() { local p; p=$(cat "$WS_JOBS/$1/pid" 2>/dev/null); [ -n "$p" ] && [ -d "/proc/$p" ] && [ ! -f "$WS_JOBS/$1/rc" ]; }
+# GL's web server ignores SIGPIPE and a job it starts inherits that - a shell can't undo it (a signal ignored when it
+# starts stays ignored), so each `list | grep -q` printed "sh: write error: Broken pipe" into the job's log: 21 lines in
+# every Access Point Support Apply (2026-11-26). nixio (in GL firmware 4.3 to 4.11, except the Brume 3's - there the page installs
+# luci-lib-nixio as its dependency, see WEBUI_DEP) puts it back to the default before the shell starts, as over SSH;
+# without it, plain sh
+_ws_sh() {
+    local f=/tmp/glutils/nopipe.lua
+    if [ -f "$f" ] || { mkdir -p /tmp/glutils && lua -e 'require "nixio"' >/dev/null 2>&1 \
+        && printf '%s\n' 'local n = require "nixio"' 'n.signal(13, "dfl")' 'n.exec("/bin/sh", unpack(arg))' > "$f"; }; then
+        lua "$f" "$@"
+    else sh "$@"; fi
+}
 _ws_job_start() {   # <screen> <tab> <action> <label>
     local id="${1}_$2" d
     d="$WS_JOBS/$id"
@@ -21042,15 +24120,16 @@ _ws_job_start() {   # <screen> <tab> <action> <label>
     esac
     rm -rf "$d"; mkdir -p "$d"
     printf '%s' "$4" > "$d/title"; printf '%s' "$3" > "$d/action"; date +%s > "$d/started"
+    [ -n "${WS_QUIET:-}" ] && : > "$d/quiet"
     if [ -n "${WS_IJOB:-}" ]; then
         # interactive: the menu's own questions show in the log and the page answers them - each answer is a
         # line appended to $d/input, which `tail -f` feeds to the job's stdin through a fifo
         : > "$d/input"; mkfifo "$d/fifo" 2>/dev/null; : > "$d/interactive"
         ( tail -f "$d/input" > "$d/fifo" 2>/dev/null & tp=$!
-          __GL_HEADLESS=1 GLU_JOB=1 GLU_JOB_DIR="$d" WS_ARGS="$WS_ARGS" sh "$WS_SELF" --api jobrun "$1" "$2" "$3" < "$d/fifo"
+          export __GL_HEADLESS=1 GLU_JOB=1 GLU_JOB_DIR="$d" WS_ARGS="$WS_ARGS"; _ws_sh "$WS_SELF" --api jobrun "$1" "$2" "$3" < "$d/fifo"
           echo $? > "$d/rc.t"; date '+%Y-%m-%d %H:%M:%S %Z' > "$d/ended"; mv "$d/rc.t" "$d/rc"; kill "$tp" 2>/dev/null ) </dev/null >>"$d/log" 2>&1 &   # append: answers are echoed in
     else
-    ( __GL_HEADLESS=1 GLU_JOB=1 GLU_JOB_DIR="$d" WS_ARGS="$WS_ARGS" sh "$WS_SELF" --api jobrun "$1" "$2" "$3"
+    ( export __GL_HEADLESS=1 GLU_JOB=1 GLU_JOB_DIR="$d" WS_ARGS="$WS_ARGS"; _ws_sh "$WS_SELF" --api jobrun "$1" "$2" "$3"
       echo $? > "$d/rc.t"; date '+%Y-%m-%d %H:%M:%S %Z' > "$d/ended"; mv "$d/rc.t" "$d/rc" ) </dev/null >>"$d/log" 2>&1 &   # append: Stop adds its line too
     fi
     echo $! > "$d/pid"
@@ -21087,6 +24166,7 @@ _ws_jobrun() {   # <screen> <tab> <action> - inside the detached job: the menus'
     press_any_key() { :; }; clear() { :; }
     print_centered_header() { :; }      # the page's card already names it
     _ws_known "_wj_${1}_$2" || { echo "No such job"; return 2; }
+    [ "$3" = lc_apply ] && _ws_known "_wlc_${1}_$2" && { _ws_lc_apply "$1" "$2"; return; }
     "_wj_${1}_$2" "$3"
 }
 
@@ -21141,7 +24221,7 @@ uci_dhcp_pools() {   # -> "interface|ON or OFF|subnet|first - last|lease" per po
         function maskbits(mk,  q, k, b, v) { split(mk, q, "."); b = 0
             for (k = 1; k <= 4; k++) { v = q[k]; while (v > 0) { b += v % 2; v = int(v / 2) } } return b }
         function pfxmask(p,  k, o, r, n) { r = ""; for (k = 1; k <= 4; k++) { n = p - (k - 1) * 8; if (n > 8) n = 8; if (n < 0) n = 0
-            o = 256 - 2 ^ (8 - n); r = r (k > 1 ? "." : "") o } return r }
+            o = 256 - 2 ^ (8 - n); if (k > 1) r = r "."; r = r o } return r }   # not r (x ? ..): older busybox awk reads "r (" as a call
         $2 == "=" { ord[$3, ++cnt[$3]] = $1; next }
         { val[$1, $2] = $3 }
         END { for (i = 1; i <= cnt["dhcp"]; i++) { s = ord["dhcp", i]; n = val[s, "interface"]; if (n == "") n = substr(s, 6)
@@ -21316,7 +24396,7 @@ _ws_agh_status() {   # the Control Center's STATUS + item 1 (the same model as t
             case "$l" in Version|Update) ws_row "$l" "$v" "$t" "" "$n" 1 ;; *) ws_row "$l" "$v" "$t" "" "$n" ;; esac; done
         act=$(agh_primary_action)
     else
-        agh_life "$p"; ws_row AdGuardHome "$AGH_WORD" "$AGH_TONE"   # the reason is the card's notice
+        agh_life "$p"; ws_row AdGuardHome "$AGH_WORD" "$AGH_TONE" "" "$AGH_NOTE"   # the reason is the card's notice
         [ "$p" = missing ] && act=factory_reset
         ws_notice "$([ "$p" = missing ] && echo error || echo warning)" "$(agh_presence_msg "$p")"
     fi
@@ -21331,7 +24411,7 @@ _ws_agh_status() {   # the Control Center's STATUS + item 1 (the same model as t
             *) ws_act "$act" "$A_LABEL" "$([ -n "$A_ASK" ] && echo danger || echo primary)" "$A_ASK" "$A_WARN" ;;
         esac
     fi
-    ws_act refresh Refresh
+    ws_act refresh Refresh "" "" "" refresh   # GL's circular arrow in the card header: reads it all again
     # [CL] Reset to Factory Settings (Start Over) - the menu's own flow, as a job
     [ "$p" = supported ] && { ws_act reset "Reset to Factory Settings (Start Over)" danger "Reset to factory settings?" \
         "This restores GL.iNet's AdGuardHome (binary, config.yaml, startup script) from /rom - your lists and settings go" job
@@ -21359,38 +24439,85 @@ _ws_run_msg() {   # <command...>
     local out rc tone line E
     E=$(printf '\033')
     out=$("$@" 2>&1 </dev/null); rc=$?
+    # a progress line (a spinner or a countdown: it redraws itself with a carriage return) is the terminal's, never the
+    # page's - its frames ran together into one line ("Adding the scheduled check -Adding the scheduled check \...")
+    out=$(printf '%s\n' "$out" | awk -v cr="$(printf '\r')" 'index($0, cr) == 0')
     # the menus' result line: print_success (green) / print_error (red) / print_warning (yellow); else the last line
     line=$(printf '%s\n' "$out" | grep "${E}\[[0-9;]*3[123]m" | tail -1)
     case "$line" in *"${E}[32m"*|*"${E}[1;32m"*) tone=success ;; *"${E}[31m"*|*"${E}[1;31m"*) tone=error ;; *"${E}[33m"*) tone=warning ;; *) line=""; tone="" ;; esac
     out=$(printf '%s\n' "$out" | sed "s/${E}\[[0-9;]*[A-Za-z]//g; s/^[^A-Za-z0-9(\"'\[]*//" | grep -v '^[[:space:]]*$')
     if [ -z "$line" ]; then line=$(printf '%s\n' "$out" | tail -1); [ "$rc" = 0 ] && tone=success || tone=error
     else line=$(printf '%s' "$line" | sed "s/${E}\[[0-9;]*[A-Za-z]//g; s/^[^A-Za-z0-9(\"'\[]*//"); fi
-    ws_msg "$tone" "${line:-Done}"
-    printf '%s\n' "$out" | grep -vxF -- "$line" | tail -6 | while IFS= read -r _l; do ws_detail "$_l"; done
+    # a menu pointer ("(option 2)") names the terminal's menu, not this page - the page's jobs drop it the same way
+    ws_msg "$tone" "$(_job_nopt "${line:-Done}")"
+    printf '%s\n' "$out" | grep -vxF -- "$line" | tail -6 | while IFS= read -r _l; do ws_detail "$(_job_nopt "$_l")"; done
     return $rc
 }
-# a feature that follows the lifecycle standard (install / enable / disable / reinstall / uninstall): its STATUS
-# and the actions _lc_actions offers for its state; every action runs as a job (the menus' own flow, its output
-# in the log card). Persistence (when it has it) is a quick toggle.
+# a feature that follows the lifecycle standard (install / enable / disable / reinstall / uninstall), the page way
+# (the settings standard, Vincent 2026-11-17): NOT INSTALLED = only Install and Enable; installed = the feature's own
+# switch and Persistence's in the status rows, ONE Apply (a job: an enable can outlast the page's 30 s wait), a red
+# Uninstall in the footer; SERVICE DOWN = the switch greyed, a notice, Reinstall + Uninstall. The CLI keeps its menu
+# items (same capability, different control). Persistence while the feature is off: only when it's already on (the
+# menu offers Enable Persistence only for a running feature) - else it appears once the feature's switch is turned on.
 _ws_lc() {   # <state> <pkg-backed 0|1> <persist: on|off|none> <url or ""> <name> <package words> [status row label]
-    local st="$1" a word tone
-    case "$st" in NOT_INSTALLED) word="NOT INSTALLED"; tone=grey ;; DISABLED) word=DISABLED; tone=grey ;;
-                  ENABLED) word=ENABLED; tone=green ;; *) word="SERVICE DOWN"; tone=red ;; esac
+    local st="$1" lab="${7:-Service}"
     ws_card Status
-    ws_row "${7:-Service}" "$word" "$tone"
+    if [ "$st" = NOT_INSTALLED ]; then
+        ws_row "$lab" "NOT INSTALLED" grey
+        [ -n "${WS_LC_ROWS:-}" ] && "$WS_LC_ROWS" "$st"
+        ws_act install_enable "$(_lc_label install_enable)" primary "Install and enable $5?" "This downloads $6" job
+        [ -n "${WS_LC_FIELDS:-}" ] && "$WS_LC_FIELDS" install_enable
+        return 0
+    fi
+    [ "$st" = SERVICE_DOWN ] && ws_notice error "$(_ws_cap "$5") is enabled but isn't running: $([ "$2" = 1 ] && echo "Reinstall repairs it" || echo "Reinstall repairs it, or turn it off")"
+    ws_frow feat
     [ -n "${WS_LC_ROWS:-}" ] && "$WS_LC_ROWS" "$st"
     [ -n "$4" ] && ws_row "Direct URL" "$4" link
-    case "$3" in on) ws_row Persistence ENABLED green ;; off) ws_row Persistence DISABLED grey ;; esac
-    for a in $(_lc_actions "$st" "$2"); do
-        case "$a" in
-            install_enable) ws_act "$a" "$(_lc_label "$a")" primary "Install and enable $5?" "This downloads $6" job; [ -n "${WS_LC_FIELDS:-}" ] && "$WS_LC_FIELDS" "$a" ;;
-            uninstall)      ws_act "$a" "$(_lc_label "$a")" danger "Uninstall $5?" "This removes $6 and its config" job ;;
-            reinstall|enable) ws_act "$a" "$(_lc_label "$a")" primary "" "" job; [ -n "${WS_LC_FIELDS:-}" ] && "$WS_LC_FIELDS" "$a" ;;
-            *)              ws_act "$a" "$(_lc_label "$a")" "" "" "" job ;;
-        esac
-    done
-    case "$3" in on) ws_act persist_off "Disable Persistence" ;; off) [ "$st" = ENABLED ] || [ "$st" = SERVICE_DOWN ] && ws_act persist_on "Enable Persistence" ;; esac
+    [ "$3" = none ] || ws_frow persist
+    _ws_lc_form "$st" "$2" "$3" "$lab" "$5"
+    [ "$st" = SERVICE_DOWN ] && { ws_act reinstall "$(_lc_label reinstall)" primary "" "" job; [ -n "${WS_LC_FIELDS:-}" ] && "$WS_LC_FIELDS" reinstall; }
+    [ "$2" = 1 ] && ws_act uninstall "$(_lc_label uninstall)" danger "Uninstall $5?" "This removes $6 and its config" job
+    return 0
 }
+_ws_cap() { printf '%s' "$1" | sed 's/^the //' | awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }'; }
+# the form: the feature's switch (greyed while its service is down on a package-backed feature - Reinstall or
+# Uninstall are the ways out), Persistence's, and the feature's own enable questions (WS_LC_FIELDS enable: shown
+# under the switch once it's turned on)
+_ws_lc_form() {   # <state> <pkg-backed> <persist on|off|none> <label> <name>
+    # quiet like a quick setting (a result line), and handed to the Log card when an enable runs on (an install)
+    ws_act lc_apply "Apply Changes" primary "" "" formwait
+    ws_field feat "$4" switch "$([ "$1" = DISABLED ] && echo 0 || echo 1)" "$([ "$1" = SERVICE_DOWN ] && [ "$2" = 1 ] && echo lock)" "${WS_LC_FEAT_HELP:-}"
+    [ "$1" = DISABLED ] && [ -n "${WS_LC_FIELDS:-}" ] && "$WS_LC_FIELDS" enable
+    [ "$3" = none ] || ws_field persist Persistence switch "$([ "$3" = on ] && echo 1 || echo 0)" "" \
+        "Keeps $5 across firmware updates" "$([ "$3" = off ] && [ "$1" = DISABLED ] && echo feat)"
+    [ -n "${WS_LC_MORE:-}" ] && "$WS_LC_MORE"   # a screen's own settings in the same card (Switch Indicator's function)
+    return 0
+}
+# the lifecycle Apply (a job): the feature's switch -> the screen's own Enable / Disable job (its questions answered
+# as before), then Persistence's toggle. _wlc_<screen>_<tab> names the checks: <enabled> <persisted> <toggle>
+_ws_lc_apply() {   # <screen> <tab>
+    local s="$1" t="$2" en pon ptg f p did=0
+    read -r en pon ptg <<LCEOF
+$("_wlc_${s}_$t")
+LCEOF
+    f=$(ws_args feat); p=$(ws_args persist)
+    if [ "$f" = 1 ] && ! "$en"; then "_wj_${s}_$t" enable || return 1; did=1
+    elif [ "$f" = 0 ] && "$en"; then "_wj_${s}_$t" disable || return 1; did=1; fi
+    # the screen's own settings in the same Apply: 0 = changed, 1 = nothing to change, else failed
+    if _ws_known "_wlcx_${s}_$t"; then "_wlcx_${s}_$t"; case $? in 0) did=1 ;; 1) ;; *) return 1 ;; esac; fi
+    if [ "$p" = 1 ] && ! "$pon"; then "$ptg"; did=1
+    elif [ "$p" = 0 ] && "$pon"; then "$ptg"; did=1; fi
+    [ "$did" = 1 ] || print_info "No changes to apply"
+    return 0
+}
+_wlc_tweaks_zram()     { echo "_zram_enabled _zram_persist_is_on _zram_toggle_persistence"; }
+_wlc_agh_zram()        { _wlc_tweaks_zram; }
+_wlc_tweaks_terminal() { echo "_ttyd_enabled _ws_ttyd_persisted _ttyd_toggle_persistence"; }
+_wlc_tweaks_switch()   { echo "_switch_enabled _ws_switch_persisted _switch_toggle_persistence"; }
+_wlc_bench_librespeed() { echo "_ls_enabled _ls_persist_is_on _ls_toggle_persistence"; }
+_wlc_bench_ost()       { echo "_ost_enabled _ost_persisted _ost_toggle_persistence"; }
+_ws_ttyd_persisted()   { glpersist_is_on ttyd; }
+_ws_switch_persisted() { glpersist_is_on switch; }
 
 # ---- System Benchmarks ---------------------------------------------------------------------------------------
 _wt_bench() {
@@ -21418,7 +24545,7 @@ _ws_bench_speedtest() {
         *)     _ws_bench_run "Internet Speedtest" "Runs Ookla's official speedtest CLI from the router: a real download/upload test over the router's WAN." "Run Speedtest" ;;
     esac
 }
-_wj_bench_cpu()       { local d; d=$(ws_args duration); case "$d" in ''|*[!0-9]*) d=60 ;; esac; [ "$d" -gt 600 ] && d=600; [ "$d" -lt 10 ] && d=10; printf '%s\n' "$d" | bench_cpu_stress; }
+_wj_bench_cpu()       { local d; d=$(ws_args duration); case "$d" in ''|*[!0-9]*) d=60 ;; esac; [ "$d" -gt 600 ] && d=600; [ "$d" -lt 10 ] && d=10; bench_cpu_stress "$d" </dev/null; }
 _wj_bench_crypto()    { bench_crypto; }
 _wj_bench_disk()      { cd /root 2>/dev/null || cd /; bench_disk_io; }
 _wj_bench_memory()    { bench_memory_io; }
@@ -21481,12 +24608,383 @@ _wj_bench_ost() {
     esac
 }
 
+# ---- Router Health (the first entry; the same rows and notices as the menu - rh_rows / rh_notices) -----------------
+# tones for the page's coloured words (helpers: a case inside $( ) in an argument trips some shells' parsers)
+_rh_st_tone() { case "$1" in "NEEDS ACK"|ONGOING) echo yellow ;; *) echo grey ;; esac; }
+_rh_res_tone() { case "$1" in SENT) echo green ;; HELD) echo yellow ;; *) echo grey ;; esac; }
+_rh_ev_word() { case "$1" in off) echo OFF ;; on) echo NOTIFY ;; *) echo "NOTIFY + BYPASS" ;; esac; }
+_rh_ev_tone() { case "$1" in off) echo grey ;; *) echo green ;; esac; }
+_rh_word_tone() { case "$1" in ENABLED) echo green ;; DISABLED|"NOT SET UP") echo grey ;; *) echo fact ;; esac; }
+_wt_health() {   # the menu's items as tabs, Notifications' own items (Choose Notification Events, Set Notification Schedule) included
+    printf '%s\t%s\t%s\n' overview "Overview" show_router_health_help checks "Health Checks" show_health_checks_help \
+        notifications "Notifications" show_notifications_help events "Notification Events" show_choose_events_help \
+        schedule "Notification Schedule" show_notif_schedule_help remote "Remote Monitoring" show_remote_monitoring_help \
+        history "Event History" show_event_history_help
+}
+_wl_health_overview() { [ -s "$(_rh_file state)" ] || echo "Checking router health - a few seconds"; }
+_wl_health_checks() { _wl_health_overview; }
+_ws_health_overview() {   # read-only, like the menu's screen above its items: what to change is on the other tabs
+    local rows g t l k nm was
+    _rh_check_due && rh_check >/dev/null 2>&1
+    nm_tick 2>/dev/null
+    rh_notices web | while IFS='|' read -r t l; do ws_notice "$t" "$l"; done
+    # back in Router mode: what GL turned off for Access Point mode, restored in one go (the menu's Restore Settings)
+    if [ -n "$(nm_items)" ]; then
+        ws_card "Restore Settings"
+        nm_items | while IFS='|' read -r k nm was; do [ -n "$k" ] && ws_row "$nm" "was $was" grey; done
+        l=$(nm_vpnc_note | sed 's/\\n/ /g'); [ -n "$l" ] && ws_note "$l"
+        ws_act restore "Restore Settings" primary "" "" job
+        ws_act forget Forget "" "Forget these settings?" "The settings stay as they are and this offer goes" ""
+        ws_end
+    fi
+    rows=$(rh_rows)
+    for g in "sys|System" "net|Internet" "upd|Updates" "mon|Monitoring"; do
+        ws_card "${g#*|}" half
+        printf '%s\n' "$rows" | awk -F'|' -v g="${g%%|*}" '$1 == g' | while IFS='|' read -r _ sub l v t n; do ws_row "$l" "$v" "$t" "" "$n" "$sub"; done
+        ws_end
+    done
+}
+# Health Checks (the menu's item 1), GL's Admin Access way: a switch per setting (the interval shows while checks are
+# on), ONE Apply Changes at the bottom; then the limits as a table, edited in the Set Thresholds panel (the gear)
+_ws_health_checks() {
+    local rows t l k id m w c n on
+    _rh_check_due && rh_check >/dev/null 2>&1
+    rh_notices web | while IFS='|' read -r t l; do ws_notice "$t" "$l"; done
+    rows=$(rh_rows); on=0; rh_checks_on && on=1
+    ws_card "Health Checks"
+    ws_act save "Apply Changes" primary "" "" form
+    ws_field checks "Health checks" switch "$on" "$([ "$(rh_config_get notify)" = 1 ] && echo "off:Notifications will stop too")"
+    ws_field every "Check interval" text "$(_rh_short "$(rh_config_get every)")" "15m" "1m to 7d, such as 15m, 1h or 1d" checks
+    ws_field persist "Persistence" switch "$(rh_persisted && echo 1 || echo 0)" "" "Keeps health checks and Event History across firmware updates"
+    printf '%s\n' "$rows" | awk -F'|' '$1 == "mon" && $3 == "Last check"' | while IFS='|' read -r _ sub l v t n; do ws_row "$l" "$v" "$t" "" "$n"; done
+    ws_act check "Check Router Health Now" "" "" "" refresh
+    ws_end
+    ws_card Thresholds
+    _rh_web_thresh_panel
+    ws_th Metric Mode Warn Critical Now
+    rh_thresh_rows | while IFS='|' read -r l k id m w c n; do ws_tr "$l" "~fact~$m" "$w" "$c" "$n"; done
+    ws_note "Warning time before critical: $(_rh_every "$(rh_warn_min)" | sed 's/^every //'). Memory and Storage warn this long before they're predicted to reach Critical."
+    ws_end
+}
+# Set Thresholds (the menu's Health Checks item 3), the slide-out panel: the warning time, then the table again with an
+# Auto switch per metric - Auto on = the toolkit's own values (shown, greyed); off = Warn / Critical to type
+_rh_web_thresh_panel() {
+    local l k id m w c n u
+    ws_act thresholds "Set Thresholds" "" "" "" panel; ws_change
+    ws_field warn "Warning time before critical" text "$(_rh_short "$(rh_config_get warn_min)")" "Auto (2h)" \
+        "15m to 7d. Memory and Storage warn this long before they're predicted to reach Critical. Empty = Auto"
+    rh_thresh_rows | while IFS='|' read -r l k id m w c n; do
+        if [ "$k" = temp ]; then u="°C, warns over"; else u="MB, warns under"; fi
+        ws_field "th_$id" "$l" pair "$(rh_config_get "th_${id}_w"):$(rh_config_get "th_${id}_c")" \
+            "$(printf '%s' "$w" | tr -dc '0-9'):$(printf '%s' "$c" | tr -dc '0-9')" "Now $n ($u)"
+    done
+}
+_rh_short() { [ -n "$1" ] || return 0; if [ $(( $1 % 1440 )) = 0 ]; then echo "$(( $1 / 1440 ))d"; elif [ $(( $1 % 60 )) = 0 ]; then echo "$(( $1 / 60 ))h"; else echo "${1}m"; fi; }
+_wa_health_checks() {
+    case "$1" in
+        save) _ws_run_msg _rh_web_checks_save ;;
+        check) _ws_run_msg _rh_web_check ;;
+        thresholds) _ws_run_msg _rh_web_thresholds ;;
+    esac
+}
+# the Health Checks card's Apply Changes: every value checked first (nothing changes on an error), then saved; one
+# change says itself, several say "N changes applied" with each one under it
+_rh_web_checks_save() {
+    local c e p n="" said="" k=0
+    c=$(ws_args checks); e=$(ws_args every); p=$(ws_args persist)
+    if [ "$c" = 1 ] && [ -n "$e" ]; then n=$(rh_parse_interval "$e" 1 10080) || { print_error "Invalid entry: valid values are 1m to 7d"; return 1; }; fi
+    if [ "$c" = 1 ] && ! rh_checks_on; then
+        rh_checks_enable "$n" >/dev/null 2>&1
+        rh_checks_on || { print_error "Health checks couldn't be enabled: there's no installed toolkit copy for cron to run"; return 1; }
+        said="${said}Health checks enabled, checking $(_rh_every "$(rh_config_get every)")$WS_NL"; k=$((k + 1))
+        [ "$(rh_config_get notify)" = 1 ] && { said="${said}Notifications are back on$WS_NL"; k=$((k + 1)); }
+    elif [ "$c" = 1 ] && [ -n "$n" ] && [ "$n" != "$(rh_config_get every)" ]; then
+        rh_config_set every "$n"; said="${said}Checking $(_rh_every "$n")$WS_NL"; k=$((k + 1))
+    elif [ "$c" = 0 ] && rh_checks_on; then
+        rh_checks_disable
+        rh_checks_on && { print_error "Health checks couldn't be disabled"; return 1; }
+        said="${said}Health checks disabled$WS_NL"; k=$((k + 1))
+        [ "$(rh_config_get notify)" = 1 ] && { said="${said}Notifications stopped too$WS_NL"; k=$((k + 1)); }
+    fi
+    if [ "$p" = 1 ] && ! rh_persisted; then rh_persist_set 1; rh_persisted || { print_error "Persistence couldn't be changed, try again"; return 1; }
+        said="${said}Persistence enabled$WS_NL"; k=$((k + 1))
+    elif [ "$p" = 0 ] && rh_persisted; then rh_persist_set 0; rh_persisted && { print_error "Persistence couldn't be changed, try again"; return 1; }
+        said="${said}Persistence disabled$WS_NL"; k=$((k + 1))
+    fi
+    _rh_web_said "$said"
+}
+_rh_web_said() {   # <lines> - the result: none = No changes to apply, one = itself, more = the first as the headline, the rest under it
+    local first
+    [ -n "$1" ] || { print_info "No changes to apply"; return 0; }
+    first=$(printf '%s' "$1" | head -1)
+    printf '%s' "$1" | sed 1d | grep . | while IFS= read -r _l; do printf '%s\n' "$_l"; done
+    print_success "$first"
+}
+# Remote Monitoring (the menu's item 3): STATUS, Set Up (the panel - the menu's questions as one form), Disable
+_ws_health_remote() {
+    local k v l
+    ws_card "Remote Monitoring"
+    _rh_web_beat_panel
+    rh_remote_status 2>/dev/null | sed "s/$(printf '\033')\\[[0-9;]*m//g" | while IFS= read -r l; do
+        case "$l" in "   "*:*) k=$(printf '%s' "$l" | sed 's/^ *\([^:]*\):.*/\1/'); v=$(printf '%s' "$l" | sed 's/^[^:]*: *//')
+            case "$l" in "     "*) ws_row "$k" "$v" "$(_rh_word_tone "$v")" "" "" 1 ;; *) ws_row "$k" "$v" "$(_rh_word_tone "$v")" ;; esac ;;
+        esac
+    done
+    ws_note "An outside service the router checks in with every few minutes. It alerts when the check-ins stop - a power cut, a crash or no internet - whether or not health checks are on."
+    rh_beat_on && ws_act beat_off "Disable Remote Monitoring" "" "Disable remote monitoring?"
+    ws_end
+}
+_wa_health_remote() {
+    case "$1" in
+        beat) _ws_run_msg _rh_web_beat ;;
+        beat_off) _ws_run_msg rh_beat_disable ;;
+    esac
+}
+_rh_web_check() { rh_check >/dev/null 2>&1; print_success "Router health checked"; }
+# Set Up Remote Monitoring, the slide-out panel (the gear; while it's off, the card's button too): the menu's questions
+# as one form - each field shows only for the service (and setup method) it belongs to, on the saved values; the same
+# rh_beat_setup saves it. A saved API key isn't shown: left empty, it's kept.
+_rh_web_beat_panel() {
+    local svc srv u
+    svc=$(rh_config_get beat_svc); [ -n "$svc" ] || svc=hc
+    srv=$(_rh_hc_base "$(rh_config_get beat_srv)"); u=$(rh_config_get beat_url)
+    if rh_beat_on; then ws_act beat "Set Up Remote Monitoring" "" "" "" panel; else ws_act beat "Set Up Remote Monitoring" primary "" "" panel+; fi; ws_change
+    ws_field beat_svc "Service" select "$svc" "hc=Healthchecks.io|kuma=Uptime Kuma|other=Other (Paste a URL)"
+    ws_field beat_srv "Check-in server" text "$srv" "" "Its alerts go wherever its Integrations page sends them: Pushover, ntfy, email or more" "beat_svc=hc"
+    ws_field beat_how "Setup method" select "$([ -n "$(rh_config_get beat_api)" ] || [ "$svc" != hc ] && echo auto || echo manual)" \
+        "auto=Automatic, with an API key|manual=Manual, with a ping URL" "" "beat_svc=hc"
+    ws_field beat_key "API key ($srv → Settings → API Access → API key)" password "$([ -n "$(rh_config_get beat_key)" ] && echo "~saved~")" "" \
+        "Not the read-only key or the Ping key" "beat_svc=hc&beat_how=auto"
+    ws_field beat_url_hc "Ping URL ($srv → Checks → Ping URL column)" text "$([ "$svc" = hc ] && [ -z "$(rh_config_get beat_api)" ] && echo "$u")" "" \
+        "Set the check's Period to how often the router checks in, and Grace Time to twice that (at least 10 minutes)" "beat_svc=hc&beat_how=manual"
+    ws_field beat_url_kuma "Push URL (Uptime Kuma → the Push monitor)" text "$([ "$svc" = kuma ] && echo "$u")" "" "" "beat_svc=kuma"
+    ws_field beat_url_other "Check-in URL" text "$([ "$svc" = other ] && echo "$u")" "" "" "beat_svc=other"
+    ws_field beat_every "Check in every" text "$(_rh_short "$(rh_config_get beat_every | sed 's/^$/5/')")" "5m" \
+        "1m to 24h. When this router stops checking in (an outage, a power cut or a crash), the service alerts"
+}
+_rh_web_beat() {
+    local m k
+    m=$(rh_parse_interval "$(ws_args beat_every)" 1 1440) || { print_error "Invalid entry: valid values are 1m to 24h"; return 1; }
+    case "$(ws_args beat_svc)" in
+        hc)   if [ "$(ws_args beat_how)" = manual ]; then rh_beat_setup hc "$m" "$(ws_args beat_url_hc)" "$(ws_args beat_srv)"
+              else k=$(ws_args beat_key); [ -n "$k" ] || k=$(rh_config_get beat_key)
+                   [ -n "$k" ] || { print_error "Invalid entry: enter the API key"; return 1; }
+                   rh_beat_setup hc "$m" "" "$(ws_args beat_srv)" "$k"; fi ;;
+        kuma) rh_beat_setup kuma "$m" "$(ws_args beat_url_kuma)" ;;
+        *)    rh_beat_setup other "$m" "$(ws_args beat_url_other)" ;;
+    esac
+}
+_rh_web_thresholds() {   # the panel: check every row first (nothing changes on any error), then save; blank = Auto
+    local rows l k id m w c n a b o
+    rows=$(rh_thresh_rows); w=$(ws_args warn)
+    if [ -n "$w" ]; then n=$(rh_parse_interval "$w" 15 10080) || { print_error "Invalid entry: valid values are 15m to 7d"; return 1; }; fi
+    for l in $(printf '%s\n' "$rows" | cut -d'|' -f2,3 | tr '\n' ' '); do
+        k=${l%|*}; id=${l#*|}; a=$(ws_args "th_${id}_w"); b=$(ws_args "th_${id}_c")
+        case "$a$b" in *[!0-9]*) print_error "Invalid entry: whole numbers only"; return 1 ;; esac
+        while [ "${a#0}" != "$a" ] && [ -n "${a#0}" ]; do a=${a#0}; done; while [ "${b#0}" != "$b" ] && [ -n "${b#0}" ]; do b=${b#0}; done
+        if [ -n "$a" ] && [ -n "$b" ]; then
+            [ "$k" = temp ] && [ "$b" -le "$a" ] && { print_error "$(printf '%s\n' "$rows" | awk -F'|' -v i="$id" '$3 == i { print $1 }'): Critical must be over Warn: no change"; return 1; }
+            [ "$k" != temp ] && [ "$b" -ge "$a" ] && { print_error "$(printf '%s\n' "$rows" | awk -F'|' -v i="$id" '$3 == i { print $1 }'): Critical must be under Warn: no change"; return 1; }
+        fi
+    done
+    if [ -n "$n" ]; then rh_config_set warn_min "$n"; else rh_config_del warn_min; fi
+    for l in $(printf '%s\n' "$rows" | cut -d'|' -f3 | tr '\n' ' '); do
+        a=$(ws_args "th_${l}_w"); b=$(ws_args "th_${l}_c")
+        while [ "${a#0}" != "$a" ] && [ -n "${a#0}" ]; do a=${a#0}; done; while [ "${b#0}" != "$b" ] && [ -n "${b#0}" ]; do b=${b#0}; done
+        if [ -n "$a" ]; then rh_config_set "th_${l}_w" "$a"; else rh_config_del "th_${l}_w"; fi
+        if [ -n "$b" ]; then rh_config_set "th_${l}_c" "$b"; else rh_config_del "th_${l}_c"; fi
+    done
+    print_success "Thresholds saved"
+}
+# Notifications (the menu's item 2): the switch (once a push service is set up), STATUS, Send Test Notification; the
+# push service in its slide-out panel (the gear; before one is set up, the card's button too)
+_ws_health_notifications() {
+    local t l k v n svc st
+    svc=$(rh_config_get service)
+    st=$(rh_notif_status 2>/dev/null | sed "s/$(printf '\033')\\[[0-9;]*m//g")
+    # a card with an Apply opens no slide-out of its own (Vincent 2026-11-18): the push service is its own card - its
+    # header gear is Set Up Push Service - and Notifications keeps its switch and the one Apply
+    ws_card Notifications
+    if [ -n "$svc" ]; then
+        ws_act save "Apply Changes" primary "" "" form
+        ws_field notify "Notifications" switch "$(rh_notify_on && echo 1 || echo 0)" "$(rh_checks_on || echo "on:Health checks will be enabled too")" \
+            "$(rh_checks_on || echo "Notifications need health checks, which are DISABLED: turning this on enables them too")"
+    fi
+    # Delivery / Schedule / Events only take effect while notifications are on: on the page they follow the switch (GL's
+    # pattern); the menu keeps them, greyed
+    WS_RH_WHEN=$([ -n "$svc" ] && echo notify); _ws_rh_status_rows "$st" Notifications Delivery Schedule Events; WS_RH_WHEN=""
+    ws_card "Push Service"
+    _rh_web_push_panel
+    _ws_rh_status_rows "$st" Service "Router name"
+    [ -n "$svc" ] && ws_act test "Send Test Notification"
+    ws_end
+}
+_ws_rh_status_rows() {   # <rh_notif_status text> <row>... - those rows, in the order the status lists them
+    local st="$1" l k t v n w; shift
+    printf '%s\n' "$st" | while IFS= read -r l; do
+        case "$l" in "   "*:*) k=$(printf '%s' "$l" | sed 's/^ *\([^:]*\):.*/\1/'); t=$(printf '%s' "$l" | sed 's/^[^:]*: *//')
+            case " $* " in *" $k "*) ;; *) continue ;; esac
+            [ "$k" = Notifications ] && [ -n "$(rh_config_get service)" ] && continue      # the switch says it
+            v=${t%% (*}; n=""; case "$t" in *" ("*) n=${t#* (}; n=${n%)} ;; esac
+            case "$k" in Delivery|Schedule|Events) w=${WS_RH_WHEN:-} ;; *) w="" ;; esac
+            ws_row "$k" "$v" "$(_rh_word_tone "$v")" "" "$n" 0 "" "$w" ;;
+        esac
+    done
+}
+# Set Up Push Service, the slide-out panel: only the chosen service's fields, on the saved values; a saved key or token
+# isn't shown - left empty, it's kept
+_rh_web_push_panel() {
+    local svc tok
+    svc=$(rh_config_get service); tok=$(rh_config_get ntfy_token)
+    if [ -n "$svc" ]; then ws_act setup "Set Up Push Service" "" "" "" panel; else ws_act setup "Set Up Push Service" primary "" "" panel+; fi; ws_change
+    ws_field service "Service" select "${svc:-pushover}" "pushover=Pushover|ntfy=ntfy|pagerduty=PagerDuty"
+    ws_field po_user "User Key" password "$([ "$svc" = pushover ] && echo "~saved~")" "" "Shown at the top right of pushover.net after logging in" "service=pushover"
+    ws_field po_token "API Token" password "$([ "$svc" = pushover ] && echo "~saved~")" "" "At pushover.net/apps/build create an application (any name, such as GL Router), then copy its API Token" "service=pushover"
+    ws_field po_device "Device" text "$(rh_config_get po_device)" "All devices" "Empty sends to all devices" "service=pushover"
+    ws_field ntfy_server "Server" text "$(rh_config_get ntfy_server)" "https://ntfy.sh" "Empty uses https://ntfy.sh" "service=ntfy"
+    ws_field ntfy_topic "Topic" text "$(rh_config_get ntfy_topic)" "" "On ntfy.sh anyone who knows the topic can read it: use a long random name or an access token" "service=ntfy"
+    ws_field ntfy_usetok "Use an access token" switch "$([ -n "$tok" ] && echo 1 || echo 0)" "" "Only for a topic that needs a login" "service=ntfy"
+    ws_field ntfy_token "Access token" password "$([ -n "$tok" ] && echo "~saved~")" "" "Create one in the ntfy web app (Account > Access tokens > Create access token, Expires: never). The phone app can't create one" "service=ntfy&ntfy_usetok"
+    ws_field pd_key "Integration Key" password "$([ "$svc" = pagerduty ] && echo "~saved~")" "" "In PagerDuty open the service, then Integrations: add Events API V2 and copy its Integration Key" "service=pagerduty"
+    ws_field name "Router name in alerts" text "$(_rh_host_or_default)"
+}
+_rh_web_setup() {   # the menu's Set Up Push Service, from the panel: the same save (rh_notif_apply); empty secrets keep the saved ones
+    local svc u t k
+    svc=$(rh_config_get service)
+    case "$(ws_args service)" in
+        ntfy) [ -n "$(ws_args ntfy_topic)" ] || { print_error "Invalid entry: enter the topic"; return 1; }
+              k=""
+              if [ "$(ws_args ntfy_usetok)" = 1 ]; then
+                  k=$(ws_args ntfy_token); [ -n "$k" ] || [ "$svc" != ntfy ] || k=$(rh_config_get ntfy_token)
+                  [ -n "$k" ] || { print_error "Invalid entry: enter the access token"; return 1; }
+              fi
+              rh_notif_apply ntfy "$(ws_args ntfy_server)" "$(ws_args ntfy_topic)" "$k" "$(ws_args name)" ;;
+        pagerduty) k=$(ws_args pd_key); [ -n "$k" ] || [ "$svc" != pagerduty ] || k=$(rh_config_get pd_key)
+              [ -n "$k" ] || { print_error "Invalid entry: enter the Integration Key"; return 1; }
+              rh_notif_apply pagerduty "$k" "" "" "$(ws_args name)" ;;
+        *)    u=$(ws_args po_user); t=$(ws_args po_token)
+              if [ "$svc" = pushover ]; then [ -n "$u" ] || u=$(rh_config_get po_user); [ -n "$t" ] || t=$(rh_config_get po_token); fi
+              [ -n "$u" ] && [ -n "$t" ] || { print_error "Invalid entry: enter the User Key and the API Token"; return 1; }
+              rh_notif_apply pushover "$u" "$t" "$(ws_args po_device)" "$(ws_args name)" ;;
+    esac
+}
+_wa_health_notifications() {
+    case "$1" in
+        save) _ws_run_msg _rh_web_notif_save ;;
+        test) _ws_run_msg rh_notif_test ;;
+        setup) _ws_run_msg _rh_web_setup ;;
+    esac
+}
+# the Notifications switch: on enables health checks too when they're off (notifications need them - the switch
+# says so before Apply, the page's form of the menu's question); no question here, nothing reads an answer
+_rh_web_notif_save() {
+    case "$(ws_args notify)" in
+        1)  rh_notify_on && { print_info "No changes to apply"; return 0; }
+            [ -n "$(rh_config_get service)" ] || { print_error "Set up a push service first"; return 1; }
+            if rh_checks_on; then rh_config_set notify 1; print_success "Notifications enabled"; return 0; fi
+            rh_checks_enable >/dev/null 2>&1
+            rh_checks_on || { print_error "Health checks couldn't be enabled, so notifications stay off"; return 1; }
+            rh_config_set notify 1
+            _rh_web_said "Notifications enabled${WS_NL}Health checks enabled too, checking $(_rh_every "$(rh_config_get every)")$WS_NL" ;;
+        0)  rh_notify_on || { print_info "No changes to apply"; return 0; }
+            rh_config_set notify 0; print_success "Notifications disabled" ;;
+        *)  print_error "Invalid entry: Notifications must be on or off"; return 1 ;;
+    esac
+}
+_wa_health_overview() { case "$1" in forget) nm_forget; ws_msg info "No change - settings left as they are" ;; esac; }
+_wj_health_overview() { case "$1" in restore) nm_restore_all ;; esac; }
+_wa_health_events() { case "$1" in ev_save) _ws_run_msg _rh_web_events ;; esac; }
+_wa_health_schedule() { case "$1" in sched_apply) _ws_run_msg _rh_web_sched ;; esac; }
+_ws_health_events() {   # (the Notification Events tab) Notification Events, edited in place: Notify / Bypass switches per event (the Lists editor's table),
+    local k nm grp v n b   # the CLI's groups and Planned Action words, header all/none ([A] / [N]); saved by Apply Changes
+    ws_card "Notification Events"
+    ws editor ev_save ev
+    rh_events_list | while IFS='|' read -r k nm grp; do
+        v=$(rh_ev_setting "$k"); n=1; b=0; case "$v" in off) n=0 ;; bypass) b=1 ;; esac
+        ws erow "ev_$k" "$nm" "" "$grp" "$n" "$b" "$n" "$b" 0 0
+    done
+    ws_note "Bypass sends at once, even outside the notification schedule. Turning Bypass on turns Notify on."
+    ws_act ev_save "Apply Changes" primary "Apply these event changes?"
+    ws_end
+}
+_rh_web_events() {   # the page sends ev_<kind>=<notify>:<bypass> per row; anything else is ignored, never written
+    local k v w c=0
+    for k in $(rh_events_list | cut -d'|' -f1); do
+        v=$(ws_args "ev_$k")
+        case "$v" in 0:0) w=off ;; 1:0) w=on ;; 1:1) w=bypass ;; *) continue ;; esac
+        [ "$w" = "$(rh_ev_setting "$k")" ] && continue
+        rh_config_set "ev_$k" "$w"; c=$((c + 1))
+    done
+    if [ "$c" = 0 ]; then print_info "No changes to apply"; else print_success "Events saved ($c change$([ "$c" = 1 ] || echo s))"; fi
+}
+# Notification Schedule (the CLI's Set Notification Schedule, its own tab): Delivery + summary time, then a row per day
+# (Send / All Day / From / To) with the CLI's Planned Action words; saved by Apply Changes, all or nothing
+_ws_health_schedule() {
+    local d n v dl sa
+    dl=$(rh_config_get delivery); dl=${dl:-immediate}; sa=$(rh_config_get sum_at); sa=${sa:-08:00}
+    ws_card "Notification Schedule" "" "Time zone: $(date +%Z)"
+    ws sched "$dl" "$sa"
+    for d in mon:Monday tue:Tuesday wed:Wednesday thu:Thursday fri:Friday sat:Saturday sun:Sunday; do
+        v=$(rh_config_get "sched_${d%%:*}"); ws sday "${d%%:*}" "${d#*:}" "${v:-all}"
+    done
+    ws_note "Outside these hours alerts are held, then sent when the next sending hours start. Bypass events always go at once."
+    ws_act sched_apply "Apply Changes" primary "Apply this notification schedule?"
+    ws_end
+}
+_rh_web_sday() {   # <value> -> the value to save (off | all | HH:MM-HH:MM, the CLI's rules: an end not the same as the start)
+    local f t
+    case "$1" in
+        off|all) printf '%s' "$1"; return 0 ;;
+        ?*-?*) f=$(_rh_chk_hm "${1%%-*}") || return 1; t=$(_rh_chk_hm "${1#*-}") || return 1
+               [ "$f" != "$t" ] || return 2; printf '%s-%s' "$f" "$t" ;;
+        *) return 1 ;;
+    esac
+}
+_rh_web_sched() {   # check every value first - one bad value changes nothing - then save what differs
+    local dl sa d v w sv="" k=0 o
+    dl=$(ws_args dl); [ -n "$dl" ] || dl=$(rh_config_get delivery); dl=${dl:-immediate}
+    case "$dl" in immediate|summary|both) ;; *) print_error "Invalid entry: Delivery must be Immediate, Daily Summary or Immediate + Summary"; return 1 ;; esac
+    sa=$(rh_config_get sum_at); sa=${sa:-08:00}
+    if [ "$dl" != immediate ] && printf '%s\n' "$WS_ARGS" | grep -q '^at='; then
+        sa=$(_rh_chk_hm "$(ws_args at)") || { print_error "Invalid entry: the summary time must be 00:00 to 23:59"; return 1; }
+    fi
+    for d in mon tue wed thu fri sat sun; do
+        printf '%s\n' "$WS_ARGS" | grep -q "^$d=" || continue
+        v=$(ws_args "$d"); w=$(_rh_web_sday "$v"); case $? in
+            0) sv="$sv $d=$w" ;;
+            2) print_error "Invalid entry: $(_rh_dayname "$d") needs an end time not the same as the start"; return 1 ;;
+            *) print_error "Invalid entry: $(_rh_dayname "$d") hours must be 00:00 to 23:59, as From-To"; return 1 ;;
+        esac
+    done
+    for v in $sv; do o=$(rh_config_get "sched_${v%%=*}"); [ "${o:-all}" = "${v#*=}" ] || k=1; done
+    o=$(rh_config_get delivery); [ "$dl" = "${o:-immediate}" ] || k=1
+    o=$(rh_config_get sum_at); [ "$sa" = "${o:-08:00}" ] || k=1
+    [ "$k" = 1 ] || { print_info "No changes to apply"; return 0; }
+    for v in $sv; do rh_config_set "sched_${v%%=*}" "${v#*=}"; done
+    rh_config_set delivery "$dl"; rh_config_set sum_at "$sa"
+    print_success "Schedule saved"
+}
+_rh_dayname() { case "$1" in mon) echo Monday ;; tue) echo Tuesday ;; wed) echo Wednesday ;; thu) echo Thursday ;; fri) echo Friday ;; sat) echo Saturday ;; *) echo Sunday ;; esac; }
+_ws_health_history() {
+    local u t e st r
+    u=$(rh_boot_counts); u=${u%%|*}
+    case "$u" in 0) ;; 1) ws_notice warning "Unexpected reboots: 1 needs acknowledging" ;; *) ws_notice warning "Unexpected reboots: $u need acknowledging" ;; esac
+    ws_card "Event History"
+    ws_th Time Event Status Result
+    rh_event_rows | while IFS='|' read -r t e st r; do [ -n "$t" ] || continue
+        if [ "$st" = "-" ]; then st="-"; else st="~$(_rh_st_tone "$st")~$st"; fi   # "-" = no status: a plain dash, not a pill
+        ws_tr "$(_rh_time "$t")" "$e" "$st" "~$(_rh_res_tone "$r")~$r"; done
+    [ "$u" -gt 0 ] && ws_act ack "Acknowledge All" primary
+    ws_end
+}
+_wa_health_history() { case "$1" in ack) _ws_run_msg rh_history_ack ;; esac; }
+
 # ---- System Tweaks -------------------------------------------------------------------------------------------
 _wt_tweaks() {
     printf '%s\t%s\t%s\n' fan "Fan" show_fan_help zram "Zram Swap" show_zram_help terminal "Web Terminal" show_terminal_help \
         switch "Switch Indicator" show_switch_indicator_help packages "Packages" show_package_help \
         repair "Package Repair" show_pkg_repair_help toolkit "Toolkit Management" show_toolkit_help \
-        firmware "Firmware Update" show_firmware_help
+        firmware "Firmware Update" show_firmware_help aps "Access Point Support" show_ap_support_help
 }
 # a tab whose first reading is slow says what it's doing while the page waits (_wl_<screen>_<tab>)
 _wl_tweaks_repair()   { echo "Checking the package system - it refreshes the package index online, up to a minute on slower routers"; }
@@ -21507,39 +25005,74 @@ _ws_tweaks_fan() {
     [ "$c_mode" = MANUAL ] && [ -n "$fsp" ] && note="(static ${fsp}%)"
     [ "$c_mode" = MANUAL ] && [ -z "$fsp" ] && note="(static, this boot only)"
     note=${note#(}; note=${note%)}
+    # every setting in its card (Vincent 2026-11-18: a card with an Apply opens no dialog of its own). Static is the opt-in,
+    # so a switch - Static Fan Speed (off = GL.iNet's dynamic control) - with its speed greyed until it's on
     ws_row "Control Mode" "$c_mode" "$([ "$c_mode" = DYNAMIC ] && echo green || echo yellow)" "" "$note"
+    ws_frow fstatic; ws_frow pct
     ws_row "Current Speed" "$c_speed_pct% ($c_fan_rpm RPM)"
     ws_row Temperature "${c_temp_fmt}°C"
-    ws_act static "Set Static Fan Speed" primary
-    ws_field pct "Speed (%)" number "${fsp:-$c_speed_pct}" 0-100 "0-100%; kept across reboots"
-    [ "$c_mode" = DYNAMIC ] || ws_act dynamic "Enable Dynamic Fan Control"
+    ws_act mode "Apply Changes" primary "" "" form
+    ws_field fstatic "Static Fan Speed" switch "$([ "$c_mode" = DYNAMIC ] && echo 0 || echo 1)" \
+        "off:GL.iNet's dynamic control takes the fan back (by temperature)" "A fixed speed instead of GL.iNet's dynamic control"
+    ws_field pct "Speed (%)" number "${fsp:-$c_speed_pct}" 0-100 "Kept across reboots" fstatic
     ws_card "System & Web UI Settings"
-    ws_row "Minimum Setpoint" "$(_fan_sp_disp "$u_min")" "$(case "$u_min" in ''|*[!0-9]*) echo yellow ;; esac)"
-    ws_row "Fan-On Setpoint" "$(_fan_sp_disp "$u_cur")" "$(case "$u_cur" in ''|*[!0-9]*) echo yellow ;; esac)"
-    ws_row "Warning Setpoint" "$(_fan_sp_disp "$u_wrn")" "$(case "$u_wrn" in ''|*[!0-9]*) echo yellow ;; esac)"
     [ -n "${_fan_rom_max+x}" ] || _fan_rom_max=$(_fan_bundle_max "/rom$view_gz")
-    if [ -n "$_fan_rom_max" ] && [ "$ui_max" -gt "$_fan_rom_max" ] 2>/dev/null; then ws_row "Max Setpoint" "${ui_max}°C" yellow "" "factory ${_fan_rom_max}°C"
-    else ws_row "Max Setpoint" "${ui_max}°C"; fi
-    if glpersist_is_on fan; then ws_row Persistence ENABLED green; per=on
-    else ws_row Persistence DISABLED grey; per=off; fi
-    ws_act min "Set Minimum Setpoint"; ws_change;  ws_field val "Minimum (°C)" number "$u_min" "0-$u_cur" "0°C - $u_cur°C (the Fan-On setpoint)"
-    ws_act fanon "Set Fan-On Setpoint"; ws_change; ws_field val "Fan-On (°C)" number "$u_cur" "$u_min-$ui_max" "$u_min°C - $ui_max°C"
-    ws_act warn "Set Warning Setpoint"; ws_change; ws_field val "Warning (°C)" number "$u_wrn" "$u_min-$ui_max" "$u_min°C - $ui_max°C"
-    ws_act max "Set Maximum Setpoint" danger "Set a new maximum setpoint?" "DANGER: EXTENDING AND SETTING THERMAL LIMITS PAST 90°C MAY CAUSE DAMAGE TO THE DEVICE!"
-    ws_change
-    ws_field val "Maximum (°C)" number "$ui_max" "$u_cur-120" "$u_cur°C - 120°C"
+    ws_frow min; ws_frow fanon; ws_frow warn; ws_frow max
+    # Persistence: a switch, live while there's something to keep (the menu offers it then), else greyed with why:
+    # blocked, not a parent switch that's off (blocked = grey with the reason, Vincent 2026-11-19)
+    glpersist_is_on fan && per=on || per=off
+    ws_frow persist
+    ws_act settings "Apply Changes" primary "" "" form
+    ws_field min "Minimum Setpoint" number "$u_min" "0-120" "The fan never runs below this temperature (°C)"
+    ws_field fanon "Fan-On Setpoint" number "$u_cur" "0-120" "The fan starts here (°C) - between Minimum and Max"
+    ws_field warn "Warning Setpoint" number "$u_wrn" "0-120" "The temperature warning (°C) - between Minimum and Max"
+    ws_field max "Max Setpoint" number "$ui_max" "30-120${_fan_rom_max:+;mark=$_fan_rom_max}|chg:DANGER: extending thermal limits past 90°C may damage the device" \
+        "The web UI fan slider's ceiling (°C)$([ -n "$_fan_rom_max" ] && echo " - factory ${_fan_rom_max}°C")"
+    if [ "$per" = on ] || glwebui_is_on fan || [ -n "$fsp" ]; then
+        ws_field persist Persistence switch "$([ "$per" = on ] && echo 1 || echo 0)" "" "Keeps the fan settings across firmware updates"
+    else ws_field persist Persistence switch 0 lock "Nothing to keep yet: apply a setpoint or a static speed first"; fi
     ws_act reset "Reset to Factory Defaults"
-    if [ "$per" = on ]; then ws_act persist "Disable Persistence"
-    elif glwebui_is_on fan || [ -n "$fsp" ]; then ws_act persist "Enable Persistence"; fi
     ws_live 5
 }
 _wa_tweaks_fan() {
     local v; v=$(ws_args pct); [ -n "$v" ] || v=$(ws_args val); v=$(printf '%s' "$v" | tr -dc '0-9')
     _fan_state
+    # no fan: nothing here applies (the screen offers none of it; the menu hides it)
+    [ "$has_fan" = false ] && { ws_msg error "$(_fan_hw_notice | cut -d'|' -f2-)"; return 0; }
     case "$1" in
+        mode)   # Static Fan Speed: off = dynamic control, on = held at the speed box's value
+            if [ "$(ws_args fstatic)" = 0 ]; then
+                if [ "$c_mode" = DYNAMIC ]; then ws_msg info "No changes to apply"
+                elif fan_dynamic_restore >/dev/null 2>&1; then ws_msg success "Dynamic control restored"
+                else ws_msg error "The fan controller did not restart"; fi
+            elif [ -n "$v" ] && [ "$v" -le 100 ]; then
+                if [ "$c_mode" != DYNAMIC ] && [ "$v" = "$(_fan_static_pct)" ]; then ws_msg info "No changes to apply"
+                elif _fan_static_set "$v" >/dev/null 2>&1; then ws_msg success "Static fan speed set: $v%"
+                else ws_msg error "The fan didn't take the $v% setting" "Try again, or turn Static Fan Speed off"; fi
+            else ws_msg error "Enter a speed from 0 to 100%"; fi ;;
+        settings)   # the four setpoints + Persistence (the card's Apply): checked together, then applied once
+            local n1 n2 n3 n4 p did=0 adj=0 m="" d=""
+            n1=$(ws_args min | tr -dc '0-9'); n2=$(ws_args fanon | tr -dc '0-9'); n3=$(ws_args warn | tr -dc '0-9'); n4=$(ws_args max | tr -dc '0-9')
+            : "${n1:=$u_min}" "${n2:=$u_cur}" "${n3:=$u_wrn}" "${n4:=$ui_max}"
+            if [ "$n1" != "$u_min" ] || [ "$n2" != "$u_cur" ] || [ "$n3" != "$u_wrn" ] || [ "$n4" != "$ui_max" ]; then
+                [ "$n4" -ge 30 ] && [ "$n4" -le 120 ] || { ws_msg error "Max Setpoint must be from 30°C to 120°C - nothing was changed"; return; }
+                [ "$n1" -le "$n2" ] || { ws_msg error "Minimum Setpoint must be at or below Fan-On (${n2}°C) - nothing was changed"; return; }
+                [ "$n2" -le "$n4" ] || { ws_msg error "Fan-On Setpoint must be at or below Max (${n4}°C) - nothing was changed"; return; }
+                [ "$n3" -ge "$n1" ] || { ws_msg error "Warning Setpoint must be at or above Minimum (${n1}°C) - nothing was changed"; return; }
+                [ "$n3" -gt "$n4" ] && { n3=$n4; adj=1; }
+                _fan_apply "$n1" "$n2" "$n3" "$n4" >/dev/null 2>&1
+                m="Fan setpoints updated (Minimum ${n1}°C, Fan-On ${n2}°C, Warning ${n3}°C, Max ${n4}°C)"; did=1
+                [ "$adj" = 1 ] && d="The Warning setpoint was above the new Max, so it now matches Max"
+            fi
+            p=$(ws_args persist)
+            if [ "$p" = 1 ] && ! glpersist_is_on fan; then
+                if glpersist_enable fan; then m="${m:+$m; }Persistence enabled"; did=1
+                else ws_msg error "Could not enable persistence (no installable toolkit copy found)"; return; fi
+            elif [ "$p" = 0 ] && glpersist_is_on fan; then glpersist_disable fan; m="${m:+$m; }Persistence disabled"; did=1; fi
+            if [ "$did" = 1 ]; then ws_msg success "$m"; [ -n "$d" ] && ws_detail "$d"; else ws_msg info "No changes to apply"; fi ;;
         static)
             if [ -n "$v" ] && [ "$v" -le 100 ]; then
-                if _fan_static_set "$v" >/dev/null 2>&1; then ws_msg success "Fan held at $v% - kept across reboots"
+                if _fan_static_set "$v" >/dev/null 2>&1; then ws_msg success "Static fan speed set: $v%"
                 else ws_msg error "The fan didn't take the $v% setting" "Try again, or choose Enable Dynamic Fan Control"; fi
             else ws_msg error "Invalid input"; fi ;;
         dynamic)
@@ -21560,7 +25093,8 @@ _wa_tweaks_fan() {
         reset) { _fan_reset_to_factory; fan_dynamic_restore; glwebui_disable fan; glpersist_is_on fan && glpersist_disable fan; } >/dev/null 2>&1
                ws_msg success "Factory defaults restored" ;;
         persist)
-            if glpersist_is_on fan; then glpersist_disable fan; ws_msg success "$(_persist_msg off "fan control" 2>&1 | sed "s/$(printf '\033')\[[0-9;]*m//g; s/^[^A-Za-z]*//" | head -1)"
+            if [ "$(ws_args persist)" = 1 ] && glpersist_is_on fan || { [ "$(ws_args persist)" = 0 ] && ! glpersist_is_on fan; }; then ws_msg info "No changes to apply"
+            elif glpersist_is_on fan; then glpersist_disable fan; ws_msg success "$(_persist_msg off "fan control" 2>&1 | sed "s/$(printf '\033')\[[0-9;]*m//g; s/^[^A-Za-z]*//" | head -1)"
             elif glpersist_enable fan; then ws_msg success "$(_persist_msg on "fan control" 2>&1 | sed "s/$(printf '\033')\[[0-9;]*m//g; s/^[^A-Za-z]*//" | head -1)"
             else ws_msg error "Could not enable persistence (no installable toolkit copy found)"; fi ;;
     esac
@@ -21570,7 +25104,8 @@ _ws_tweaks_zram() {
     local st per ds
     st=$(_lc_state 1 _zram_pkg_installed _zram_enabled _zram_service_up)
     _zram_persist_is_on && per=on || per=off
-    WS_LC_ROWS=_ws_zram_rows _ws_lc "$st" 1 "$per" "" "zram swap" "the zram-swap package" "Zram Swap"
+    # built into the firmware: no Uninstall, as the menu (the lifecycle's no-package form)
+    WS_LC_ROWS=_ws_zram_rows _ws_lc "$st" "$(_zram_builtin && echo 0 || echo 1)" "$per" "" "zram swap" "the zram-swap package" "Zram Swap"
 }
 _ws_zram_rows() {   # <state> - the menu's second row: the swap device's capacity (uncompressed; it lives in RAM)
     local ds
@@ -21593,7 +25128,12 @@ _ws_tweaks_terminal() {
     fi
     WS_LC_FIELDS=_ws_ttyd_fields _ws_lc "$st" 1 "$per" "$url" "the Web Terminal" "the ttyd package" "Web Terminal"
 }
-_ws_ttyd_fields() { case "$1" in install_enable|enable) ws_field https "Use HTTPS" check 0 "" "Serve the terminal over HTTPS (a self-signed certificate)" ;; esac; }
+_ws_ttyd_fields() {   # install_enable: Install and Enable's dialog; enable: under the switch once it's turned on
+    case "$1" in
+        install_enable) ws_field https "Use HTTPS" switch 0 "" "Serve the terminal over HTTPS (a self-signed certificate)" ;;
+        enable) ws_field https "Use HTTPS" switch 0 "" "Serve the terminal over HTTPS (a self-signed certificate)" feat ;;
+    esac
+}
 _wa_tweaks_terminal() { case "$1" in persist_on|persist_off) _ws_run_msg _ttyd_toggle_persistence ;; esac; }
 _wj_tweaks_terminal() {
     case "$1" in
@@ -21615,9 +25155,6 @@ _ws_tweaks_switch() {
     pos=$(_switch_pos 2>/dev/null)
     if [ -n "$pos" ]; then ws_row Position "$pos"; else ws_row Position UNKNOWN yellow; fi
     fn=$(_switch_func); sw=$(_switch_state 2>/dev/null)
-    if [ "$fn" = None ]; then ws_row "Toggle function" NONE grey; else ws_row "Toggle function" "$fn"; fi
-    [ "$fn" != None ] && case "$sw" in ON) ws_row State ON green "" "" 1 ;; OFF) ws_row State OFF grey "" "" 1 ;; esac   # the function's sub-row
-    _ws_lc_rows_and_acts "$st" "$per"
     # every choice in one list, the menu's labels, VPN / Wi-Fi under a group heading ("#<title>"); it opens on the current one
     local cf cs last="" sel=1
     cf=$(uci -q get switch-button.@main[0].func 2>/dev/null); cs=$(uci -q get switch-button.@main[0].sub_func 2>/dev/null)
@@ -21629,26 +25166,160 @@ _ws_tweaks_switch() {
     done <<SWEOF
 $(_switch_func_list)
 SWEOF
-    [ "$n" -gt 0 ] && { ws_act func "Set Toggle Button Function" "" "" ""; ws_change; ws_field choice "Function" select "$sel" "$opts"; }
+    # the function is a setting of this card: a drop-down in its row, applied with the switches (one Apply)
+    if [ "$n" -gt 0 ]; then ws_frow choice
+    elif [ "$fn" = None ]; then ws_row "Toggle function" NONE grey
+    else ws_row "Toggle function" "$fn"; fi
+    [ "$fn" != None ] && case "$sw" in ON) ws_row State ON green "" "" 1 ;; OFF) ws_row State OFF grey "" "" 1 ;; esac   # the function's sub-row
+    _WS_SWSEL=$sel; _WS_SWOPTS=$opts
+    [ "$n" -gt 0 ] && WS_LC_MORE=_ws_switch_func_field
+    _ws_lc_rows_and_acts "$st" "$per"
+    WS_LC_MORE=""
     ws_live 5
 }
-_ws_lc_rows_and_acts() {   # <state> <persist> - the lifecycle rows + actions inside the current card (switch)
-    local st="$1" a word tone
-    case "$st" in DISABLED) word=DISABLED; tone=grey ;; ENABLED) word=ENABLED; tone=green ;; *) word="SERVICE DOWN"; tone=red ;; esac
-    ws_row Indicator "$word" "$tone"
-    case "$2" in on) ws_row Persistence ENABLED green ;; *) ws_row Persistence DISABLED grey ;; esac
-    for a in $(_lc_actions "$st" 0); do ws_act "$a" "$(_lc_label "$a")" "$([ "$a" = disable ] || echo primary)" "" "" job; done
-    case "$2" in on) ws_act persist_off "Disable Persistence" ;; *) [ "$st" = DISABLED ] || ws_act persist_on "Enable Persistence" ;; esac
+_ws_switch_func_field() { ws_field choice "Toggle function" select "$_WS_SWSEL" "$_WS_SWOPTS" "What the side switch turns on and off"; }
+_wlcx_tweaks_switch() {   # the Toggle function drop-down (the lifecycle Apply's extra): 0 changed, 1 the same, 2 failed
+    local c cf cs n=0 f sub cur=""
+    c=$(ws_args choice); [ -n "$c" ] || return 1
+    case "$c" in *[!0-9]*) print_error "Invalid choice"; return 2 ;; esac
+    cf=$(uci -q get switch-button.@main[0].func 2>/dev/null); cs=$(uci -q get switch-button.@main[0].sub_func 2>/dev/null)
+    while IFS='|' read -r f sub _l _g; do
+        [ -n "$f" ] || continue; n=$((n + 1))
+        { [ "$f" = "${cf:-none}" ] && [ "$sub" = "$cs" ]; } && cur=$n
+    done <<SWEOF
+$(_switch_func_list)
+SWEOF
+    [ "$c" = "$cur" ] && return 1
+    _ws_switch_set "$c"   # its own result line says how it went (an error line fails the Apply)
+    return 0
+}
+_ws_lc_rows_and_acts() {   # <state> <persist> - the lifecycle switches inside the current card (Switch Indicator: no package)
+    [ "$1" = SERVICE_DOWN ] && ws_notice error "The switch position indicator is enabled but isn't running: Reinstall repairs it, or turn it off"
+    ws_frow feat; ws_frow persist
+    # "Indicator" alone didn't say WHERE it shows (Vincent 2026-11-19)
+    WS_LC_FEAT_HELP="Shows the side switch's position in the GL.iNet Admin Panel"
+    _ws_lc_form "$1" 0 "$2" Indicator "the switch position indicator"; WS_LC_FEAT_HELP=""
+    [ "$1" = SERVICE_DOWN ] && ws_act reinstall "$(_lc_label reinstall)" primary "" "" job
+    return 0
 }
 _wa_tweaks_switch() {
     local c
     case "$1" in
         persist_on|persist_off) _ws_run_msg _switch_toggle_persistence ;;
-        func) c=$(ws_args choice); case "$c" in ''|*[!0-9]*) ws_msg error "Invalid choice"; return ;; esac
-              press_any_key() { :; }; _ws_run_msg _ws_switch_set "$c" ;;
     esac
 }
 _ws_switch_set() { printf '%s\ny\n' "$1" | _switch_set_function | grep -v '^ *[0-9]*\. \|^ *VPN$\|^ *Wi-Fi$\|Assign the switch'; }
+# Access Point Support: the menu's STATUS as cards; the lifecycle switches (+ the fixed address) in one Apply; Turn Back
+# On as its own card. Outside Access Point mode: AdGuardHome's unavailable page (notice + status card), plus Disable
+# while it's still on (Vincent 2026-11-20, decision A)
+_ws_aps_reload_flag() { printf '%s' /tmp/glutils/aps_reload; }
+_ws_tweaks_aps() {
+    local g l v t n st per k nm was
+    # GL's Admin Panel reloads (its menu) with the change's result line (_ws_quiet_result), never on a later visit: a
+    # flag whose result has already been shown is stale - dropped without a reload (Vincent 2026-11-25: the tab "shows,
+    # goes blank, refreshes" on a later click)
+    if [ -f "$(_ws_aps_reload_flag)" ] && ! _ws_job_alive tweaks_aps && [ -f "$WS_JOBS/tweaks_aps/shown" ]; then rm -f "$(_ws_aps_reload_flag)"; fi
+    aps_rows > /tmp/.ws_aps.$$
+    if ! aps_in_ap; then
+        ws_card Status
+        aps_notices | while IFS='|' read -r t l; do ws_notice "$t" "$l"; done
+        if aps_enabled; then   # kept for the next stay in AP mode: its switch turns it off (the settings standard)
+            ws_frow feat
+            WS_LC_FEAT_HELP="AP mode only - turn off to remove"
+            _ws_lc_form ENABLED 0 none "Access Point Support" "Access Point Support"; WS_LC_FEAT_HELP=""
+        else
+            while IFS='|' read -r g l v t n; do ws_row "$l" "$v" "$t" "" "$n"; done < /tmp/.ws_aps.$$
+        fi
+        ws_end; rm -f /tmp/.ws_aps.$$; return 0
+    fi
+    # the access point's own warnings (port forwards, AdGuardHome's DNS, Turn Back On) are about the page: above the cards
+    aps_notices | grep -v '^error|' | while IFS='|' read -r t l; do ws_notice "$t" "$l"; done
+    st=$(_lc_state 0 : aps_enabled aps_intact); glpersist_is_on aps && per=on || per=off
+    ws_card Status
+    [ "$st" = SERVICE_DOWN ] && ws_notice error "Access Point Support: part of it is missing - Reinstall puts it back"
+    # the fixed address right under the switch it belongs to, Persistence last as on every tab (Vincent 2026-11-24 mock)
+    ws_frow feat; ws_frow fixed
+    # the address is the Fixed address switch's result: indented with it while it shows (Vincent 2026-11-25)
+    awk -F'|' '$1 == "st" && $2 == "Address"' /tmp/.ws_aps.$$ | while IFS='|' read -r g l v t n; do
+        ws_row "$l" "$v" "$t" "" "$n" "$(aps_enabled && echo 1 || echo 0)"; done
+    ws_frow persist
+    WS_LC_FEAT_HELP="Shows GL.iNet's pages that work on an access point, and fixes what breaks there"
+    WS_LC_MORE=_ws_aps_fixed_field
+    _ws_lc_form "$st" 0 "$per" "Access Point Support" "Access Point Support"; WS_LC_FEAT_HELP=""; WS_LC_MORE=""
+    [ "$st" = SERVICE_DOWN ] && ws_act reinstall "$(_lc_label reinstall)" primary "" "" job
+    ws_end
+    ws_card "GL.iNet Pages" half
+    awk -F'|' '$1 == "pg"' /tmp/.ws_aps.$$ | while IFS='|' read -r g l v t n; do ws_row "$l" "$v" "$t" "" "$n"; done
+    ws_end
+    if grep -q '^fx|' /tmp/.ws_aps.$$; then
+        ws_card Fixes half
+        awk -F'|' '$1 == "fx"' /tmp/.ws_aps.$$ | while IFS='|' read -r g l v t n; do ws_row "$l" "$v" "$t" "" "$n"; done
+        ws_end
+    fi
+    rm -f /tmp/.ws_aps.$$
+    if [ -n "$(nm_ap_items)" ]; then   # the menu's Turn Back On
+        ws_card "Turn Back On"
+        ws_note "Turned off by GL.iNet at the switch to Access Point mode$(s=$(nm_ap_since); [ -n "$s" ] && printf ' (%s)' "$s")"
+        nm_ap_items | while IFS='|' read -r k nm was; do [ -n "$k" ] && ws_row "$nm" "was $was" grey; done
+        ws_act turnback "Turn Back On" primary "" "" job
+        ws_act forget Forget "" "Forget these settings?" "They stay off and this offer goes" ""
+        ws_end
+    fi
+}
+_ws_aps_fixed_field() {   # the fixed address: a setting of the Status card (shown while the feature's switch is on)
+    local ip; ip=$(_aps_lan_cidr); ip=${ip%/*}
+    ws_field fixed "Fixed address" switch "$({ aps_fixed_on || ! aps_enabled || [ "$(_apsu get network.lan.proto)" = static ]; } && echo 1 || echo 0)" "" \
+        "Sets static address${ip:+ to $ip}" feat
+    aps_enabled && aps_vlan_supported || return 0
+    ws_field vlan "Guest and IoT VLANs" switch "$(aps_vlan_on && echo 1 || echo 0)" \
+        "$(_aps_vlan_wifi_on && echo "off:Guest and IoT Wi-Fi turns off too")" \
+        "Sends $(aps_vlan_ids | sed 's/Guest \([0-9]*\)/Guest (VLAN \1)/; s/IoT \([0-9]*\)/IoT (VLAN \1)/; s/, / and /') to the main router. Their Wi-Fi must be turned on." feat
+}
+# the lifecycle Apply's extras - the fixed address, then Guest and IoT VLANs: 0 changed, 1 the same, 2 failed
+_wlcx_tweaks_aps() {
+    local r=1 x
+    _wlcx_aps_fixed; x=$?; [ "$x" = 2 ] && return 2; [ "$x" = 0 ] && r=0
+    _wlcx_aps_vlan; x=$?; [ "$x" = 2 ] && return 2; [ "$x" = 0 ] && r=0
+    return $r
+}
+_wlcx_aps_vlan() {
+    local f on; f=$(ws_args vlan); [ -n "$f" ] || return 1
+    aps_enabled && aps_vlan_supported || return 1
+    aps_vlan_on && on=1 || on=0
+    [ "$f" = "$on" ] && return 1
+    if [ "$f" = 1 ]; then
+        if aps_vlan_enable; then print_success "Guest and IoT VLANs enabled: $(aps_vlan_ids)"; return 0; fi
+        print_error "Guest and IoT VLANs weren't enabled - try again"; return 2
+    fi
+    aps_vlan_disable; print_success "Guest and IoT VLANs disabled"; return 0
+}
+_wlcx_aps_fixed() {
+    local f on; f=$(ws_args fixed); [ -n "$f" ] || return 1
+    aps_enabled || return 1
+    { aps_fixed_on || [ "$(_apsu get network.lan.proto)" = static ]; } && on=1 || on=0
+    [ "$f" = "$on" ] && return 1
+    [ "$(_aps_view "vlan lanip")" = lanip ] && : > "$(_ws_aps_reload_flag)"   # 4.9.2's LAN page stays: no menu change
+    if [ "$f" = 1 ]; then
+        if aps_fixed_set && aps_sync 30; then print_success "Fixed address enabled: $(_aps_lan_cidr | cut -d/ -f1)"; return 0; fi
+        print_error "The fixed address wasn't set: the main router's address couldn't be read"; return 2
+    fi
+    aps_fixed_clear; aps_sync 30
+    print_success "Fixed address disabled"; return 0
+}
+_wlc_tweaks_aps() { echo "aps_enabled _ws_aps_persisted _aps_toggle_persistence"; }
+_ws_aps_persisted() { glpersist_is_on aps; }
+_wa_tweaks_aps() {
+    case "$1" in
+        forget) nm_ap_done; ws_msg info "No change - settings left as they are" ;;
+    esac
+}
+_wj_tweaks_aps() {
+    case "$1" in
+        enable|disable|reinstall) mkdir -p /tmp/glutils; : > "$(_ws_aps_reload_flag)"; _aps_do "$1" ;;
+        turnback) aps_turn_back_on ;;
+    esac
+}
+
 _wj_tweaks_switch() { printf 'y\n' | _switch_do "$1"; }
 
 # Package & Persistence Manager: its rows (PM_LIST); changes go back through its own Confirm step (PM_TARGETS)
@@ -21656,7 +25327,8 @@ _ws_pm_id() { printf 'p_%s' "$(printf '%s' "$1" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9
 _ws_pm_fresh() {   # <list file> -> 0 while nothing it reads has changed since it was built (and it's under 10 min old)
     local x
     [ -s "$1" ] && [ -n "$(find "$1" -mmin -10 2>/dev/null)" ] || return 1
-    for x in "$(pkg_db_path)" "$(_lazlist)" /etc/sysupgrade.conf "${GLPERSIST_DIR:-/etc/glinet_utils/persist}"; do
+    # the toolkit itself too: a list from before an update has the old one's rows (no "built in" mark, 2026-12-08)
+    for x in "$(pkg_db_path)" "$(_lazlist)" /etc/sysupgrade.conf "${GLPERSIST_DIR:-/etc/glinet_utils/persist}" "${SCRIPT_PATH:-$0}"; do
         [ -e "$x" ] && [ -n "$(find "$x" -prune -newer "$1" 2>/dev/null)" ] && return 1
     done
     return 0
@@ -21668,7 +25340,13 @@ _ws_pm_rows() {   # -> name|type|installed|persisted|sizeKB|paths (cached for th
     # the router: the package database (any install / remove, from any screen, the menus, GL's own pages or a shell)
     # and the persistence settings are no newer than it (a 2-minute timer missed apache installed by Direct UI Access)
     if ! _ws_pm_fresh "$f"; then
-        mkdir -p /tmp/glutils; PM_LIST=$f.t manage_packages >/dev/null 2>&1 </dev/null; mv -f "$f.t" "$f" 2>/dev/null
+        mkdir -p /tmp/glutils; date > "$f.s"; PM_LIST=$f.t manage_packages >/dev/null 2>&1 </dev/null
+        # kept only when nothing changed the packages while they were measured: a read alongside an Apply saved the
+        # state from BEFORE it - diffutils removed, the tab still said installed (MT3000, 2026-11-24). Else this read
+        # uses its measurement once and the next one measures again
+        if ! _ws_job_alive tweaks_packages && _ws_pm_fresh "$f.s"; then mv -f "$f.t" "$f" 2>/dev/null
+        else _WS_PM=$(cat "$f.t" 2>/dev/null); rm -f "$f.t" "$f.s"; printf '%s\n' "$_WS_PM"; return; fi
+        rm -f "$f.s"
     fi
     _WS_PM=$(cat "$f" 2>/dev/null)
     printf '%s\n' "$_WS_PM"
@@ -21684,8 +25362,13 @@ _ws_tweaks_packages() {   # the Package & Persistence Manager, edited in place (
     printf '%s\n' "$rows" | while IFS='|' read -r name type oi op kb paths; do
         [ -n "$name" ] && [ "$type" != F ] || continue
         [ "$name" = stress ] && [ "$(_stress_backend 2>/dev/null)" = stress-ng ] && name="stress (stress-ng)"
-        ws erow "$(_ws_pm_id "${name%% (*}")" "$name" "$type" "" "$oi" "$op" "$oi" "$op" "${kb:-0}" 0
+        # "rom" = built into the firmware: Size N/A, Install fixed (est 1)
+        if [ "$kb" = rom ]; then ws erow "$(_ws_pm_id "${name%% (*}")" "$name" "$type" "" "$oi" "$op" "$oi" "$op" 0 1
+        else ws erow "$(_ws_pm_id "${name%% (*}")" "$name" "$type" "" "$oi" "$op" "$oi" "$op" "${kb:-0}" 0; fi
     done
+    # what N/A means, under the table (the menu's note under its rows) - only when one shows
+    printf '%s\n' "$rows" | awk -F'|' '$2 != "F" && $5 == "rom" { f = 1 } END { exit !f }' \
+        && ws_note "N/A - built into the firmware, so removing it frees no space"
     _ws_job_alive tweaks_packages || ws_act apply "Apply Changes" primary "Apply these package changes?" "Installing downloads packages; removing deletes them and their settings" job
     if printf '%s\n' "$rows" | awk -F'|' '$2 == "F" { f = 1 } END { exit !f }'; then
         ws_card "Features"
@@ -21717,7 +25400,10 @@ _wj_tweaks_packages() {   # apply|features - only the rows whose value changed b
 $rows
 PMEOF
     if [ -z "$t" ]; then print_info "No changes to apply"; return 0; fi
-    rm -f /tmp/glutils/pm_rows
+    # the tab's list is cleared AFTER the change only: cleared before it, the page's answer to Apply (the tab drawn again)
+    # measured every package first - 18 s on a Beryl OG, ~70 s beside the change - and the page couldn't follow the
+    # change meanwhile ("Apply Changes - working" with no step, 2026-12-08). The list re-measures by itself once the
+    # change touches the package database (_ws_pm_fresh)
     printf 'y\n' | PM_TARGETS="$t" manage_packages
     rm -f /tmp/glutils/pm_rows
 }
@@ -21731,18 +25417,35 @@ _ws_pr_state() {
     mkdir -p /tmp/glutils; printf 'PR_MGR=%s\nPR_NET=%s\nPR_BK=%s\nPR_DB=%s\nPR_CACHE=%s\n' "$PR_MGR" "$PR_NET" "$PR_BK" "$PR_DB" "$PR_CACHE" > "$f"
 }
 _ws_tweaks_repair() {
-    local t ok=1 ts n=0 opts=""
-    _ws_pr_state
+    local t ok=1 ts n=0 opts="" fw busy=0
+    # another install is writing the database and the index: a reading now can be wrong (33 of 702 read a healthy opkg
+    # database as broken mid-install, Beryl OG 2026-12-08) and the check itself would wait it out - so those two rows
+    # say WAITING and the tab reads again by itself until it's over (the menu waits before it reads)
+    if _pkg_busy; then
+        busy=1; PR_MGR=$(pkg_mgr)
+        PR_NET=$(sed -n 's/^PR_NET=//p' /tmp/glutils/pr_state 2>/dev/null)
+        [ -n "$PR_NET" ] || { ping -c1 -W3 8.8.8.8 >/dev/null 2>&1 && PR_NET=UP || PR_NET=DOWN; }
+        PR_BK=$(bk_list "$(pkg_db_ns)" "$(basename "$(pkg_db_path)")" | grep -c .); case "$PR_BK" in ''|*[!0-9]*) PR_BK=0 ;; esac
+        PR_DB=WAITING PR_CACHE=WAITING
+    else _ws_pr_state; fi
     ws_card Status
     ws_row "Package manager" "$(printf '%s' "$PR_MGR" | tr 'a-z' 'A-Z')"
-    case "$PR_DB" in HEALTHY) t=green ;; CORRUPT) t=red ;; *) t=yellow ;; esac; ws_row "Installed database" "$PR_DB" "$t"
-    case "$PR_CACHE" in HEALTHY) t=green ;; CORRUPT) t=red ;; *) t=yellow ;; esac; ws_row "Index cache" "$PR_CACHE" "$t"
+    if [ "$busy" = 1 ]; then
+        ws_row "Installed database" WAITING grey "" "another install is running"
+        ws_row "Index cache" WAITING grey "" "another install is running"
+    else
+        case "$PR_DB" in HEALTHY) t=green ;; CORRUPT) t=red ;; *) t=yellow ;; esac; ws_row "Installed database" "$PR_DB" "$t"
+        case "$PR_CACHE" in HEALTHY) t=green ;; CORRUPT) t=red ;; *) t=yellow ;; esac; ws_row "Index cache" "$PR_CACHE" "$t"
+    fi
     ws_row Internet "$PR_NET" "$([ "$PR_NET" = UP ] && echo green || echo red)"
     if [ "${PR_BK:-0}" -gt 0 ]; then ws_row "Database backups" "$PR_BK"; else ws_row "Database backups" NONE grey; fi
     { [ "$PR_DB" = CORRUPT ] || [ "$PR_CACHE" = CORRUPT ] || [ "$PR_CACHE" = EMPTY ]; } && ok=0
+    # read again every few seconds until the other install is over - not under a repair's own Log card (it follows the job)
     _ws_job_alive tweaks_repair && return 0
-    if [ "$ok" = 1 ]; then ws_act check "Check for Package System Issues" primary "" "" job
-    else
+    [ "$busy" = 1 ] && ws_live 3
+    # a fresh check is the header's refresh arrow (the settings standard: "check again" is the arrow, Vincent 2026-11-18)
+    ws_act check "Check for Package System Issues" "" "" "" refresh
+    if [ "$ok" = 0 ]; then
         ws_act repair "Repair Now" primary "Repair the package system?" \
             "The index cache is rebuilt first; if the installed database still can't be read, a safe end-of-file repair is tried before anything drastic" job
         _ws_pr_factory_field
@@ -21756,8 +25459,11 @@ _ws_tweaks_repair() {
     local ns; ns=$(pkg_db_ns)
     set -- $(bk_list "$ns" "$(basename "$(pkg_db_path)")")
     if [ $# -gt 0 ]; then
-        ws_th "" "Date / Time" Size
-        for ts in "$@"; do ws_tr "~pickm~dbk=$ts" "$(bk_date "$ts")" "$(bk_size_kb "$ns" "$ts")K"; done
+        ws_th "" "Date / Time" Size Firmware
+        for ts in "$@"; do
+            if fw=$(_pkgdb_bk_fits "$ts"); then fw="~green~THIS FIRMWARE"; else fw="~yellow~OTHER ($fw)"; fi
+            ws_tr "~pickm~dbk=$ts" "$(bk_date "$ts")" "$(bk_size_kb "$ns" "$ts")K" "$fw"
+        done
     else ws_note "No database backups saved yet."; fi
     ws_act save "Save a Backup Now"
     [ $# -gt 0 ] || return 0
@@ -21768,9 +25474,14 @@ _ws_tweaks_repair() {
     ws_field dbk Backups inline "" 1+
 }
 _wa_tweaks_repair() {
+    # quick actions can't wait out another install (the page would time out): say so, as the menu's wait does
+    case "$1" in check|save) _pkg_busy && { ws_msg warning "$PKG_BUSY_MSG"; return 0; } ;; esac
     case "$1" in
+        check) rm -f /tmp/glutils/pr_state; _ws_pr_state
+               if [ "$PR_DB" != CORRUPT ] && [ "$PR_CACHE" != CORRUPT ] && [ "$PR_CACHE" != EMPTY ]; then ws_msg success "No package system issues found"
+               else ws_msg warning "Problems found - Repair Now fixes them"; fi ;;
         save) if [ ! -f "$(pkg_db_path)" ]; then ws_msg error "No installed database found at $(pkg_db_path)"
-              elif bk_save "$(pkg_db_ns)" "$(bk_ts)" "$(pkg_db_path)"; then ws_msg success "Backup saved"; rm -f /tmp/glutils/pr_state
+              elif _pkgdb_bk_save; then ws_msg success "Backup saved"; rm -f /tmp/glutils/pr_state
               else ws_msg error "Could not save a backup"; fi ;;
     esac
 }
@@ -21781,8 +25492,11 @@ _wj_tweaks_repair() {   # the dialog was the confirmation; its answers arrive as
     local ts n=0 ns fac=n
     [ "$(ws_args factory)" = 1 ] && fac=y
     rm -f /tmp/glutils/pr_state
+    # as the menu's Package System Repair: never while another install writes to the database or the index - wait for
+    # it first, with the countdown (the page's actions waited silently under their first step, 2026-12-08)
+    # still busy after the wait: nothing was changed - the warning is its result, read as NO CHANGE (job_poll)
+    case "$1" in repair|cache|db|restore) pkg_wait_ui || return 0 ;; esac
     case "$1" in
-        check)   _pr_recheck web ;;
         repair)  PKG_ANS_REPAIR=y PKG_ANS_FACTORY=$fac pkg_repair_now ;;
         cache)   pkg_cache_rebuild_action ;;
         db)      PKG_ANS_REPAIR=y PKG_ANS_FACTORY=$fac pkg_db_repair_action ;;
@@ -21805,7 +25519,9 @@ _ws_tweaks_toolkit() {
     ver=$(grep -m1 '^# Version:' "$SCRIPT_PATH" | awk '{print $3}' | tr -d '\r'); : "${ver:=unknown}"
     ws_card Status
     if toolkit_is_installed; then ws_row Installation INSTALLED green; else ws_row Installation "NOT INSTALLED" grey; fi
-    if toolkit_persistence_enabled; then ws_row Persistence ENABLED green; else ws_row Persistence DISABLED grey; fi
+    # Persistence: a switch + Apply once the toolkit is installed (the menu offers it then), else its plain row
+    if toolkit_is_installed; then ws_frow persist
+    elif toolkit_persistence_enabled; then ws_row Persistence ENABLED green; else ws_row Persistence DISABLED grey; fi
     st=$(webui_state)
     case "$st" in ENABLED) ws_row "Admin Panel" ENABLED green; ws_row "Admin Panel URL" "$(webui_url)" link ;;
                   SERVICE_DOWN) ws_row "Admin Panel" "SERVICE DOWN" red ;; DISABLED) ws_row "Admin Panel" DISABLED grey ;; esac
@@ -21818,10 +25534,10 @@ _ws_tweaks_toolkit() {
     if toolkit_is_installed; then ws_act uninstall Uninstall danger "Remove the toolkit?" "This will remove $INSTALL_PATH from the system - and this page with it" job
     elif [ "$SCRIPT_PATH" != "$INSTALL_PATH" ]; then ws_act install Install primary "" "" job; fi
     if toolkit_is_installed; then
-        if toolkit_persistence_enabled; then ws_act persist_off "Disable Persistence" "" "Disable sysupgrade persistence?"
-        else ws_act persist_on "Enable Persistence" "" "Enable sysupgrade persistence?"; fi
+        ws_act persist "Apply Changes" primary "" "" form
+        ws_field persist Persistence switch "$(toolkit_persistence_enabled && echo 1 || echo 0)" "" "Keeps the toolkit across firmware updates"
     fi
-    ws_act check "Check for Updates"
+    ws_act check "Check for Updates" "" "" "" refresh
     ws_act changelog "View Change Log" "" "" "" read
     [ "$upd" = available ] && ws_act update "Update to $remote" primary "Update the toolkit to $remote?" "The page reloads with the new version when it finishes" job
     case "$st" in ENABLED|SERVICE_DOWN) ws_act webui_off "Disable Admin Panel Page" danger "Disable the Admin Panel page?" "This removes the toolkit's pages from the Admin Panel - this page included. Enable it again from Toolkit Management in a terminal" ;; esac
@@ -21839,6 +25555,8 @@ _wa_tweaks_toolkit() {
 Earlier releases: https://github.com/phantasm22/GL-iNet_utils/blob/main/CHANGELOG.md"
             else ws_msg warning "Unable to fetch the change log (network or GitHub issue)"; fi
             rm -f "$f" ;;
+        persist)     if [ "$(ws_args persist)" = 1 ]; then toolkit_persistence_enabled && { ws_msg info "No changes to apply"; return; }; _ws_run_msg set_toolkit_persistence 1
+                     else toolkit_persistence_enabled || { ws_msg info "No changes to apply"; return; }; _ws_run_msg set_toolkit_persistence 0; fi ;;
         persist_on)  _ws_run_msg set_toolkit_persistence 1 ;;
         persist_off) _ws_run_msg set_toolkit_persistence 0 ;;
         check)
@@ -21875,8 +25593,8 @@ _wj_tweaks_toolkit() {
 # the web's firmware work lives in ONE place (the menu's is per session and removed when it closes): the screen,
 # its jobs and the next load share the catalogue; it's re-fetched after an hour or on Check for Updates
 _ws_fw_tmp() {
-    FW_TMP=/tmp/glutils/fw; mkdir -p "$FW_TMP"
-    [ -s "$FW_TMP/cat" ] && [ -z "$(find "$FW_TMP/cat" -mmin -60 2>/dev/null)" ] && rm -f "$FW_TMP/cat" "$FW_TMP/products.json"
+    FW_TMP=/tmp/glutils/fw; mkdir -p "${FW_TMP:-/tmp/.glfw}"
+    [ -s "${FW_TMP:-/tmp/.glfw}/cat" ] && [ -z "$(find "${FW_TMP:-/tmp/.glfw}/cat" -mmin -60 2>/dev/null)" ] && rm -f "${FW_TMP:-/tmp/.glfw}/cat" "${FW_TMP:-/tmp/.glfw}/products.json"
 }
 _ws_fw_rows() {   # < _fw_table_rows lines - the build rows
     local idx p chan lbl rel mb dir act
@@ -21896,13 +25614,13 @@ _ws_tweaks_firmware() {
     local t ok=1 need ls
     _ws_fw_tmp
     for t in sysupgrade sha256sum jsonfilter; do command -v "$t" >/dev/null 2>&1 || ok=0; done
+    _fw_ab_platform && ! _fw_ab_tools && ok=0
     _fw_cur >/dev/null 2>&1
-    [ "$ok" = 1 ] && [ ! -s "$FW_TMP/cat" ] && _fw_catalog >/dev/null 2>&1
-    [ -s "$FW_TMP/products.json" ] && FW_NAME=$(jsonfilter -i "$FW_TMP/products.json" -e "@.info[@.code=\"$(_fw_model)\"].name" 2>/dev/null | head -1)
+    [ "$ok" = 1 ] && [ ! -s "${FW_TMP:-/tmp/.glfw}/cat" ] && _fw_catalog >/dev/null 2>&1
     _fw_update_state >/dev/null 2>&1
     [ "$ok" = 1 ] && _fw_risk_scan keep >/dev/null 2>&1
     ws_card Status
-    need=$(awk -F'|' '$1=="Packages" {n += split($2, a, ", "); next} NF {n++} END {print n+0}' "$FW_TMP/risk.keep" 2>/dev/null); : "${need:=0}"
+    need=$(awk -F'|' '$1=="Packages" {n += split($2, a, ", "); next} NF {n++} END {print n+0}' "${FW_TMP:-/tmp/.glfw}/risk.keep" 2>/dev/null); : "${need:=0}"
     ls=$(_fw_hist_latest)
     # the menu's notices and STATUS rows, from the same functions (_fw_status_notices, _fw_status_rows)
     _fw_status_notices "$need" "$ok" web | while IFS= read -r t; do _ws_notice_rec "$t"; done
@@ -21912,7 +25630,7 @@ _ws_tweaks_firmware() {
     local hrep=""
     case "$(_fw_st "$ls" status 2>/dev/null)" in flashing|pending) [ -n "$ls" ] && hrep=$(_fw_health "$ls" show 2>&1 </dev/null) ;; esac
     [ "$ok" = 1 ] || return 0
-    ws_act recheck "Check for Updates"
+    ws_act recheck "Check for Updates" "" "" "" refresh
     # the menu's View Update History - only while there is history (the menu leaves the item out too)
     [ -n "$ls" ] && ws_act history "View Update History" "" "" "" read
     if [ -n "$hrep" ]; then
@@ -21921,21 +25639,21 @@ _ws_tweaks_firmware() {
     fi
     # Choose a Build: the same catalogue as the menu's picker; installing runs the menu's own update, its questions
     # answered in the output card (an interactive job)
-    [ -s "$FW_TMP/cat" ] || return 0
+    [ -s "${FW_TMP:-/tmp/.glfw}/cat" ] || return 0
     local idx row chan lbl dir act def=""
     ws_card "Available Builds"
     ws_th "" Version Released Size "Planned Action"
-    _fw_build_list > "$FW_TMP/web.list"
+    _fw_build_list > "${FW_TMP:-/tmp/.glfw}/web.list"
     # the default pick: the offered update, else the installed build
-    _fw_table_rows < "$FW_TMP/web.list" > "$FW_TMP/web.rows"
-    def=$(while IFS='|' read -r idx row; do [ "$row" = "$FW_UPD_ROW" ] && echo "$idx"; done < "$FW_TMP/web.list" | head -1)
-    [ -n "$def" ] || def=$(awk -F'|' '$7 == "SAME" { print $1; exit }' "$FW_TMP/web.rows")
+    _fw_table_rows < "${FW_TMP:-/tmp/.glfw}/web.list" > "${FW_TMP:-/tmp/.glfw}/web.rows"
+    def=$(while IFS='|' read -r idx row; do [ "$row" = "$FW_UPD_ROW" ] && echo "$idx"; done < "${FW_TMP:-/tmp/.glfw}/web.list" | head -1)
+    [ -n "$def" ] || def=$(awk -F'|' '$7 == "SAME" { print $1; exit }' "${FW_TMP:-/tmp/.glfw}/web.rows")
     # every build, grouped by channel like the menu's picker, each channel under the Lists editor's section heading row
-    awk -F'|' '!s[$3]++ { print $3 }' "$FW_TMP/web.rows" | while IFS= read -r chan; do
+    awk -F'|' '!s[$3]++ { print $3 }' "${FW_TMP:-/tmp/.glfw}/web.rows" | while IFS= read -r chan; do
         ws_tr "~group~$(_fw_pick_head "$chan")$([ "$chan" = "$FW_CUR_CHAN" ] && echo " (current channel)")"
-        awk -F'|' -v c="$chan" '$3 == c' "$FW_TMP/web.rows" | _ws_fw_rows
+        awk -F'|' -v c="$chan" '$3 == c' "${FW_TMP:-/tmp/.glfw}/web.rows" | _ws_fw_rows
     done
-    rm -f "$FW_TMP/web.rows"
+    rm -f "${FW_TMP:-/tmp/.glfw}/web.rows"
     _ws_job_alive tweaks_firmware && return 0
     # the build is the table's ticked row; what the menu asks on the way is the dialog's form
     ws_act install "Install Selected Build" danger "Flash the selected build?" \
@@ -21949,7 +25667,7 @@ _ws_tweaks_firmware() {
 }
 _wj_tweaks_firmware() {
     local n row; n=$(ws_args build); case "$n" in ''|*[!0-9]*) print_error "Pick a build"; return 1 ;; esac
-    FW_TMP=/tmp/glutils/fw; mkdir -p "$FW_TMP"; _fw_cur >/dev/null 2>&1
+    FW_TMP=/tmp/glutils/fw; mkdir -p "${FW_TMP:-/tmp/.glfw}"; _fw_cur >/dev/null 2>&1
     row=$(_fw_build_list | sed -n "${n}p" | cut -d'|' -f2-)
     [ -n "$row" ] || { print_error "That build isn't in GL.iNet's catalogue any more - check for updates and pick again"; return 1; }
     case "$1" in
@@ -21988,14 +25706,14 @@ _wt_net() {
 _ws_net_mtu() {
     local tf=/tmp/glutils/mtu.$$ n=0 line word note t
     mkdir -p /tmp/glutils; mtu_detect > "$tf" 2>/dev/null
-    if [ ! -s "$tf" ]; then rm -f "$tf"; ws_card Status; ws_notice warning "Tunnels: none is active - start a WireGuard or OpenVPN client or server first"; ws_row Tunnels NONE grey; return 0; fi
+    if [ ! -s "$tf" ]; then rm -f "$tf"; ws_card Status; _ws_notice_rec "$(_vpn_none_notice)"; ws_row Tunnels NONE grey; return 0; fi
     while IFS= read -r line <&3; do
         n=$((n + 1)); _mtu_state "$line"
         ws_card "$type $role: $iface"
         _ws_notice_rec "$(_mtu_notice)"
         case "$_st" in CONNECTED*|UP*) t=green ;; *) t=red ;; esac
         case "$_st" in *"  "*) ws_row Status "${_st%%  *}" "$t" "" "$(printf '%s' "${_st#*  }" | sed 's/^ *//')" ;; *) ws_row Status "$_st" "$t" ;; esac
-        ws_row "Current MTU" "${cur:-N/A}" fact "" "$(printf '%s' "$source_label" | tr -d ' ()')"
+        ws_row "Current MTU" "${cur:-N/A}" fact "" "$(printf '%s' "$source_label" | tr -d ' ()')" 0 "set_$n"   # its gear: Set MTU Manually
         ws_row Underlay "${underlay:-N/A} (MTU ${underlay_mtu:-N/A})"
         ws_row Overhead "-$overhead ($type / $family)"
         if [ -n "$rec" ] && [ "$cur" = "$rec" ]; then ws_row Recommended "$rec" green "" optimal
@@ -22006,7 +25724,7 @@ _ws_net_mtu() {
         ws_row Basis "$word" "$t" "" "$note"
         [ -n "$vdate" ] && { ws_row Probed "$vdate" fact "" "" 1; ws_row Target "$vtgt" fact "" "$vklabel" 1; }
         if [ "$_m_opt" = 1 ]; then ws_act "opt_$n" "Optimize Tunnel (Apply Recommended)" primary
-        else ws_act "recalc_$n" "Recalculate Recommended MTU"; fi
+        else ws_act "recalc_$n" "Recalculate Recommended MTU" "" "" "" refresh; fi   # the header's circular arrow
         ws_act "set_$n" "Set MTU Manually"; ws_change   # the slider snaps to the Recommended tick
         ws_field val "MTU for $iface" number "${cur:-1420}" "1280-1500${rec:+;mark=$rec}" "1280-1500${rec:+ (recommended $rec)}"
         ws_act "probe_$n" "Verify with an Active Probe" "" "" "" job
@@ -22040,12 +25758,12 @@ _wj_net_mtu() { _ws_mtu_pick "$1"; printf 'y\n' | mtu_probe "$type" "$iface" "$e
 # 30-second keep-or-revert confirm are answered on the page (if a change cuts the page off, it reverts by itself)
 WS_RLA_CACHE=/tmp/glutils/rla/m
 _ws_rla_tunnels() { rla_detect 2>/dev/null | awk -F'|' 'NF >= 3 && !seen[$3]++ { print NR "|" $0 }' | awk -F'|' '{ print ++n "|" $2 "|" $3 "|" $4 }'; }
-_ws_rla_change() {   # <text> <option 1's label> <option 3's label> - the menu's "opt N" -> the button's name on the page
-    printf '%s' "$1" | sed "s/[Oo]pt 1/$2/; s/[Oo]pt 2/Detect or Set the Remote LAN/; s/[Oo]pt 3/$3/"
+_ws_rla_change() {   # <text> <option 1's switch> <option 3's switch> - the menu's "opt N" -> the page's switch / gear
+    printf '%s' "$1" | sed "s/[Oo]pt 1/$2 switch/; s/[Oo]pt 2/Remote LAN box/; s/[Oo]pt 3/$3 switch/"
 }
 # the remote LAN subnet isn't known: the tunnel's notice (menu: its page; page: its card) - the menu names its key
 _rla_lan_notice() {
-    if [ "$1" = web ]; then printf 'info|%s' "Remote LAN is unknown: Detect or Set the Remote LAN finds or sets it"
+    if [ "$1" = web ]; then printf 'info|%s' "Remote LAN is unknown: type it in its box, or leave the box empty and turn Routing or\nFull Scan on - Apply detects it"
     else printf 'info|%s' "Remote LAN is unknown: Detect or Set the Remote LAN (option 2) finds or sets it"; fi
 }
 _ws_net_rla() {
@@ -22054,7 +25772,7 @@ _ws_net_rla() {
     _ws_rla_tunnels > "/tmp/glutils/rla/list.$$"
     if [ ! -s "/tmp/glutils/rla/list.$$" ]; then
         rm -f "/tmp/glutils/rla/list.$$"; ws_card Status
-        ws_notice warning "Tunnels: none is up - start a WireGuard or OpenVPN client or server first"; ws_row Tunnels NONE grey; return 0
+        _ws_notice_rec "$(_vpn_none_notice)"; ws_row Tunnels NONE grey; return 0
     fi
     ws_card "Reachability"
     ws_note "A live probe of who can reach whom across each tunnel - this LAN, this router, the remote router and the remote LAN. Changes re-check their own tunnel."
@@ -22066,18 +25784,43 @@ _ws_net_rla() {
         rlan=$(d_get "$i"); [ -z "$rlan" ] && rlan=$(rla_remote_lan "$i" "$t")
         st=$(vpn_state_label "$i" "$t" "$r"); case "$st" in CONNECTED*|UP*) tn=green ;; *) tn=red ;; esac
         ws_card "$t $rt: $i"
-        case "$st" in *"  "*) ws_row Status "${st%%  *}" "$tn" "" "$(printf '%s' "${st#*  }" | sed 's/^ *//')" ;; *) ws_row Status "$st" "$tn" ;; esac
+        case "$st" in *" ("*")") ws_row Status "${st%% (*}" "$tn" "" "$(printf '%s' "${st#* (}" | sed 's/)$//')" ;; *) ws_row Status "$st" "$tn" ;; esac
         ws_row "This LAN" "$lan"
         ws_row "This router" "$lanip" fact "" "tunnel $tun"
         ws_row "Remote router" "${peer:-$([ "$r" = server ] && echo "no clients" || echo "no peer")}"
-        if [ -n "$rlan" ]; then
-            rgw="${rlan%.*}.1"
-            ws_row "Remote LAN" "$rlan" fact "" "$([ "$(d_get_src "$i")" = probe ] && echo "inferred - " )gateway $rgw"
-        else _ws_notice_rec "$(_rla_lan_notice web)"; ws_row "Remote LAN" UNKNOWN yellow; fi
-        local l1o l1i l3
-        if [ -n "$rlan" ] && rla_routes_via "$rlan" "$i" 2>/dev/null; then l1o="Disable Routing to the Remote LAN"; else l1o="Enable Routing to the Remote LAN"; fi
-        if [ "$(rla_access "$(rla_zone "$i")")" = on ]; then l1i="Disable Inbound Access from the Remote LAN"; else l1i="Enable Inbound Access from the Remote LAN"; fi
-        if [ "$(rla_masq "$(rla_zone "$i")")" = on ]; then l3="Disable IP Masquerading"; else l3="Enable IP Masquerading"; fi
+        local busyj=0 ro=0 ib=0 mq=0 l1o l1i l3 rnote=""
+        _ws_job_alive net_rla && busyj=1
+        [ -n "$rlan" ] && rnote="$([ "$(d_get_src "$i")" = probe ] && echo "inferred - " )gateway ${rlan%.*}.1"
+        if [ "$busyj" = 1 ]; then
+            if [ -n "$rlan" ]; then ws_row "Remote LAN" "$rlan" fact "" "$rnote"; else ws_row "Remote LAN" UNKNOWN yellow; fi
+        else
+            [ -n "$rlan" ] || _ws_notice_rec "$(_rla_lan_notice web)"
+            ws_frow rlan; ws_frow full
+        fi
+        [ -n "$rlan" ] && rla_routes_via "$rlan" "$i" 2>/dev/null && ro=1
+        [ "$(rla_access "$(rla_zone "$i")")" = on ] && ib=1
+        [ "$(rla_masq "$(rla_zone "$i")")" = on ] && mq=1
+        # the tables' Change column names the switch (the menu says "opt 1" / "opt 3"): "Routing switch adds the route"
+        l1o="Routing"; l1i="Inbound Access"; l3="IP Masquerading"
+        # the menu's three levers: switches + one Apply (an interactive job - each lever's "apply anyway?" and its
+        # 30-second keep-or-revert are answered on the page, in the order the menu lists them)
+        if [ "$busyj" = 1 ]; then
+            for _l in "Routing to the Remote LAN|$ro" "IP Masquerading|$mq" "Inbound Access|$ib"; do
+                if [ "${_l#*|}" = 1 ]; then ws_row "${_l%|*}" ENABLED green; else ws_row "${_l%|*}" DISABLED grey; fi; done
+        else
+            ws_frow route; ws_frow masq; ws_frow inbound
+            # every setting of the tunnel in its card, one Apply (Vincent 2026-11-18): the remote LAN is a box - empty
+            # detects it - and the menu's three levers are switches (an interactive job: each lever's "apply anyway?" and
+            # its 30-second keep-or-revert are answered on the page, in the menu's order)
+            ws_act "levers_$n" "Apply Changes" primary "" "" formijob
+            ws_field rlan "Remote LAN" text "$rlan" "e.g. 192.168.2.0/24" \
+                "$([ -n "$rlan" ] && echo "The subnet behind the remote router ($rnote) - empty detects it again" || echo "The subnet behind the remote router - leave it empty to detect it (the tunnel's settings, the remote router over SSH, then a scan)")"
+            ws_field full "Full Scan" switch 0 "" "If the quick detection finds nothing: every private /24, about 30 s (installs fping)" "grey:rlan="
+            ws_field route "Routing to the Remote LAN" switch "$ro" "" \
+                "$([ -n "$rlan" ] && echo "This router sends traffic for $rlan through the tunnel" || echo "This router sends traffic for the remote LAN through the tunnel")"
+            ws_field masq "IP Masquerading" switch "$mq" "" "Traffic from this LAN leaves the tunnel as this router's tunnel address"
+            ws_field inbound "Inbound Access" switch "$ib" "" "Devices on the remote side can reach this LAN and router"
+        fi
         for dir in out in; do
             if [ "$dir" = out ]; then ws_card "Outbound - from here to the remote side ($i)"; lev=$l1o
             else ws_card "Inbound - from the remote side to here ($i)"; lev=$l1i; fi
@@ -22089,16 +25832,6 @@ _ws_net_rla() {
                     ws_tr "$k" "$a" "$b" "$c" "$(_ws_rla_change "$d" "$lev" "$l3")"
                 done
             else ws_note "Not measured yet - Check Reachability (above) probes it"; fi
-            _ws_job_alive net_rla && continue
-            if [ "$dir" = out ]; then
-                ws_act "route_$n" "$l1o" "$(case "$l1o" in Enable*) echo primary ;; esac)" "" "" ijob
-                ws_act "detect_$n" "Detect or Set the Remote LAN" "" "" "" job
-                ws_field subnet "Remote LAN subnet" text "" "e.g. 192.168.2.0/24" "Leave empty to detect it: the tunnel's settings, the remote router over SSH, then a scan"
-                ws_field full "If the quick scan finds nothing, run a full scan (every private /24, ~30 s - installs fping)" check 0
-                ws_act "masq_$n" "$l3" "" "" "" ijob
-            else
-                ws_act "inbound_$n" "$l1i" "$(case "$l1i" in Enable*) echo primary ;; esac)" "" "" ijob
-            fi
         done
     done 3< "/tmp/glutils/rla/list.$$"
     rm -f "/tmp/glutils/rla/list.$$"
@@ -22125,10 +25858,23 @@ RLAEOF
         route_*)   rla_do_lever2 "$i" "$t" "$r" out; rla_reverify "$i" "$t" "$r" ;;
         inbound_*) rla_do_lever2 "$i" "$t" "$r" in; rla_reverify "$i" "$t" "$r" ;;
         masq_*)    rla_do_lever3 "$i" "$t" "$r" out; rla_reverify "$i" "$t" "$r" ;;
-        detect_*)  # the form: a typed subnet is set as is; empty detects (a found one is kept, a full scan only if ticked)
-                   if [ -n "$(ws_args subnet)" ]; then rla_ctx "$i" "$t" "$r"; rla_set_remote_lan "$i" "$(ws_args subnet)" || return 1
-                   else RLA_ANS_KEEP=y RLA_ANS_FULL=$([ "$(ws_args full)" = 1 ] && echo y || echo n) rla_do_detect "$i" "$t" "$r"; fi
-                   rla_reverify "$i" "$t" "$r" ;;
+        levers_*) # the tunnel's card: the remote LAN first (a typed subnet is set as is; an emptied box detects it again),
+            local any=0 lan rlan nr   # then each lever that changed, in the menu's order, then one re-check
+            rlan=$(d_get "$i"); [ -z "$rlan" ] && rlan=$(rla_remote_lan "$i" "$t")
+            nr=$(ws_args rlan | tr -d ' ')
+            if [ -n "$nr" ] && [ "$nr" != "$rlan" ]; then
+                rla_ctx "$i" "$t" "$r"; rla_set_remote_lan "$i" "$nr" || return 1; any=1; rlan=$nr
+            elif [ -z "$nr" ] && [ -n "$(printf '%s' "$WS_ARGS" | grep '^rlan=')" ] && { [ -n "$rlan" ] || [ "$(ws_args route)" = 1 ] || [ "$(ws_args full)" = 1 ]; }; then
+                RLA_ANS_KEEP=y RLA_ANS_FULL=$([ "$(ws_args full)" = 1 ] && echo y || echo n) rla_do_detect "$i" "$t" "$r"; any=1
+                rlan=$(d_get "$i"); [ -z "$rlan" ] && rlan=$(rla_remote_lan "$i" "$t")
+            fi
+            _rla_on() { case "$1" in route) [ -n "$rlan" ] && rla_routes_via "$rlan" "$i" 2>/dev/null ;; masq) [ "$(rla_masq "$(rla_zone "$i")")" = on ] ;; *) [ "$(rla_access "$(rla_zone "$i")")" = on ] ;; esac; }
+            for k in route masq inbound; do
+                case "$(ws_args "$k")" in 1) _rla_on "$k" && continue ;; 0) _rla_on "$k" || continue ;; *) continue ;; esac
+                any=1
+                case "$k" in route) rla_do_lever2 "$i" "$t" "$r" out ;; masq) rla_do_lever3 "$i" "$t" "$r" out ;; inbound) rla_do_lever2 "$i" "$t" "$r" in ;; esac
+            done
+            if [ "$any" = 1 ]; then rla_reverify "$i" "$t" "$r"; else print_info "No changes to apply"; fi ;;
     esac
 }
 
@@ -22144,66 +25890,57 @@ _ws_net_limiter() {
     command -v tc >/dev/null 2>&1 || ws_notice warning "Traffic control (tc) isn't available: limits can't be applied until it's installed"
     ws_card Status
     _ws_notice_rec "$(_nl_hw_notice web)"
-    if [ "$hw" != on ]; then ws_row "HW Acceleration" DISABLED green
-    elif netlimit_any_limited; then ws_row "HW Acceleration" ENABLED yellow
-    else ws_row "HW Acceleration" ENABLED green; fi
-    if [ "$hw" = on ]; then
-        if netlimit_any_limited; then ws_act hw_off "Disable HW Acceleration" primary
-        else ws_act hw_off "Disable HW Acceleration"; fi
-    elif netlimit_any_limited; then ws_act hw_on "Enable HW Acceleration" "" "Enable HW acceleration anyway?" "Active limits will stop working with HW acceleration on (offload bypasses the shaper)"
-    else ws_act hw_on "Enable HW Acceleration"; fi
+    # the settings standard: HW Acceleration is an on/off setting - its switch + Apply (the notice above says when it
+    # matters); Reset stays a button (it runs a job and removes every limit)
+    ws_frow hw
+    ws_act hw "Apply Changes" primary "" "" form
+    ws_field hw "HW Acceleration" switch "$([ "$hw" = on ] && echo 1 || echo 0)" \
+        "$(netlimit_any_limited && echo "on:Active limits will stop working with HW acceleration on (offload bypasses the shaper)")" \
+        "Offloads routing to the hardware; limits need it off"
     ws_act reset Reset danger "Revert to defaults?" "This removes every limit and router rule, re-enables HW acceleration, and stops the background service" job
-    # pick a network in the table, then act on it: each action names the networks it applies to ("1:<names>") and
-    # opens with that network's current values ("~per~<name>=<value>;...") - as the menu's per-network editor does
-    local all="" lim="" ra="" ck="" pe="" ud="" pdl="" pul="" pall="" pkeep="" pup="" acts nn
+    # each network's gear (GL's Multi-WAN): the menu's per-network editor in one dialog - its limits, router access,
+    # persistence and up / down (or its Wi-Fi bands), only what applies to that network (netlimit_net_actions)
+    local all="" acts nn busyj=0
+    _ws_job_alive net_limiter && busyj=1
     ws_card Networks
-    ws_th "" Network Interface If-State Download Upload Router Persist Status
+    ws_th Network Interface If-State Download Upload Router Persist Status ""
     while IFS='|' read -r idx name iface type zone dl ul wb ps st ifstate; do
         [ -n "$name" ] || continue
         case "$wb" in open|full) rv="~green~REACHABLE" ;; partial) rv="~yellow~PARTIAL" ;; blocked) rv="~red~BLOCKED" ;; *) rv="-" ;; esac
         nn=$(_nl_net_note "$name" "$type")
-        ws_tr "~pick~nw=$name" "$name${nn:+ ($nn)}" "$iface" "$([ "$ifstate" = down ] && echo '~grey~DOWN' || echo '~green~UP')" "$(_nl_rate "$dl")" "$(_nl_rate "$ul")" "$rv" \
+        ws_tr "$name${nn:+ ($nn)}" "$(_nl_dev_shown "$iface")" "$([ "$ifstate" = down ] && echo '~grey~DOWN' || echo '~green~UP')" "$(_nl_rate "$dl")" "$(_nl_rate "$ul")" "$rv" \
             "$([ "$ifstate" = down ] && echo - || { [ "$ps" = 1 ] && echo '~green~YES' || echo '~grey~NO'; })" \
-            "$(case "$st" in active) echo '~green~ACTIVE' ;; bypassed) echo '~yellow~BYPASSED' ;; *) echo '~grey~INACTIVE' ;; esac)"
+            "$(case "$st" in active) echo '~green~ACTIVE' ;; bypassed) echo '~yellow~BYPASSED' ;; glqos) echo '~yellow~GL.iNet‡' ;; *) echo '~grey~INACTIVE' ;; esac)" \
+            "$([ "$busyj" = 0 ] && echo "~gear~net_$idx=$name")"
         all="$all${all:+,}$name"
-        # which buttons this row enables: the menu editor's own list (netlimit_net_actions)
+        [ "$busyj" = 1 ] && continue
         acts=" $(netlimit_net_actions "$idx|$name|$iface|$type|$zone|$dl|$ul|$wb|$ps|$st|$ifstate" | tr '\n' ' ')"
-        case "$acts" in *" limits "*) lim="$lim${lim:+,}$name"; pdl="$pdl$name=${dl:-0};"; pul="$pul$name=${ul:-0};" ;; esac   # the map is in Mbps
-        case "$acts" in *" access "*) ra="$ra${ra:+,}$name"; pall="$pall$name=$([ "$wb" = full ] && echo 1 || echo 0);" ;; esac
-        case "$acts" in *" check "*) ck="$ck${ck:+,}$name" ;; esac
-        case "$acts" in *" persist "*) pe="$pe${pe:+,}$name"; pkeep="$pkeep$name=${ps:-0};" ;; esac
-        case "$acts" in *" toggle "*) ud="$ud${ud:+,}$name"; pup="$pup$name=$([ "$ifstate" = down ] && echo 0 || echo 1);" ;; esac
+        ws_act "net_$idx" "Network Settings: %s" "" "" "" job; ws_change
+        ws_field nw Network inline "" ""
+        # the slider in sections: half its width for 0-1,000 (where most limits are), then coarser steps up to 100,000
+        case "$acts" in *" limits "*)
+            ws_field dl "Download limit (Mbps, 0 = none)" number "${dl:-0}" "0-100000;seg=1000/10/50,10000/500/25,100000/5000/25" ""
+            ws_field ul "Upload limit (Mbps, 0 = none)" number "${ul:-0}" "0-100000;seg=1000/10/50,10000/500/25,100000/5000/25" "" ;; esac
+        case "$acts" in *" access "*) ws_field all "Router reachable on all ports" switch "$([ "$wb" = full ] && echo 1 || echo 0)" \
+            "on:Reachable on all ports also exposes the router's admin panel to this network - on an isolated network that undoes the isolation" "Off = only the ports the firewall zone allows" ;; esac
+        case "$acts" in *" check "*) ws_field ck "$(_nl_access_says "$zone")" note ;; esac
+        # GL's client speed limits own it: the reason, and removing a limit configured before (nothing else applies)
+        case "$acts" in *" glqos "*) ws_field gq "$(_nl_glqos_note)" note
+            case "$acts" in *" unlimit "*) ws_field rm "Remove this network's limit" switch 0 ;; esac ;; esac
+        case "$acts" in *" persist "*) ws_field keep "Keep this network's limits across firmware updates" switch "${ps:-0}" ;; esac
+        case "$acts" in *" toggle "*) ws_field up "Interface up" switch "$([ "$ifstate" = down ] && echo 0 || echo 1)" \
+            "off:Down stays down across reboots until it's brought up - devices on it lose their connection" ;; esac
+        case "$acts" in *" bands "*)
+            local i=0
+            netlimit_net_wifi "$name" | while IFS='|' read -r sec band ssid dis; do
+                [ -n "$sec" ] || continue; i=$((i + 1))
+                ws_field "b_$i" "${band:-$sec}${ssid:+ - $ssid}" switch "$([ "$dis" = 1 ] && echo 0 || echo 1)"
+            done
+            ws_field bnote "$(_nl_wifi_restart)" note ;; esac
     done < "$NL_MAP"
     ws_note "Router: REACHABLE = all ports, PARTIAL = some ports, BLOCKED = no access"   # the menu grid's legend
-    [ -n "$all" ] || { rm -f "$NL_MAP"; return 0; }
-    # a switched-off network can't be shaped - bring it up first (the menu's rule)
-    [ -n "$lim" ] && { ws_act limits "Set Limits" primary "" "" job; ws_change
-    ws_field nw Network inline "" "1:$lim"
-    # the slider in sections: half its width for 0-1,000 (where most limits are), then coarser steps up to 100,000
-    local seg="0-100000;seg=1000/10/50,10000/500/25,100000/5000/25"
-    ws_field dl "Download limit (Mbps, 0 = none)" number "~per~$pdl" "$seg" ""
-    ws_field ul "Upload limit (Mbps, 0 = none)" number "~per~$pul" "$seg" ""; }
-    [ -n "$ra" ] && { ws_act access "Router Access" "" "Change router access?" "Reachable on all ports also exposes the router's admin panel to that network - on an isolated network that undoes the isolation" job; ws_change
-        ws_field nw Network inline "" "1:$ra"; ws_field all "Router reachable on all ports" check "~per~$pall" "" "Off = only the ports the firewall zone allows"; }
-    # where the firewall zone governs router access (or there's no zone) it can only be re-measured, as in the menu
-    [ -n "$ck" ] && { ws_act check "Check Router Access"; ws_field nw Network inline "" "1:$ck"; }
-    [ -n "$pe" ] && { ws_act persist "Network Persistence"; ws_change
-        ws_field nw Network inline "" "1:$pe"; ws_field keep "Keep this network's limits across firmware updates" check "~per~$pkeep" "" ""; }
-    [ -n "$ud" ] && { ws_act ifstate "Bring Interface Up / Down" "" "Change the interface state?" "Down stays down across reboots until it's brought up - devices on it lose their connection" job; ws_change
-        ws_field nw Network inline "" "1:$ud"; ws_field up "Interface up" check "~per~$pup" "" ""; }
-    # a network with 2+ Wi-Fi bands is brought up / down per band (one switch each, on = up), like the menu's grid
-    # behind the same "Bring Interfaces UP or DOWN" item - so it's the same button here: one per such network, all
-    # labelled like the whole-interface one, and the page shows the one that applies to the network you picked
-    while IFS='|' read -r idx name iface type zone dl ul wb ps st ifstate; do
-        netlimit_net_actions "$idx|$name|$iface|$type|$zone|$dl|$ul|$wb|$ps|$st|$ifstate" | grep -qx bands || continue
-        ws_act "bands_$idx" "Bring Interface Up / Down" "" "Bring $name's Wi-Fi bands up or down?" "$(_nl_wifi_restart)" job; ws_change
-        ws_field nw Network inline "" "1:$name"
-        i=0
-        netlimit_net_wifi "$name" | while IFS='|' read -r sec band ssid dis; do
-            [ -n "$sec" ] || continue; i=$((i + 1))
-            ws_field "b_$i" "${band:-$sec}${ssid:+ - $ssid}" check "$([ "$dis" = 1 ] && echo 0 || echo 1)"
-        done
-    done < "$NL_MAP"
+    local _apn; _apn=$(_nl_ap_note); [ -n "$_apn" ] && ws_note "† $_apn"
+    awk -F'|' '$10 == "glqos" {f=1} END {exit !f}' "$NL_MAP" && ws_note "‡ $(_nl_glqos_note)"
     rm -f "$NL_MAP"
 }
 _ws_nl_row() {   # <network name, or its index> -> that network's map row (fresh, from a private map)
@@ -22224,6 +25961,11 @@ _wa_net_limiter() {
                  ws_msg success "$(printf '%s' "$ln" | cut -d'|' -f2): limits $([ "$(ws_args keep)" = 1 ] && echo "kept" || echo "not kept") across firmware updates" ;;
         check)  n=$(ws_args nw); ln=$(_ws_nl_row "$n"); [ -n "$ln" ] || { ws_msg error "That network isn't there any more"; return; }
                 ws_msg info "$(_nl_access_says "$(printf '%s' "$ln" | cut -d'|' -f5)")" ;;
+        hw)     case "$(ws_args hw):$(offload_state)" in
+                    1:on|0:off|0:) ws_msg info "No changes to apply" ;;
+                    1:*) if set_hw_accel 1 >/dev/null 2>&1; then ws_msg success "HW acceleration enabled"; else ws_msg error "HW acceleration didn't change"; fi ;;
+                    *)   if set_hw_accel 0 >/dev/null 2>&1; then ws_msg success "HW acceleration disabled"; else ws_msg error "HW acceleration didn't change"; fi ;;
+                esac ;;
         hw_off) if set_hw_accel 0 >/dev/null 2>&1; then ws_msg success "HW acceleration disabled"; else ws_msg error "HW acceleration didn't change"; fi ;;
         hw_on)  if set_hw_accel 1 >/dev/null 2>&1; then ws_msg success "HW acceleration enabled"; else ws_msg error "HW acceleration didn't change"; fi ;;
     esac
@@ -22231,6 +25973,34 @@ _wa_net_limiter() {
 _wj_net_limiter() {
     local n dl ul ln iface name
     case "$1" in
+        net_*)   # a network's gear: what changed in its dialog, through the same steps as the menu's editor - an
+                 # interface coming up goes first (it can't be shaped while down), one going down goes last
+            ln=$(_ws_nl_row "${1#net_}"); [ -n "$ln" ] || { print_error "That network isn't there any more"; return 1; }
+            local idx type zone wb ps st ifstate acts did=0 a0 i=0 bch=0 v
+            IFS='|' read -r idx name iface type zone dl ul wb ps st ifstate <<NLEOF
+$ln
+NLEOF
+            acts=" $(netlimit_net_actions "$ln" | tr '\n' ' ')"
+            WS_ARGS="$(printf '%s\n' "$WS_ARGS" | grep -v '^nw=')
+nw=$name"
+            case "$acts:$(ws_args rm)" in *" glqos "*:1) spin_run "Removing the limits" netlimit_set "$iface" 0 0 \
+                && print_success "$name: limit removed"; did=1 ;; esac
+            case "$acts:$(ws_args up)" in *" toggle "*:1) [ "$ifstate" = down ] && { _wj_net_limiter ifstate || return 1; did=1; } ;; esac
+            case "$acts" in *" limits "*) [ "$(ws_args dl)" != "${dl:-0}" ] || [ "$(ws_args ul)" != "${ul:-0}" ] && { _wj_net_limiter limits || return 1; did=1; } ;; esac
+            case "$acts" in *" access "*) a0=0; [ "$wb" = full ] && a0=1
+                [ -n "$(ws_args all)" ] && [ "$(ws_args all)" != "$a0" ] && { _wj_net_limiter access || return 1; did=1; } ;; esac
+            case "$acts" in *" persist "*) [ -n "$(ws_args keep)" ] && [ "$(ws_args keep)" != "${ps:-0}" ] && {
+                local c2 c3; c2=$(netlimit_conf_field "$iface" 2); c3=$(netlimit_conf_field "$iface" 3)
+                netlimit_conf_put "$iface" "${c2:-0}" "${c3:-0}" "$(netlimit_conf_field "$iface" 4)" "$(ws_args keep)"
+                netlimit_persist_sync >/dev/null 2>&1
+                print_success "$name: limits $([ "$(ws_args keep)" = 1 ] && echo "kept" || echo "not kept") across firmware updates"; did=1; } ;; esac
+            case "$acts" in *" bands "*)
+                netlimit_net_wifi "$name" | { while IFS='|' read -r sec band ssid dis; do
+                    [ -n "$sec" ] || continue; i=$((i + 1)); v=$(ws_args "b_$i")
+                    [ -n "$v" ] && [ "$v" != "$([ "$dis" = 1 ] && echo 0 || echo 1)" ] && bch=1
+                done; [ "$bch" = 1 ]; } && { _wj_net_limiter "bands_$idx" || return 1; did=1; } ;; esac
+            case "$acts:$(ws_args up)" in *" toggle "*:0) [ "$ifstate" = down ] || { _wj_net_limiter ifstate || return 1; did=1; } ;; esac
+            [ "$did" = 1 ] || print_info "No changes to apply" ;;
         reset) spin_run "Reverting to defaults" netlimit_reset_all && print_success "Reverted to defaults" ;;
         access|ifstate)
             n=$(ws_args nw); [ -n "$n" ] || { print_error "Pick a network in the table first"; return 1; }
@@ -22282,8 +26052,10 @@ _ws_net_ssh() {
     [ -f "$af" ] && n=$(grep -c "^ssh-" "$af")
     ws_card Status
     ws_row "Authorized Keys" "$n"
-    if grep -qFx "$af" "$up" 2>/dev/null; then ws_row Persistence ENABLED green; ws_act persist_off "Disable Persistence" "" "Disable persistence for SSH keys anyway?" "The SSH keys will then be lost on the next firmware upgrade, with no way to recover them from the router"
-    else ws_row Persistence DISABLED grey; ws_act persist_on "Enable Persistence"; fi
+    ws_frow persist
+    ws_act persist "Apply Changes" primary "" "" form
+    ws_field persist Persistence switch "$(grep -qFx "$af" "$up" 2>/dev/null && echo 1 || echo 0)" \
+        "off:The SSH keys will be lost on the next firmware upgrade, with no way to recover them from the router" "Keeps the SSH keys across firmware updates"
     ws_card "Authorized Keys"
     if [ -s "$af" ]; then
         ws_th "" "#" Type Identity
@@ -22318,6 +26090,13 @@ _wa_net_ssh() {
              if [ "$i" -gt 0 ] && mv "$af.tmp.$$" "$af" && chmod 0600 "$af"; then
                  if [ "$i" = 1 ]; then ws_msg success "Deleted 1 key"; else ws_msg success "Deleted $i keys"; fi
              else rm -f "$af.tmp.$$"; ws_msg warning "Those keys aren't there any more - the list has been refreshed"; fi ;;
+        persist)     if [ "$(ws_args persist)" = 1 ]; then
+                         grep -qFx "$af" "$up" 2>/dev/null && { ws_msg info "No changes to apply"; return; }
+                         echo "$af" >> "$up"; ws_msg success "$(_persist_msg on "SSH keys" 2>&1 | sed "s/$(printf '\033')\[[0-9;]*m//g; s/^[^A-Za-z]*//" | head -1)"
+                     else
+                         grep -qFx "$af" "$up" 2>/dev/null || { ws_msg info "No changes to apply"; return; }
+                         sed -i "\|$af|d" "$up"; ws_msg success "$(_persist_msg off "SSH keys" 2>&1 | sed "s/$(printf '\033')\[[0-9;]*m//g; s/^[^A-Za-z]*//" | head -1)"
+                     fi ;;
         persist_on)  echo "$af" >> "$up"; ws_msg success "$(_persist_msg on "SSH keys" 2>&1 | sed "s/$(printf '\033')\[[0-9;]*m//g; s/^[^A-Za-z]*//" | head -1)" ;;
         persist_off) sed -i "\|$af|d" "$up"; ws_msg success "$(_persist_msg off "SSH keys" 2>&1 | sed "s/$(printf '\033')\[[0-9;]*m//g; s/^[^A-Za-z]*//" | head -1)" ;;
     esac
@@ -22382,17 +26161,20 @@ _ws_agh_storage() {
     ws_card Status
     fl=$(_agh_fl_state)
     [ "$fl" = none ] && _ws_notice_rec "$(_agh_fl_notice)"
-    agh_storage_rows "$wd" | while IFS='|' read -r l v t n; do ws_row "$l" "$v" "$t" "" "$n"; done   # the menu's rows
+    # the menu's rows; the limit's own row is its switch (the settings standard) - an on/off setting with one Apply
+    local jobon=0 sz; _ws_job_alive agh_storage && jobon=1
+    agh_storage_rows "$wd" | while IFS='|' read -r l v t n; do
+        if [ "$l" = "Filter Space Limit" ] && [ "$fl" != none ] && [ "$jobon" = 0 ]; then ws_frow limit; else ws_row "$l" "$v" "$t" "" "$n"; fi
+    done
     [ "$fl" = none ] && return 0
-    _ws_job_alive agh_storage && return 0
-    if [ "$fl" = on ]; then
-        swapon -s 2>/dev/null | grep -q zram || w=" Zram swap is NOT enabled - it is strongly recommended to enable it (Zram Swap tab) before adding additional filter lists."
-        ws_act disable "Disable Filter Space Limit" "" "Remove the filter storage limit?" \
-            "GL.iNet caps the AdGuardHome filter cache (~9MB loop partition) to protect RAM on ~512MB models. Removing it allows larger/more lists, but raises RAM use and can destabilize small-RAM routers.$w" job
-    else
-        _agh_fl_fit "$wd" && w="Your filter lists use ~$(( _use_kb / 1024 ))MB, but this limit only holds ~$(( _usable_kb / 1024 ))MB - lists that don't fit won't load. Remove some, or leave the limit off for full space."
-        ws_act enable "Enable Filter Space Limit" "" "Re-enable the filter storage limit?" "$w" job
-    fi
+    [ "$jobon" = 1 ] && return 0
+    swapon -s 2>/dev/null | grep -q zram || w=" Zram swap is NOT enabled: enable it (Zram Swap tab) before adding more filter lists."
+    [ "$fl" = on ] && sz=$(df -Pm "$wd/data/filters" 2>/dev/null | tail -1 | awk '{print $2}')
+    local won=""; [ "$fl" = on ] || { _agh_fl_fit "$wd" && won="Your filter lists use ~$(( _use_kb / 1024 ))MB, but this limit only holds ~$(( _usable_kb / 1024 ))MB - lists that don't fit won't load"; }
+    ws_act limit "Apply Changes" primary "" "" formjob
+    ws_field limit "Filter Space Limit" switch "$([ "$fl" = on ] && echo 1 || echo 0)" \
+        "off:Removing it allows larger and more lists, but raises RAM use and can destabilize small-RAM routers.$w${won:+|on:$won}" \
+        "GL.iNet's cap on the filter cache (a ~9MB partition${sz:+, now $sz MB}) that protects RAM on ~512MB models"
 }
 _wa_agh_storage() { :; }
 _wj_agh_storage() {   # disable | enable - the dialog was the confirmation
@@ -22400,6 +26182,12 @@ _wj_agh_storage() {   # disable | enable - the dialog was the confirmation
     case "$1" in
         disable) agh_remove_filter_limit ;;
         enable)  agh_restore_filter_limit ;;
+        limit)   # the switch (the page's Apply)
+            case "$(ws_args limit):$(_agh_fl_state)" in
+                0:on) agh_remove_filter_limit ;;
+                1:on|0:*) print_info "No changes to apply" ;;
+                *) agh_restore_filter_limit ;;
+            esac ;;
     esac
 }
 _ws_agh_zram() { _ws_tweaks_zram; }
@@ -22408,9 +26196,10 @@ _wj_agh_zram() { _wj_tweaks_zram "$@"; }
 # Updates & Channel, native: the menu's STATUS and its four items as buttons; what the menu asks before a switch
 # or an update is the dialog's question, and "keep this version across firmware updates" a check box in it
 _ws_agh_updates() {
-    local cver chan uion=1 per=0 lw lt ld=""
+    local cver chan uion=1 per=0 beta=0 lw lt ld="" bnote
     _agh_upd_unchecked && _agh_upd_check </dev/null
     cver=$(_agh_cur_ver); chan=$(agh_channel "$cver"); agh_update_state </dev/null
+    [ "$chan" = BETA ] && beta=1
     grep -q -- "--no-check-update" "$AGH_INIT" 2>/dev/null && uion=0
     _agh_updates_persist && per=1
     case "$(agh_run_state)" in
@@ -22419,66 +26208,82 @@ _ws_agh_updates() {
     esac
     ws_card Status
     ws_row AdGuardHome "$lw" "$lt" "" "$ld"
-    ws_row Channel "$chan" "$([ "$chan" = BETA ] && echo yellow || echo green)"
+    if _ws_job_alive agh_updates; then
+        ws_row Channel "$chan" "$([ "$chan" = BETA ] && echo yellow || echo green)"
+    else
+        ws_frow beta
+    fi
     ws_row Version "v${cver:-?}" fact "" "" 1
     case "$AGH_UPD" in
         AVAILABLE) ws_row Update AVAILABLE yellow "" "v$AGH_UPD_VER" 1 ;;
         UPTODATE)  ws_row Update "UP TO DATE" green "" "" 1 ;;
         *)         ws_row Update UNKNOWN grey "" offline 1 ;;
     esac
-    if [ "$uion" = 1 ]; then ws_row "Updates via UI" ENABLED green; else ws_row "Updates via UI" DISABLED grey; fi
-    if [ "$per" = 1 ]; then ws_row Persistence ENABLED green
-    elif _agh_fw_risk; then ws_row Persistence DISABLED yellow
-    else ws_row Persistence DISABLED grey; fi
     _ws_notice_rec "$(_agh_persist_notice)"
-    _ws_job_alive agh_updates && return 0
+    if _ws_job_alive agh_updates; then
+        if [ "$uion" = 1 ]; then ws_row "Updates via UI" ENABLED green; else ws_row "Updates via UI" DISABLED grey; fi
+        if [ "$per" = 1 ]; then ws_row Persistence ENABLED green
+        elif _agh_fw_risk; then ws_row Persistence DISABLED yellow
+        else ws_row Persistence DISABLED grey; fi
+        return 0
+    fi
+    # the settings standard: every setting in the card itself, one Apply (Vincent 2026-11-18: a card with an Apply has no
+    # dialog of its own). The channel is an opt-in, so a switch - Beta Channel (off = Stable). Switching downloads a build:
+    # the Apply waits quietly and shows its Log only if it runs on
+    ws_frow ui; ws_frow persist
+    ws_act settings "Apply Changes" primary "" "" formwait
+    if [ "$beta" = 1 ]; then
+        bnote="off:Stable installs AdGuard's current stable release (config.yaml is backed up first). To return to an earlier version, restore a backup in Backup & Recovery"
+    else
+        bnote="on:Beta builds are AdGuard's pre-release versions and can be less stable. config.yaml is backed up first; Beta upgrades it to a format GL.iNet's firmware build (v$(_agh_rom_ver)) can't read"
+    fi
+    ws_field beta "Beta Channel" switch "$beta" "$bnote" "AdGuard's pre-release builds instead of its stable releases"
+    ws_field ui "Updates via UI" switch "$uion" \
+        "on:$([ "$per" = 1 ] && echo "Persistence is on: a version installed through the dashboard survives firmware updates" || echo "Persistence is off, so a firmware update reinstalls GL.iNet's build and drops any version installed through the dashboard")" \
+        "AdGuardHome's own dashboard can check for and install updates"
+    ws_field persist Persistence switch "$per" "" "Keeps the installed AdGuardHome version across firmware updates"
     if [ "$AGH_UPD" = AVAILABLE ]; then
+        # the menu asks "keep this version?" only when Persistence is off (and the new build needs it): so does the page
         ws_act update "Update to v$AGH_UPD_VER" primary "Update AdGuardHome to v$AGH_UPD_VER?" \
             "config.yaml is backed up first; if the new version won't start, the current one is put back" job
-        ws_field keep "Keep the new version across firmware updates (if GL.iNet's build can't read its config)" check 1
+        [ "$per" = 1 ] || ws_field keep "Keep the new version across firmware updates (if GL.iNet's build can't read its config)" switch 1
     else
-        ws_act update "Check for Updates" "" "" "" job
+        ws_act check "Check for Updates" "" "" "" refresh
     fi
-    if [ "$chan" = BETA ]; then
-        ws_act channel "Switch to Stable Channel" "" "Switch to the Stable channel?" \
-            "This installs AdGuard's current stable release. To return to an earlier version, restore a backup in Backup & Recovery." job
-    else
-        ws_act channel "Switch to Beta Channel" "" "Switch to the Beta channel?" \
-            "Beta builds are AdGuard's pre-release versions and can be less stable. config.yaml is backed up first; Beta upgrades it to a format GL.iNet's firmware build (v$(_agh_rom_ver)) can't read." job
-        ws_field keep "Keep the Beta build across firmware updates" check 1
-    fi
-    if [ "$uion" = 1 ]; then
-        ws_act ui "Disable Updates via UI" "" "Disable Updates via UI?" "" job
-    else
-        ws_act ui "Enable Updates via UI" "" "Enable Updates via UI?" \
-            "$([ "$per" = 1 ] && echo "Persistence is on - a version installed through the dashboard survives firmware updates" || echo "Persistence is off, so a firmware update reinstalls GL.iNet's build and drops any version installed through the dashboard. Consider enabling persistence.")" job
-    fi
-    if [ "$per" = 1 ]; then ws_act persist "Disable Persistence"; else ws_act persist "Enable Persistence"; fi
 }
-_wa_agh_updates() {   # persist: instant, like the menu (no question)
+_wa_agh_updates() {   # check: the header's refresh arrow - a fresh look at AdGuard's update server
     case "$1" in
-        persist) if _agh_updates_persist; then _agh_persist_set off; else _agh_persist_set on; fi >/dev/null 2>&1
-                 if _agh_updates_persist; then ws_msg success "Persistence enabled"; else ws_msg success "Persistence disabled"; fi ;;
+        check)
+            rm -f "$(_agh_upd_file)"; _agh_upd_check </dev/null; agh_update_state </dev/null
+            case "$AGH_UPD" in
+                UPTODATE)  ws_msg success "AdGuardHome is up to date (v$(_agh_cur_ver))" ;;
+                AVAILABLE) ws_msg info "v$AGH_UPD_VER is available - Update to v$AGH_UPD_VER installs it" ;;
+                *)         ws_msg warning "Couldn't reach AdGuard's update server - check the router's internet connection" ;;
+            esac ;;
     esac
 }
-_wj_agh_updates() {   # update | channel | ui - the dialog was the confirmation
+_wj_agh_updates() {   # update | settings - a dialog or the card's Apply was the confirmation
     local keep; [ "$(ws_args keep)" = 0 ] && keep=n || keep=y
     case "$1" in
         update)
             agh_update_state </dev/null
             if [ "$AGH_UPD" = AVAILABLE ]; then AGH_ANS_KEEP=$keep agh_update_now
-            else
-                rm -f "$(_agh_upd_file)"; spin_run "Checking for updates" _agh_upd_check; agh_update_state
-                case "$AGH_UPD" in
-                    UPTODATE)  print_success "AdGuardHome is up to date (v$(_agh_cur_ver))" ;;
-                    AVAILABLE) print_info "v$AGH_UPD_VER is available - choose Update to v$AGH_UPD_VER" ;;
-                    *)         fail_report "Couldn't reach AdGuard's update server" "" "Check the router's internet connection, then retry"; return 1 ;;
-                esac
-            fi ;;
-        channel)
-            if [ "$(agh_channel "$(_agh_cur_ver)")" = BETA ]; then AGH_ANS_GO=y AGH_ANS_KEEP=$keep agh_channel_to_stable
-            else AGH_ANS_GO=y AGH_ANS_KEEP=$keep agh_channel_to_beta; fi ;;
-        ui) if grep -q -- "--no-check-update" "$AGH_INIT"; then agh_updates_ui_set enable; else agh_updates_ui_set disable; fi ;;
+            else print_info "AdGuardHome is up to date (v$(_agh_cur_ver))"; fi ;;
+        settings)   # Beta Channel + Updates via UI + Persistence (the card's Apply): the channel first - the menu's own
+            local did=0 u p b k     # "keep this version?" is answered by the Persistence switch, so it's never asked twice
+            u=$(ws_args ui); p=$(ws_args persist); b=$(ws_args beta)
+            [ "$p" = 1 ] && k=y || k=n
+            case "$b:$(agh_channel "$(_agh_cur_ver)")" in
+                1:BETA|0:STABLE|:*) ;;
+                1:*) AGH_ANS_GO=y AGH_ANS_KEEP=$k agh_channel_to_beta || return 1; did=1 ;;
+                0:*) AGH_ANS_GO=y AGH_ANS_KEEP=$k agh_channel_to_stable || return 1; did=1 ;;
+            esac
+            if grep -q -- "--no-check-update" "$AGH_INIT"; then
+                [ "$u" = 1 ] && { agh_updates_ui_set enable || return 1; did=1; }
+            else [ "$u" = 0 ] && { agh_updates_ui_set disable || return 1; did=1; }; fi
+            if [ "$p" = 1 ] && ! _agh_updates_persist; then _agh_persist_set on >/dev/null 2>&1; _agh_updates_persist && print_success "Persistence enabled" || { print_error "Persistence couldn't be enabled"; return 1; }; did=1
+            elif [ "$p" = 0 ] && _agh_updates_persist; then _agh_persist_set off >/dev/null 2>&1; _agh_updates_persist && { print_error "Persistence couldn't be disabled"; return 1; } || print_success "Persistence disabled"; did=1; fi
+            [ "$did" = 1 ] || print_info "No changes to apply" ;;
     esac
 }
 # Logs & Maintenance, native: the recent log, Watch Live Logs (follows until Stop), and Clear Filter Cache /
@@ -22619,35 +26424,38 @@ _ws_agh_direct_state() {   # -> _wd_on (1 = standalone), _wd_login (set|none|unk
     if [ -z "$conf" ]; then _wd_login=unknown; elif grep -q "users: \[\]" "$conf"; then _wd_login=none; fi
     _wd_url="http://$(get_lan_ip):$(agh_ui_port "$conf")"
 }
-_ws_agh_direct() {
+_ws_agh_direct() {   # the settings standard: everything in the card, one Apply (Vincent 2026-11-18) - the Direct UI Access
+    local l v t n jobon=0                    # switch, and the Web UI Login switch with its username and password under it
     _ws_agh_direct_state
+    _ws_job_alive agh_direct && jobon=1
     ws_card Status
     _ws_notice_rec "$(agh_direct_notice)"
-    agh_direct_rows | while IFS='|' read -r l v t n; do ws_row "$l" "$v" "$t" "" "$n"; done   # the menu's rows
-    _ws_job_alive agh_direct && return 0
-    if [ "$_wd_on" = 1 ]; then
-        ws_act disable "Disable Direct Access" primary "Disable Direct UI Access?" \
-            "The dashboard at $_wd_url closes and returns behind the GL.iNet login; its own login is kept but bypassed" job
-    else
-        ws_act enable "Enable Direct Access" primary "Enable Direct UI Access?" \
-            "Direct UI Access bypasses the GL.iNet login - the dashboard will be at $_wd_url" job
-        if [ "$_wd_login" = none ]; then
-            ws_field setlogin "Set a username and password (without one the dashboard is open to the LAN)" check 1
-            ws_field user Username text root "" "" setlogin
-            ws_field pass Password password "" "" "" setlogin
-            ws_field pass2 "Confirm Password" password "" match:pass "" setlogin
-        fi
-    fi
+    agh_direct_rows | while IFS='|' read -r l v t n; do   # the menu's rows; its two settings become switches
+        case "$jobon:$l:$_wd_login" in
+            "0:Direct UI Access:"*) ws_frow direct ;;
+            "0:Web UI Login:unknown") ws_row "$l" "$v" "$t" "" "$n" ;;
+            "0:Web UI Login:"*) ws_frow req; ws_frow user; ws_frow pass; ws_frow pass2 ;;
+            *) ws_row "$l" "$v" "$t" "" "$n" ;;
+        esac
+    done
+    [ "$jobon" = 1 ] && return 0
+    ws_act apply "Apply Changes" primary "" "" formwait
+    ws_field direct "Direct UI Access" switch "$_wd_on" \
+        "on:$([ "$_wd_login" = none ] && echo "There's no Web UI login: anyone on the LAN can open the dashboard unless Web UI Login is on" || echo "The dashboard opens at its own address, behind its own login")|off:The dashboard returns behind the GL.iNet login; its own login is kept but bypassed" \
+        "Opens the dashboard at its own address, without the GL.iNet login"
     [ "$_wd_login" = unknown ] && return 0
-    ws_act login "$([ "$_wd_login" = set ] && echo "Change Web UI Login" || echo "Set Web UI Login")" "" \
-        "$([ "$_wd_login" = set ] && echo "Replace the Web UI login?" || echo "Set a Web UI login?")" \
-        "$([ "$_wd_login" = set ] && echo "This replaces the current username and password")" job
-    ws_field user Username text root
-    ws_field pass Password password
-    ws_field pass2 "Confirm Password" password "" match:pass
-    [ "$_wd_login" = set ] && ws_act remove "Remove Web UI Login" danger "Remove the Web UI login?" \
-        "$([ "$_wd_on" = 1 ] && echo "This leaves the dashboard OPEN to anyone on the LAN" || echo "This removes the AdGuardHome Web UI credentials")" job
+    ws_field req "Web UI Login" switch "$([ "$_wd_login" = set ] && echo 1 || echo 0)" \
+        "off:Without a login, anyone on the LAN can open the dashboard while Direct UI Access is on" \
+        "The dashboard asks for its own username and password"
+    ws_field user Username text "$(_ws_agh_login_user)" "" "" req
+    ws_field pass Password password "$([ "$_wd_login" = set ] && echo "~saved~")" "" "" req
+    ws_field pass2 "Confirm Password" password "" match:pass "" req
     return 0
+}
+_ws_agh_login_user() {   # the dashboard login's username (root when there's none yet)
+    local u
+    u=$(awk '/^users:/ { on = 1; next } on && /^[^ -]/ { exit } on && /name:/ { sub(/.*name: */, ""); print; exit }' "$(get_agh_config)" 2>/dev/null | tr -d "\"'")
+    echo "${u:-root}"
 }
 _wa_agh_direct() { :; }
 _wj_agh_direct() {   # enable | disable | login | remove - the dialog's answers arrive as named args
@@ -22672,7 +26480,21 @@ _wj_agh_direct() {   # enable | disable | login | remove - the dialog's answers 
         disable)
             [ "$_wd_on" = 1 ] || { print_info "Direct UI Access is already disabled"; return 0; }
             agh_direct_disable ;;
-        login)  _wd_creds || return 1; agh_creds_apply ;;
+        apply)  # the card's Apply: the login first (so the dashboard never opens at its own address without the login
+            local did=0      # asked for), then the Direct UI Access switch. An empty password keeps the saved one
+            if [ -n "$(ws_args req)" ]; then
+                if [ "$(ws_args req)" = 0 ]; then
+                    [ "$pass_status" = "✅" ] && { agh_creds_remove; did=1; }
+                elif [ "$pass_status" = "✅" ] && [ -z "$(ws_args pass)" ]; then
+                    [ "$(ws_args user)" = "$(_ws_agh_login_user)" ] || { print_error "Enter a password to change the username - nothing was changed"; return 1; }
+                else _wd_creds || return 1; agh_creds_apply; did=1; fi
+                _ws_agh_direct_state; pass_status="✅"; [ "$_wd_login" = none ] && pass_status="❌"
+            fi
+            case "$(ws_args direct):$_wd_on" in
+                1:0) agh_direct_enable 0 "$pass_status"; did=1 ;;
+                0:1) agh_direct_disable; did=1 ;;
+            esac
+            [ "$did" = 1 ] || print_info "No changes to apply" ;;
         remove) [ "$pass_status" = "✅" ] || { print_warning "No password currently exists"; return 0; }
                 agh_creds_remove ;;
     esac
@@ -22817,7 +26639,7 @@ _api_maint() {
             elif fan_dynamic_restore; then ok=true; msg="Dynamic control restored"
             else msg="The fan controller did not restart"; fi ;;
         agh_off)
-            if [ "$(agh_presence)" != supported ]; then ok=true; msg="AdGuardHome isn't on this router"
+            if [ ! -f "$AGH_INIT" ]; then ok=true; msg="AdGuardHome isn't on this router"   # (not presence: off in any mode)
             elif ! is_agh_running && [ "$(uci -q get adguardhome.config.enabled)" != 1 ]; then ok=true; msg="AdGuardHome is already off"
             elif agh_do disable >/dev/null 2>&1; then ok=true; agh_action_text disable; msg=$A_DONE
             else agh_action_text disable; msg=$A_FAIL; fi ;;
@@ -22829,16 +26651,3026 @@ _api_maint() {
     printf '{"ok":%s,"message":%s}\n' "$ok" "$(_api_message "$([ "$ok" = true ] && echo success || echo error)" "$msg")"
 }
 
+# ============================ Router Health ============================
+# Two groups side by side per band (System | Internet, Updates | Monitoring), the Hardware Information
+# layout: left labels from col 4 padded to 16 (values at col 20), the right heading at col 55, right labels
+# from col 57 padded to 18 - ONE value column (col 75) for both right-hand groups. Rows are
+# "sub|label|value|tone|note" records (sub 1 = a sub-row, indented 2), the shape rh_rows makes.
+_rh_w() { printf '%s' "$1" | awk '{ t = $0; w = length($0); w -= gsub(/[\200-\277]/, "", t); print w }'; }   # display columns
+_rh_key() { if [ "$1" = 1 ]; then printf '  %s:' "$2"; else printf '%s:' "$2"; fi; }
+rh_band() {   # <left heading> <left rows> <right heading> <right rows>
+    local lt="$1" L="$2" rt="$3" R="$4" n nl nr i l r s k v t o w p line RH_LLW=16 RH_COL=54 RH_RLW=19
+    printf ' %b%s%b%*s%b%s%b\n' "$CYAN" "$lt" "$RESET" $((RH_COL - 1 - ${#lt})) "" "$CYAN" "$rt" "$RESET"
+    nl=$(printf '%s\n' "$L" | grep -c .); nr=$(printf '%s\n' "$R" | grep -c .)
+    n=$nl; [ "$nr" -gt "$n" ] && n=$nr
+    i=1
+    while [ "$i" -le "$n" ]; do
+        l=$(printf '%s\n' "$L" | grep . | sed -n "${i}p"); r=$(printf '%s\n' "$R" | grep . | sed -n "${i}p")
+        line=""; w=0
+        if [ -n "$l" ]; then
+            IFS='|' read -r s k v t o <<EOF
+$l
+EOF
+            line=$(printf '   %-*s%s' "$RH_LLW" "$(_rh_key "$s" "$k")" "$(_row_value "$k|$v|$t|$o")")
+            w=$((3 + RH_LLW + $(_rh_w "$v${o:+ ($o)}")))
+        fi
+        if [ -n "$r" ]; then
+            IFS='|' read -r s k v t o <<EOF
+$r
+EOF
+            p=$((RH_COL + 2 - w)); [ "$p" -lt 2 ] && p=2
+            line=$(printf '%s%*s%-*s%s' "$line" "$p" "" "$RH_RLW" "$(_rh_key "$s" "$k")" "$(_row_value "$k|$v|$t|$o")")
+        fi
+        printf '%b\n' "$line"                      # %b: the toolkit's colours are backslash sequences
+        i=$((i + 1))
+    done
+}
+
+# ---- the checker's collectors (rhc_*): small, OS-boundary readers. A check runs as `glinet_utils --health-check`
+# (cron's tiny tick.sh starts it when one is due), so Services can use the feature screens' own lifecycle rules.
+rhc_mem() { awk '/^MemAvailable:/ { print $2; exit }' "${RHC_PROC:-/proc}/meminfo" 2>/dev/null; }
+rhc_swap() { awk '/^SwapFree:/ { print $2; exit }' "${RHC_PROC:-/proc}/meminfo" 2>/dev/null; }
+rhc_swaptotal() { awk '/^SwapTotal:/ { print $2; exit }' "${RHC_PROC:-/proc}/meminfo" 2>/dev/null; }
+rhc_memtotal() { awk '/^MemTotal:/ { print $2; exit }' "${RHC_PROC:-/proc}/meminfo" 2>/dev/null; }
+rhc_disks() {   # every disk that can fill: "<mount> <free kB> <size kB>" - the flash, the /tmp RAM disk, external drives
+    df -k 2>/dev/null | awk 'NR > 1 && ($NF == "/overlay" || $NF == "/tmp" || $NF ~ /^\/mnt\//) { k = ($NF == "/overlay") ? 1 : (($NF == "/tmp") ? 2 : 3)
+        print k, $NF, $(NF-2), $(NF-4) }' | sort -n | cut -d' ' -f2-          # always the flash, then /tmp, then drives
+}
+rhc_storage_size() { df -k /overlay 2>/dev/null | awk 'NR > 1 { a = $(NF-4); if ($NF == "/overlay") { o = a } } END { print (o != "" ? o : a) }'; }
+rhc_storage() { df -k /overlay 2>/dev/null | awk 'NR > 1 { a = $(NF-2); if ($NF == "/overlay") { o = a } } END { print (o != "" ? o : a) }'; }
+rhc_temp() {   # the hottest thermal zone, milli-degrees C; nothing when the router has no sensor (Mango 2, Beryl OG)
+    local z t m=""
+    for z in "${RHC_SYS:-/sys}"/class/thermal/thermal_zone*/temp; do
+        [ -f "$z" ] || continue; read -r t 2>/dev/null < "$z"   # (2> before <: busybox otherwise reports a vanished file)
+        case "$t" in ''|*[!0-9]*) continue ;; esac
+        [ "$t" -gt 0 ] || continue
+        { [ -z "$m" ] || [ "$t" -gt "$m" ]; } && m=$t
+    done
+    printf '%s' "$m"
+}
+rhc_label() { case "$1" in wan) echo WAN ;; secondwan) echo WAN2 ;; wwan) echo Repeater ;; tethering) echo Tethering ;; modem*) echo Cellular ;; *) echo "$1" ;; esac; }
+# GL's Multi-WAN list: kmwan's IPv4 members (4.x firmware), or mwan3's IPv4 interfaces (4.3) - what GL's own page lists
+rhc_members() {
+    local c; c=$(uci -q show kmwan 2>/dev/null)
+    if [ -n "$c" ]; then
+        printf '%s\n' "$c" | awk -F= '{ split($1, k, "."); v = $2; gsub(/\047/, "", v)
+            if (k[3] == "interface") i[k[2]] = v; else if (k[3] == "addr_type") t[k[2]] = v; else if (k[3] == "disabled") d[k[2]] = v }
+            END { for (s in i) if (t[s] == "4" && d[s] != "1") print i[s] }'
+    else
+        uci -q show mwan3 2>/dev/null | awk -F= '{ split($1, k, "."); v = $2; gsub(/\047/, "", v)
+            if (k[3] == "" && v == "interface") i[k[2]] = 1; else if (k[3] == "family") f[k[2]] = v; else if (k[3] == "enabled") e[k[2]] = v }
+            END { for (s in i) if (f[s] == "ipv4" && e[s] != "0") print s }'
+    fi
+}
+rhc_online() {   # <member> -> true when GL's Multi-WAN reports it online (mwan3: from RHC_MWAN3, read once per check)
+    local f="${RHC_PROC:-/proc}/gl-kmwan/config"
+    if [ -f "$f" ]; then grep -q "^$1:online" "$f"
+    else [ "$(printf '%s' "$RHC_MWAN3" | jsonfilter -e "@.interfaces.$1.status" 2>/dev/null)" = online ]; fi
+}
+rhc_port_link() {   # <WAN|WAN2> -> up | down: the physical port's link (Hardware Information's port code; a switch VLAN's carrier is always 1)
+    local r; hwnet_collect >/dev/null 2>&1
+    r=$(awk -F'\t' -v l="$1" '$3 == l { print $4; exit }' "$NT" 2>/dev/null); rm -f "$NT" "$NG"
+    [ -n "$r" ] || { echo up; return 0; }   # port not found: never claim "no cable"
+    case "$(hwnet_state "$r")" in down*) echo down ;; *) echo up ;; esac
+}
+# every uplink, in screen order: "Label|state|detail" - state up | offline | nocable | nonet | nodev. A WAN2 whose
+# port is used for LAN isn't listed (it isn't an uplink until it's set as a WAN).
+rhc_uplinks() {
+    local dump mem o m U A I l d RHC_MWAN3=""   # (local: rhc_online, called from here, still sees it)
+    rhc_lan_uplink && return 0                  # an AP / node has no uplinks of its own (its WAN port is LAN)
+    dump=$(ubus call network.interface dump 2>/dev/null); mem=$(rhc_members)
+    # 4.3 firmware: mwan3's status costs 1.6 s on a Beryl OG - read it once here, not once per uplink
+    [ -f "${RHC_PROC:-/proc}/gl-kmwan/config" ] || RHC_MWAN3=$(ubus call mwan3 status 2>/dev/null)
+    for o in wan secondwan wwan tethering 'modem*'; do
+        for m in $mem; do
+            case "$m" in $o) ;; *) continue ;; esac
+            U=""; A=""; I=""; l=$(rhc_label "$m")
+            eval "$(printf '%s' "$dump" | jsonfilter -e "I=@.interface[@.interface=\"$m\"].interface" -e "U=@.interface[@.interface=\"$m\"].up" \
+                -e "A=@.interface[@.interface=\"$m\"][\"ipv4-address\"][0].address" 2>/dev/null)"
+            if rhc_online "$m"; then echo "$l|up|$A"
+            elif [ "$U" = true ] && [ -n "$A" ]; then echo "$l|offline|"
+            else case "$m" in
+                wan|secondwan)
+                    d=$(uci -q get "network.$m.device"); [ -n "$d" ] || d=$(uci -q get "network.$m.ifname")
+                    if [ -z "$I" ] || [ -z "$d" ]; then :   # its port is used for LAN: not an uplink until it's set as a WAN
+                    elif [ "$(rhc_port_link "$l")" = down ]; then echo "$l|nocable|"
+                    else echo "$l|offline|"; fi ;;
+                wwan) echo "$l|nonet|" ;;
+                *)    echo "$l|nodev|" ;;
+            esac; fi
+        done
+    done
+}
+_rhc_route_dev() {   # the lowest-metric default route's device
+    ip route show default 2>/dev/null | awk '{ m = 0; for (i = 1; i < NF; i++) { if ($i == "dev") v = $(i+1); if ($i == "metric") m = $(i+1) }
+        if (b == "" || m + 0 < b + 0) { b = m; o = v } } END { print o }'
+}
+# An access point or mesh node (GL's Access Point mode, a Mesh node): no uplink of its own - its LAN gets an address from
+# the main router and carries the default route. It has no WAN / Repeater / Tethering to list; the internet is UP when
+# the internet answers through the main router (Vincent 2026-11-20: the external ping, not the main router's).
+_rhc_lan_via() { printf 'through the main router'; }
+rhc_lan_uplink() {
+    local d; d=$(_rhc_route_dev); [ -n "$d" ] || return 1
+    [ "$(ubus call network.interface dump 2>/dev/null | jsonfilter -e '@.interface[@.interface="lan"].l3_device' 2>/dev/null)" = "$d" ]
+}
+rhc_via() {   # the uplink carrying the internet: the lowest-metric default route's interface
+    local d i
+    d=$(_rhc_route_dev)
+    [ -n "$d" ] || return 0
+    for i in $(ubus call network.interface dump 2>/dev/null | jsonfilter -e "@.interface[@.l3_device=\"$d\"].interface" 2>/dev/null); do
+        rhc_members | grep -qx "$i" && { rhc_label "$i"; return 0; }
+    done
+    rhc_lan_uplink && _rhc_lan_via
+}
+# Services: each feature by its own screen's lifecycle rule (ENABLED = running, SERVICE DOWN = down; DISABLED and
+# NOT INSTALLED aren't services this router should run), then the core services -> "<running>|<down, comma-separated>"
+rhc_services() {
+    local n=0 down="" s l
+    _rhs_one() { case "$1" in run) n=$((n + 1)) ;; down) down="${down:+$down,}$2" ;; esac; }
+    if [ "$(agh_presence 2>/dev/null)" = supported ]; then
+        case "$(agh_run_state 2>/dev/null)" in on|partial) _rhs_one run ;; down) _rhs_one down AdGuardHome ;; esac
+    fi
+    for s in "1 _ttyd_pkg_installed _ttyd_enabled _ttyd_service_up|Web Terminal" "1 _ls_pkg_installed _ls_enabled _ls_service_up|LibreSpeed" \
+             "1 _ost_pkg_installed _ost_enabled _ost_service_up|OpenSpeedTest" "0 : _switch_enabled _switch_service_running|Switch Indicator" \
+             "1 _zram_pkg_installed _zram_enabled _zram_service_up|zram"; do
+        l=${s#*|}
+        case "$(_lc_state ${s%|*} 2>/dev/null)" in ENABLED) _rhs_one run ;; SERVICE_DOWN) _rhs_one down "$l" ;; esac
+    done
+    case "$(webui_state 2>/dev/null)" in ENABLED) _rhs_one run ;; SERVICE_DOWN) _rhs_one down "Admin Panel page" ;; esac
+    for s in "dnsmasq|DNS" "dropbear|SSH" "nginx|Admin Panel"; do
+        # GL's Access Point mode (4.10+) switches the router's DNS off on purpose (the main router answers): not a service
+        # this router should run then (Vincent 2026-11-20)
+        [ "${s%|*}" = dnsmasq ] && [ "$(uci -q get dhcp.@dnsmasq[0].disabled 2>/dev/null)" = 1 ] && continue
+        if pidof "${s%|*}" >/dev/null 2>&1; then _rhs_one run; else _rhs_one down "${s#*|}"; fi
+    done
+    printf '%s|%s\n' "$n" "$down"
+}
+# The boot ledger ($RH_DIR/boots: "<boot epoch>|first|planned|unexpected", the last 50). A planned restart shuts down
+# cleanly - glinet_health's stop() writes $RH_DIR/clean - or changes the firmware; a boot with neither is unexpected.
+# The first boot the ledger sees is only a starting point. Sets RHC_BOOT_KIND for a new boot (the caller logs it).
+rhc_boot() {   # <now>
+    local bid last up at kind v
+    RHC_BOOT_KIND=""
+    bid=$(cat "${RHC_PROC:-/proc}/sys/kernel/random/boot_id" 2>/dev/null); [ -n "$bid" ] || return 0
+    [ "$bid" = "$(cat "$(_rh_run)/boot_id" 2>/dev/null)" ] && return 0     # this boot already recorded (RAM: even if the flash couldn't take it)
+    last=$(cat "$RH_DIR/boot_id" 2>/dev/null); [ "$bid" = "$last" ] && return 0
+    up=$(awk '{ printf "%d", $1 }' "${RHC_PROC:-/proc}/uptime" 2>/dev/null); at=$(( $1 - ${up:-0} ))
+    v=$(cat "${RHC_VERSRC:-/etc/glversion}" 2>/dev/null)
+    if [ -z "$last" ]; then kind=first
+    elif [ "$v" != "$(cat "$RH_DIR/fwver" 2>/dev/null)" ] || [ -f "$RH_DIR/clean" ]; then kind=planned
+    else kind=unexpected; fi
+    mkdir -p "$RH_DIR"
+    { tail -n 49 "$RH_DIR/boots" 2>/dev/null; printf '%s|%s\n' "$at" "$kind"; } | _rh_put "$RH_DIR/boots"
+    printf '%s\n' "$bid" | _rh_put "$RH_DIR/boot_id"; printf '%s\n' "$v" | _rh_put "$RH_DIR/fwver"; rm -f "$RH_DIR/clean"
+    mkdir -p "$(_rh_run)"; printf '%s\n' "$bid" > "$(_rh_run)/boot_id"
+    RHC_BOOT_KIND=$kind
+}
+# "<unacknowledged unexpected>|<since: the first of them>|<last boot>" ($RH_DIR/ack = the last acknowledged boot)
+rh_boot_counts() {
+    [ -f "$RH_DIR/boots" ] || { echo "0||"; return 0; }
+    awk -F'|' -v a="$(cat "$RH_DIR/ack" 2>/dev/null)" '{ l = $1 } $2 == "unexpected" && $1 + 0 > a + 0 { n++; if (s == "") s = $1 }
+        END { printf "%d|%s|%s\n", n, s, l }' "$RH_DIR/boots"
+}
+rh_ack_reboots() { awk -F'|' '$2 == "unexpected" { l = $1 } END { print l + 0 }' "$RH_DIR/boots" 2>/dev/null | _rh_put "$RH_DIR/ack"; }
+# Hard evidence (one-offs), timed when it HAPPENED and never repeated: out-of-memory kills in the kernel log (its
+# uptime stamp + the boot time) and writes that failed for lack of space in the system log (its own date). Marks:
+# $RH_DIR/seen_oom = "<boot id> <raw stamp>" (the raw stamp never drifts; a new boot's log starts over) and
+# seen_nospace = "<epoch>", rewritten only when they move. The first check ever only sets them: what the logs held
+# before monitoring started isn't news.
+# Persistence lost (#20, 2026-11-14): what glinet_persist couldn't put back after a firmware change, read from its own
+# report once it has FINISHED (its done line) - for this firmware, in this boot (an older report isn't news). Logged
+# once (the key carries when it finished), named the way the Services row names things.
+rh_persist_lost() {   # <boot epoch> -> "epoch|plost:epoch|Persistence lost (a, b)"
+    [ -f "$GLPERSIST_REPORT" ] || return 0
+    awk -F'|' -v cur="$(glpersist_curver 2>/dev/null)" -v boot="${1:-0}" '
+        function add(n) { if (l != "") l = l ", "; l = l n }   # not l (x ? ..): older busybox awk reads "l (" as a call
+        $1 == "ver" { v = $3; next } $1 == "done" { d = $2; next }
+        $1 == "pkg" { if ($3 == "fail") add($2); next }
+        $2 == "fail" { add($1 == "switch" ? "Switch Indicator" : $1 == "fan" ? "Fan control" : $1 == "fanstatic" ? "Fan speed" : \
+                           $1 == "ttyd" ? "Web Terminal" : $1 == "ost" ? "OpenSpeedTest" : $1 == "webui" ? "Admin Panel page" : \
+                           $1 == "aps" ? "Access Point Support" : $1) }
+        END { if (d != "" && v != "" && v == cur && d + 0 >= boot + 0 && l != "") print d "|plost:" d "|Persistence lost (" l ")" }' "$GLPERSIST_REPORT"
+}
+rh_evidence() {   # <now> -> "epoch|key|text" lines
+    local up bid md m
+    md="$(_rh_run)/marks"; mkdir -p "$md"
+    up=$(awk '{ printf "%d", $1 }' "${RHC_PROC:-/proc}/uptime" 2>/dev/null)
+    bid=$(cat "${RHC_PROC:-/proc}/sys/kernel/random/boot_id" 2>/dev/null)
+    { dmesg 2>/dev/null | grep 'Out of memory: Killed process'; echo '@@'; logread 2>/dev/null | grep 'No space left on device'; } |
+    awk -v now="$1" -v boot="$(( $1 - ${up:-0} ))" -v bid="${bid:-x}" -v D="$md" -v nl="$(_rh_date "$1" '%Y %m %d %H %M %S')" \
+        -v om="$(cat "$md/seen_oom" 2>/dev/null || cat "$RH_DIR/seen_oom" 2>/dev/null)" \
+        -v on="$(cat "$md/seen_nospace" 2>/dev/null || cat "$RH_DIR/seen_nospace" 2>/dev/null)" '
+    function civ(y, m, d, H, Mi, S,  e) {   # a date -> seconds as if it were UTC (no mktime: any awk)
+        y -= (m <= 2); e = int(y / 400); y -= e * 400
+        return ((e * 146097 + y * 365 + int(y / 4) - int(y / 100) + int((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1 - 719468) * 86400) + H * 3600 + Mi * 60 + S }
+    BEGIN { n = split(om, a, " "); of = (om == ""); ms = (n == 2 && a[1] == bid) ? a[2] + 0 : -1
+            nf = (on == ""); nm = on + 0; M = "JanFebMarAprMayJunJulAugSepOctNovDec"; part = 1; last = 0; ne = 0
+            split(nl, L, " "); off = civ(L[1] + 0, L[2] + 0, L[3] + 0, L[4] + 0, L[5] + 0, L[6] + 0) - now }   # local - UTC
+    $0 == "@@" { part = 2; next }
+    part == 1 { s = $0; sub(/^\[ */, "", s); t = s + 0; if (t > last) { last = t; lr = s; sub(/\].*/, "", lr) }
+                if (!of && t > ms) { kt = t; kn = $0; sub(/.*Killed process [0-9]+ \(/, "", kn); sub(/\).*/, "", kn) } }
+    part == 2 { m = (index(M, $2) + 2) / 3; split($4, h, ":"); e = civ($5 + 0, m, $3 + 0, h[1] + 0, h[2] + 0, h[3] + 0) - off
+                if (!nf && e > nm && e > ne) ne = e }
+    END { if (kt != "") { t = boot + int(kt); print t "|oom:" t "|Out of memory (" kn " killed)" }
+          if (of || kt != "") print bid " " (last ? lr : 0) > (D "/seen_oom")
+          if (ne) print ne "|nospace:" ne "|Storage full (a write failed)"
+          if (nf || ne) print (ne ? ne : now) > (D "/seen_nospace") }'
+    for m in seen_oom seen_nospace; do [ -f "$md/$m" ] || continue           # to flash when moved; kept in RAM if it can't
+        if cmp -s "$md/$m" "$RH_DIR/$m" || _rh_put "$RH_DIR/$m" < "$md/$m"; then rm -f "$md/$m"; fi; done
+}
+rh_boot_forget() { rm -f "$RH_DIR/boot_id"; }   # checks off: no shutdown hook runs, so the next boot is a starting point
+rhc_ping_ms() {
+    local t
+    t=$(ping -c 1 -W 2 1.1.1.1 2>/dev/null | sed -n 's/.*time=\([0-9.]*\).*/\1/p' | head -n 1)
+    [ -n "$t" ] || t=$(ping -c 1 -W 2 8.8.8.8 2>/dev/null | sed -n 's/.*time=\([0-9.]*\).*/\1/p' | head -n 1)
+    [ -n "$t" ] && awk -v t="$t" 'BEGIN { printf "%.0f", t }'
+}
+
+# ---- prediction (agreed 2026-11-11): alert when a reading's TREND reaches its Critical floor within the early-warning time.
+# The open-source tools that do this (Prometheus predict_linear, Zabbix timeleft, Netdata out_of_disk_space_time) all suffer
+# false alarms on bursty data, hence the guards: a least-squares fit over the last hour of per-minute readings, at least 20
+# readings over 20+ minutes, and the fit must explain the data (R^2 >= 0.6 - a download landing at once is a step, not a
+# trend). Only a decline counts. -> seconds until the floor (0 = already there), or nothing.
+rh_predict() {   # <floor kB> <horizon s> <now>   stdin: "epoch value(kB)" lines
+    # least squares over the last hour AND the last ~20 minutes, the sooner wins: an hour that starts flat (the decline
+    # began 20 minutes ago) fits a shallow line - on the Beryl it said "out in ~46 min" ~6 minutes from Critical.
+    # The window's LATEST quarter must still be falling (at least a quarter as steeply): a step down that then went flat
+    # (something started and took its memory) is not a trend - it was the 20-minute fit's false alarm on the fleet
+    awk -v f="$1" -v h="$2" -v now="$3" '
+        function slope(w,   i, m, sx, sy, mx, sxx, sxy) {                # the plain slope of the points in the last w s
+            m = 0; sx = 0; sy = 0; sxx = 0; sxy = 0
+            for (i = 1; i <= n; i++) if (x[i] >= -w) { m++; sx += x[i]; sy += y[i] }
+            if (m < 5) return 0
+            mx = sx / m; for (i = 1; i <= n; i++) if (x[i] >= -w) { sxx += (x[i] - mx) ^ 2; sxy += (x[i] - mx) * y[i] }
+            return sxx ? sxy / sxx : 0 }
+        function fit(w,   i, n0, sx, sy, mx, my, dx, dy, sxx, sxy, syy, b, a, m) {
+            sx = 0; sy = 0; sxx = 0; sxy = 0; syy = 0; m = 0
+            for (i = 1; i <= n; i++) if (x[i] >= -w) { if (!m) n0 = i; m++; sx += x[i]; sy += y[i] }
+            if (m < 20 || x[n] - x[n0] < 1200) return -1             # 20+ readings over 20+ minutes
+            mx = sx / m; my = sy / m
+            for (i = n0; i <= n; i++) { dx = x[i] - mx; dy = y[i] - my; sxx += dx * dx; sxy += dx * dy; syy += dy * dy }
+            if (sxx == 0 || syy == 0) return -1
+            b = sxy / sxx; if (b >= 0) return -1                       # only declines
+            if (sxy * sxy / (sxx * syy) < 0.6) return -1               # a burst is not a trend
+            if (slope((x[n] - x[n0]) / 4) > b / 4) return -1           # ...nor a step that has stopped falling
+            a = my - b * mx                                            # the fitted value now
+            if (a <= f) return 0
+            return int((f - a) / b) }
+        $1 + 0 >= now - 3600 && $1 + 0 <= now { n++; x[n] = $1 - now; y[n] = $2 + 0; last = $2 + 0 }
+        END { if (n == 0) exit
+              if (last <= f) { print 0; exit }
+              t = fit(3600); s = fit(1320)                               # each fit looks ahead at most 2x what it saw:
+              if (s >= 0 && s <= 2400 && (t < 0 || s < t)) t = s         # 20 minutes says only "out within ~40 minutes"
+              if (t >= 0 && t <= h) printf "%d\n", t }'
+}
+
+rh_series() {   # <mem | a mount point> -> "epoch value(kB)" lines from the per-minute readings (a disk's FREE space)
+    awk -v k="$1" '{ for (i = 2; i <= NF; i++) { split($i, a, "="); if (a[1] == k) { split(a[2], b, ":"); print $1, b[1] } } }' "$(_rh_run)/samples" 2>/dev/null
+}
+_rh_dur() {   # <seconds> -> how a prediction reads in a bracket: now / ~45 min / ~1.5 h / ~3 days
+    awk -v s="$1" 'BEGIN { if (s <= 0) print "now"
+        else if (s < 3600) printf "~%d min\n", int(s / 60 + 0.5)
+        else if (s < 86400) { h = sprintf("%.1f", s / 3600); sub(/\.0$/, "", h); printf "~%s h\n", h }
+        else { d = int(s / 86400 + 0.5); printf "~%d day%s\n", d, (d == 1 ? "" : "s") } }'
+}
+
+# ---- the checker's files -> rows (ONE builder: the menu and the page both read rh_rows) ----
+# Files: what must survive a reboot lives on flash in $RH_DIR (config, Event History, the boot ledger, acknowledgements);
+# what each check rewrites lives in RAM ($(_rh_run): state, updates, the last-run stamp) - a check every 15 minutes
+# must not wear the flash. After a reboot the state is simply checked again.
+RH_DIR="${RH_DIR:-/etc/glinet_utils/health}"   # (overridable: the fleet tests run in /tmp)
+_rh_run() { printf '%s' "${RH_RUN:-/tmp/glinet_health}"; }
+_rh_file() { case "$1" in state|updates|last_run) printf '%s/%s' "$(_rh_run)" "$1" ;; *) printf '%s/%s' "$RH_DIR" "$1" ;; esac; }
+# Flash writes survive a FULL flash (2026-11-12 tests: on the Beryl AX every check stopped; on the Beryl, Event History
+# was deleted). Never in place: stdin goes to a temp file beside the target and replaces it only when it was written
+# whole, so a full flash leaves the old file as it was. No redirect on a { } group or ":" either - in busybox sh a
+# failed one ends the whole program. 1 = not written.
+_rh_put() { if cat > "$1.$$" 2>/dev/null; then mv -f "$1.$$" "$1" 2>/dev/null && return 0; fi; rm -f "$1.$$" 2>/dev/null; return 1; }
+# Event History: the flash file - or, while the flash can't take a change, the RAM copy of it (written to flash by the
+# next check that can). Every reader goes through this.
+_rh_ev() { if [ -f "$(_rh_run)/events.unsaved" ]; then printf '%s' "$(_rh_run)/events.unsaved"; else printf '%s' "$RH_DIR/events"; fi; }
+_rh_ev_save() {   # <new history file> - flash only on a change; kept in RAM when the flash is full
+    cmp -s "$1" "$(_rh_ev)" 2>/dev/null && return 0
+    if _rh_put "$RH_DIR/events" < "$1"; then rm -f "$(_rh_run)/events.unsaved"
+    else mkdir -p "$(_rh_run)"; cp "$1" "$(_rh_run)/events.unsaved.$$" && mv -f "$(_rh_run)/events.unsaved.$$" "$(_rh_run)/events.unsaved"; fi
+}
+# load <file> as RH<prefix>_<key> variables (repeated "up=" / "disk=" lines collect, newline-separated)
+# Health checks off: nothing keeps the readings current, so a screen showing them takes a fresh one first - after a
+# minute (the menu's redraws and a page refresh right after don't check again). No readings yet (after a boot): always.
+# Checks on: the schedule keeps them current, and a schedule that stopped shows as Last check STALE (Vincent 2026-11-20:
+# an access point showed a check from 3 hours earlier in Router mode - WAN DOWN on a router with no WAN).
+_rh_check_due() {
+    [ -s "$(_rh_file state)" ] || return 0
+    ( _rh_load config C; _rh_load state S
+      [ "$RHC_checks" != 1 ] && [ $(( ${RH_NOW:-$(date +%s)} - ${RHS_at:-0} )) -ge 60 ] )
+}
+_rh_load() {
+    [ -f "$(_rh_file "$1")" ] || return 0
+    eval "$(awk -v p="$2" '/^[a-z_][a-z0-9_]*=/ { k = $0; sub(/=.*/, "", k); v = substr($0, length(k) + 2); gsub(/\047/, "", v)
+        if (k == "up" || k == "disk") { r[k] = r[k] (r[k] == "" ? "" : "\n") v; next }
+        printf "RH%s_%s=\047%s\047\n", p, k, v } END { printf "RH%s_up=\047%s\047\nRH%s_disk=\047%s\047\n", p, r["up"], p, r["disk"] }' "$(_rh_file "$1")")"
+}
+_rh_date() { date -d "@$1" "+$2" 2>/dev/null || date -r "$1" "+$2" 2>/dev/null; }   # busybox/GNU, else BSD
+_rh_time() { _rh_date "$1" '%Y-%m-%d %H:%M %Z'; }
+_rh_kb() { awk -v k="$1" 'BEGIN { m = k / 1024; if (m >= 1024) printf "%.1fG", m / 1024; else if (m >= 10) printf "%.0fM", m;
+    else if (m >= 1) printf "%.1fM", m; else printf "%dK", k }'; }
+_rh_every() { case "$1" in 1) echo "every 1 minute" ;; 60) echo "every 1 hour" ;; 1440) echo "every 1 day" ;;
+    *) if [ $(( $1 % 1440 )) = 0 ]; then echo "every $(( $1 / 1440 )) days"; elif [ $(( $1 % 60 )) = 0 ]; then echo "every $(( $1 / 60 )) hours"
+       else echo "every $1 minutes"; fi ;; esac; }
+# rhc_level <value> <warn> <critical> <low|high> -> ok | warn | crit  (low: under is bad; high: over is bad)
+rhc_level() {
+    case "$4" in
+        low)  if [ "$1" -lt "$3" ]; then echo crit; elif [ "$1" -lt "$2" ]; then echo warn; else echo ok; fi ;;
+        *)    if [ "$1" -gt "$3" ]; then echo crit; elif [ "$1" -gt "$2" ]; then echo warn; else echo ok; fi ;;
+    esac
+}
+# storage level (settled 10-30/11-02): Warn under the lesser of 50M or 25% of the flash, Critical under the lesser of 10M
+# or 10% - so a 16 MB router isn't LOW for ever - unless Set Thresholds has values (RHC_th_sto_w/_c, MB). Reads the
+# loaded config (_rh_load config C).
+rh_sto_floors() {   # <size kB, may be empty> -> "<warn kB> <critical kB>"
+    local w c t="${1:-0}"
+    if [ -n "$RHC_th_sto_w" ]; then w=$((RHC_th_sto_w * 1024)); else w=51200; [ "$t" -gt 0 ] && [ $((t / 4)) -lt "$w" ] && w=$((t / 4)); fi
+    if [ -n "$RHC_th_sto_c" ]; then c=$((RHC_th_sto_c * 1024)); else c=10240; [ "$t" -gt 0 ] && [ $((t / 10)) -lt "$c" ] && c=$((t / 10)); fi
+    echo "$w $c"
+}
+rh_sto_level() {   # <free kB> <flash size kB, may be empty>
+    set -- "${1:-0}" $(rh_sto_floors "$2"); rhc_level "$1" "$2" "$3" low
+}
+# memory floors, from the knee tests 2026-11-11: Brume 3 (no swap) failed at ~5M available; Beryl 7 (zram) at ~11M after its
+# swap drained while "available" sat flat; Flint 3 (zram) fell over from 36M available with its swap untouched - zram can't
+# always absorb. So two signals, the worse wins: AVAILABLE (Critical = the larger of 16M or 1.5% of RAM, Warn twice that;
+# Set Thresholds' values, RHC_th_mem_w/_c in MB, replace these) and, on a router with swap, HEADROOM = available + free
+# swap (Critical = the larger of 32M or 3% of RAM, Warn twice that). -> "<avail warn> <avail crit> <head warn> <head crit>" kB
+rh_mem_floors() {   # <RAM kB, may be empty>
+    local ac aw hc hw; ac=$(( ${1:-0} * 15 / 1000 )); [ "$ac" -lt 16384 ] && ac=16384; aw=$((ac * 2))
+    hc=$(( ${1:-0} * 3 / 100 )); [ "$hc" -lt 32768 ] && hc=32768; hw=$((hc * 2))
+    [ -n "$RHC_th_mem_c" ] && ac=$((RHC_th_mem_c * 1024)); [ -n "$RHC_th_mem_w" ] && aw=$((RHC_th_mem_w * 1024))
+    echo "$aw $ac $hw $hc"
+}
+# the worse of the two levels: <available kB> <free swap kB> <swap size kB> <floors...>
+# the bracket for Memory (A4, Vincent 2026-11-12): available memory - and the swap too when memory + swap is what makes
+# it worse (Beryl 7: "Memory critical (22M available)" read as fine against its 16M available floor)
+_rh_mem_note() {   # <available kB> <swap free kB> <swap total kB> <aw> <ac> <hw> <hc>
+    local a h
+    a=$(rhc_level "$1" "$4" "$5" low)
+    if [ "${3:-0}" -gt 0 ]; then h=$(rhc_level $(($1 + ${2:-0})) "$6" "$7" low)
+        case "$a:$h" in ok:warn|ok:crit|warn:crit)
+            if [ "${2:-0}" -lt 1024 ]; then echo "$(_rh_kb "$1") available, swap full"; else echo "$(_rh_kb "$1") available, $(_rh_kb "$2") swap free"; fi
+            return 0 ;; esac; fi
+    echo "$(_rh_kb "$1") available"
+}
+_rh_mem_level() {
+    local l2 l; l=$(rhc_level "$1" "$4" "$5" low)
+    if [ "${3:-0}" -gt 0 ]; then l2=$(rhc_level $(($1 + ${2:-0})) "$6" "$7" low)
+        case "$l:$l2" in *crit*) l=crit ;; *warn*) l=warn ;; esac; fi
+    echo "$l"
+}
+# a disk's key in the config (th_<id>_w/_c) and in events (disk:<id>) - /tmp is "tmpfs", never "tmp": temperature uses th_tmp_*
+_rh_disk_id() { case "$1" in /overlay) echo sto ;; /tmp) echo tmpfs ;; *) printf '%s' "$1" | sed 's|^/||; s|[^A-Za-z0-9]|_|g' ;; esac; }
+_rh_disk_name() { case "$1" in /overlay) ;; /tmp) echo /tmp ;; /mnt/mmcblk*) echo "SD card" ;; /mnt/sd*) echo "USB drive" ;; *) basename "$1" ;; esac; }
+rh_disk_floors() {   # <mount> <size kB> - the storage rule per disk; Set Thresholds' values for that disk win
+    local id w c; id=$(_rh_disk_id "$1"); eval "w=\${RHC_th_${id}_w:-}; c=\${RHC_th_${id}_c:-}"
+    RHC_th_sto_w=$w RHC_th_sto_c=$c rh_sto_floors "$2"
+}
+rh_disk_level() { set -- "${2:-0}" $(rh_disk_floors "$1" "$3"); rhc_level "$1" "$2" "$3" low; }   # <mount> <free> <size>
+_rh_lvl_row() {   # <group> <label> <level> <bad word> <note>
+    case "$3" in crit) echo "$1|0|$2|CRITICAL|red|$5" ;; warn) echo "$1|0|$2|$4|yellow|$5" ;; *) echo "$1|0|$2|OK|green|$5" ;; esac
+}
+_rh_upd_row() {   # <label> <state> <current> <new> - AdGuardHome / Toolkit
+    case "$2" in
+        current)     echo "upd|0|$1|UP TO DATE|green|$3" ;;
+        update)      echo "upd|0|$1|UPDATE AVAILABLE|yellow|$4" ;;
+        unsupported) echo "upd|0|$1|NOT SUPPORTED|grey|" ;;
+        *)           echo "upd|0|$1|-|fact|" ;;
+    esac
+}
+rh_persisted() { grep -qxF "$RH_DIR" "${GLPERSIST_KEEPCONF:-/etc/sysupgrade.conf}" 2>/dev/null; }
+rh_rows() {   # a subshell: one render's loaded values never leak into the next
+  (
+    _rh_load config C; _rh_load state S; _rh_load updates U
+    now=${RH_NOW:-$(date +%s)}
+    # System
+    # Memory = the worse of available and (with swap) headroom; a trend reaching Critical within the warning time is LOW,
+    # with when; otherwise the bracket shows available memory (what GL's own pages show), plus the swap when it makes it worse
+    l=$(_rh_mem_level "${RHS_mem_kb:-0}" "${RHS_swap_kb:-0}" "${RHS_swap_total_kb:-0}" $(rh_mem_floors "$RHS_mem_total_kb"))
+    if [ -n "$RHS_mem_pred" ] && [ "$l" != crit ]; then
+        if [ "$RHS_mem_pred" = 0 ]; then n="out now"; else n="out in $(_rh_dur "$RHS_mem_pred")"; fi
+        _rh_lvl_row sys Memory warn LOW "$n"
+    else _rh_lvl_row sys Memory "$l" LOW "$(_rh_mem_note "${RHS_mem_kb:-0}" "${RHS_swap_kb:-0}" "${RHS_swap_total_kb:-0}" $(rh_mem_floors "$RHS_mem_total_kb"))"; fi
+    # Storage = the worst disk ("disk=<mount>|<free>|<size>|<prediction s>"), named unless it's the flash
+    printf '%s\n' "$RHS_disk" | grep -q . || RHS_disk="/overlay|${RHS_sto_kb:-0}|$RHS_sto_total_kb|"
+    best=""; br=0; bp=""
+    for d in $(printf '%s\n' "$RHS_disk" | tr ' ' '\001'); do
+        d=$(printf '%s' "$d" | tr '\001' ' '); m=${d%%|*}; r=${d#*|}; f=${r%%|*}; r=${r#*|}; z=${r%%|*}; p=${r#*|}
+        l=$(rh_disk_level "$m" "$f" "$z"); k=1; [ "$l" = warn ] && k=2; [ "$l" = crit ] && k=3
+        [ "$k" -lt 3 ] && [ -n "$p" ] && k=2
+        if [ "$k" -gt "$br" ] || { [ "$k" = 2 ] && [ -n "$p" ] && { [ -z "$bp" ] || [ "$p" -lt "$bp" ]; }; } || { [ "$m" = /overlay ] && [ "$k" = 1 ] && [ "$br" = 1 ]; }; then
+            best="$m|$f|$l|$p"; br=$k; [ "$k" = 2 ] && bp=$p; fi
+    done
+    m=${best%%|*}; r=${best#*|}; f=${r%%|*}; r=${r#*|}; l=${r%%|*}; p=${r#*|}
+    n=$(_rh_disk_name "$m")
+    if [ "$l" != crit ] && [ -n "$p" ]; then
+        if [ "$p" = 0 ]; then w="full now"; else w="full in $(_rh_dur "$p")"; fi; l=warn
+    else w="$(_rh_kb "$f") free"; fi
+    _rh_lvl_row sys Storage "$l" LOW "${n:+$n, }$w"
+    if [ -n "$RHS_temp_mc" ]; then
+        c=$(( (RHS_temp_mc + 500) / 1000 ))
+        _rh_lvl_row sys Temperature "$(rhc_level "$c" "${RHC_th_tmp_w:-85}" "${RHC_th_tmp_c:-95}" high)" HIGH "${c}°C"
+    else echo "sys|0|Temperature|NO SENSOR|grey|"; fi
+    if [ -n "$RHS_svc_down" ]; then echo "sys|0|Services|$(printf '%s\n' "$RHS_svc_down" | tr ',' '\n' | grep -c .) DOWN|red|$(printf '%s' "$RHS_svc_down" | sed 's/,/, /g')"
+    else echo "sys|0|Services|OK|green|${RHS_svc_run:-0} running"; fi
+    case "${RHS_unexp:-0}" in
+        0) echo "sys|0|Last boot|$(_rh_time "${RHS_boot_at:-$now}")|fact|" ;;
+        1) echo "sys|0|Last boot|UNEXPECTED|yellow|$(_rh_time "$RHS_unexp_since")" ;;
+        *) echo "sys|0|Last boot|$RHS_unexp UNEXPECTED|yellow|"; echo "sys|1|Since|$(_rh_time "$RHS_unexp_since")|fact|" ;;
+    esac
+    # Internet: the overall row, then every uplink in GL's Multi-WAN list
+    if [ "$RHS_net" = up ]; then echo "net|0|Internet|UP|green|$RHS_net_via${RHS_net_ms:+, $RHS_net_ms ms}"
+    elif [ "$(_rh_date "${RHS_net_since:-$now}" %Y%m%d)" = "$(_rh_date "$now" %Y%m%d)" ]; then echo "net|0|Internet|DOWN|red|since $(_rh_date "${RHS_net_since:-$now}" '%H:%M %Z')"
+    else echo "net|0|Internet|DOWN|red|since $(_rh_date "$RHS_net_since" %Y-%m-%d)"; fi
+    printf '%s\n' "$RHS_up" | while IFS='|' read -r n s d; do
+        [ -n "$n" ] || continue
+        case "$s" in
+            up)      echo "net|1|$n|UP|green|$d" ;;
+            offline) echo "net|1|$n|DOWN|red|no internet" ;;
+            nocable) echo "net|1|$n|DOWN|grey|no cable" ;;
+            nonet)   echo "net|1|$n|DISCONNECTED|grey|no network" ;;
+            nodev)   echo "net|1|$n|DISCONNECTED|grey|no device" ;;
+            nosim)   echo "net|1|$n|DISCONNECTED|grey|no SIM" ;;
+            *)       echo "net|1|$n|DOWN|grey|" ;;
+        esac
+    done
+    # Updates (a fact that doesn't fit becomes a sub-row: Available always, Installed past 22 characters)
+    case "$RHU_fw" in
+        update)  echo "upd|0|Firmware|UPDATE AVAILABLE|yellow|"; echo "upd|1|Available|$RHU_fw_new|fact|" ;;
+        none)    echo "upd|0|Firmware|NONE|grey|no $RHU_fw_chan builds" ;;
+        current) if [ "${#RHU_fw_cur}" -gt 22 ]; then echo "upd|0|Firmware|UP TO DATE|green|"; echo "upd|1|Installed|$RHU_fw_cur|fact|"
+                 else echo "upd|0|Firmware|UP TO DATE|green|$RHU_fw_cur"; fi ;;
+        *)       echo "upd|0|Firmware|-|fact|" ;;
+    esac
+    _rh_upd_row AdGuardHome "$RHU_agh" "$RHU_agh_cur" "$RHU_agh_new"
+    _rh_upd_row Toolkit "$RHU_tk" "$RHU_tk_cur" "$RHU_tk_new"
+    case "$RHU_np" in
+        '') echo "upd|0|Not Persisted|-|fact|" ;; 0) echo "upd|0|Not Persisted|NONE|green|" ;;
+        1)  echo "upd|0|Not Persisted|1 ITEM|yellow|lost on update" ;; *) echo "upd|0|Not Persisted|$RHU_np ITEMS|yellow|lost on update" ;;
+    esac
+    # Monitoring: the router's own health checks, with their last check and the notifications they send, indented under
+    # them; then Remote monitoring - an outside service watching for check-ins, which works whether or not checks run
+    if [ "$RHC_checks" = 1 ]; then echo "mon|0|Health checks|ENABLED|green|$(_rh_every "${RHC_every:-15}")"; else echo "mon|0|Health checks|DISABLED|grey|"; fi
+    if [ -z "$RHS_at" ]; then echo "mon|1|Last check|-|fact|"
+    elif [ "$RHC_checks" = 1 ] && [ $(( now - RHS_at )) -gt $(( ${RHC_every:-15} * 120 )) ]; then echo "mon|1|Last check|STALE|yellow|$(_rh_time "$RHS_at")"
+    else echo "mon|1|Last check|$(_rh_time "$RHS_at")|fact|"; fi
+    if [ "$RHC_notify" = 1 ] && [ "$RHC_checks" = 1 ]; then
+        case "$RHC_service" in pushover) s=Pushover ;; pagerduty) s=PagerDuty ;; *) s=$RHC_service ;; esac
+        echo "mon|1|Notifications|ENABLED|green|$s"
+    elif [ "$RHC_notify" = 1 ]; then echo "mon|1|Notifications|DISABLED|grey|health checks off"   # kept: back with the checks
+    else echo "mon|1|Notifications|DISABLED|grey|"; fi
+    if [ -n "$RHC_beat_url" ]; then   # its own switch; NO ANSWER while its check-ins don't get through
+        case "$(rh_beat_answer)" in fail*) echo "mon|0|Remote monitoring|NO ANSWER|yellow|$(_rh_beat_name "$RHC_beat_svc")" ;;
+            *) echo "mon|0|Remote monitoring|ENABLED|green|$(_rh_beat_name "$RHC_beat_svc")" ;; esac
+    else echo "mon|0|Remote monitoring|DISABLED|grey|"; fi
+    if rh_persisted; then echo "mon|0|Persistence|ENABLED|green|"; else echo "mon|0|Persistence|DISABLED|grey|"; fi
+  )
+}
+
+# ---- the hourly part: the SAME checks the other screens use -> $(_rh_run)/updates ----
+rh_tk_latest() {   # the released toolkit's version line - curl fetches only the first 4 KB (the whole script is ~1 MB); GL's
+    # wget (uclient-fetch) has no Range header, so it's only the fallback for a router without curl
+    { if command -v curl >/dev/null 2>&1; then curl -s -m 10 -r 0-4095 "$SCRIPT_URL" 2>/dev/null
+      else wget -q -T 10 -O - "$SCRIPT_URL" 2>/dev/null </dev/null; fi; } \
+        | grep -m1 '^# Version:' | awk '{ print $3 }' | tr -d '\r'
+}
+rh_updates() {
+    local f cur lat; f="$(_rh_file updates).$$"; mkdir -p "$(_rh_run)" "${FW_TMP:-/tmp/.glfw}"   # FW_TMP first: the steps below run side by side
+    # four independent checks side by side (separate files: the catalogue, AdGuardHome's feed, the toolkit's version
+    # line, the at-risk scan), joined in a fixed order
+    (   _fw_cur; _fw_catalog >/dev/null 2>&1; _fw_update_state      # Firmware Update's own state
+        case "$FW_UPD" in AVAILABLE) echo fw=update ;; UPTODATE) echo fw=current ;; NONE) echo fw=none ;; *) echo fw=unknown ;; esac
+        echo "fw_cur=$(_fw_build_plain "$FW_CUR_LABEL")"
+        [ "$FW_UPD" = AVAILABLE ] && echo "fw_new=$(_fw_build_plain "$(_fw_field "$FW_UPD_ROW" 2)")"
+        echo "fw_chan=$(printf '%s' "$FW_CUR_CHAN" | tr 'A-Z' 'a-z')"
+    ) > "$f.1" &
+    (   if [ "$(agh_presence)" = supported ]; then
+            AGH_UPD_FILE="$RH_DIR/.agh_upd"; rm -f "$AGH_UPD_FILE"; agh_update_state
+            case "$AGH_UPD" in AVAILABLE) echo agh=update ;; UPTODATE) echo agh=current ;; *) echo agh=unknown ;; esac
+            echo "agh_cur=v$(_agh_cur_ver)"; echo "agh_new=v$AGH_UPD_VER"
+        else echo agh=unsupported; fi
+    ) > "$f.2" &
+    (   cur=$(grep -m1 '^# Version:' "$SCRIPT_PATH" 2>/dev/null | awk '{ print $3 }' | tr -d '\r'); lat=$(rh_tk_latest)
+        if [ -z "$lat" ]; then echo tk=unknown; elif [ "$lat" \> "$cur" ]; then echo tk=update; else echo tk=current; fi
+        echo "tk_cur=$cur"; echo "tk_new=$lat"
+    ) > "$f.3" &
+    (   _fw_risk_scan keep                                             # Firmware Update's count: each package is one
+        echo "np=$(awk -F'|' '$1 == "Packages" { n += split($2, a, ", "); next } NF { n++ } END { print n + 0 }' "${FW_TMP:-/tmp/.glfw}/risk.keep" 2>/dev/null)"
+    ) > "$f.4" &
+    wait
+    cat "$f.1" "$f.2" "$f.3" "$f.4" > "$f" 2>/dev/null; rm -f "$f.1" "$f.2" "$f.3" "$f.4"; mv "$f" "$(_rh_file updates)"
+}
+
+# ---- one health check: the state file rh_rows reads, plus Event History ----
+rhc_primary() {   # the uplink GL's Multi-WAN prefers (lowest kmwan metric); WAN on mwan3 (4.3)
+    local c; c=$(uci -q show kmwan 2>/dev/null)
+    [ -n "$c" ] || { echo WAN; return 0; }
+    rhc_label "$(printf '%s\n' "$c" | awk -F= '{ split($1, k, "."); v = $2; gsub(/\047/, "", v)
+        if (k[3] == "interface") i[k[2]] = v; else if (k[3] == "metric") m[k[2]] = v; else if (k[3] == "addr_type") t[k[2]] = v }
+        END { for (s in i) if (t[s] == "4" && m[s] != "" && (b == "" || m[s] + 0 < b + 0)) { b = m[s]; o = i[s] } print (o == "" ? "wan" : o) }')"
+}
+_rh_age() { [ -f "$1" ] || { echo 999999; return 0; }; echo $(( ${2:-$(date +%s)} - $(date -r "$1" +%s 2>/dev/null || echo 0) )); }
+# ---- Back in Router mode: restore what GL.iNet turned off (Access Point Phase 1, 2026-11-20) ----
+# GL's switch out of Router mode (4.9+: reset_network_utils.lua turn_off_all) turns off AdGuardHome, the VPN servers and
+# clients, Tailscale, ZeroTier, Tor, the guest / IoT networks and their isolation, deletes repeater links (even an
+# active one), disables firewall rules, drops the Tailscale firewall zone and resets the local domain - and switching back
+# brings none of it back (measured on 4 fleet boxes). While in Router mode the toolkit keeps a copy of the config files
+# involved (rewritten only when one changed - flash); out of Router mode the copy is frozen; back in Router mode what the
+# copy had on and is now off is offered in one go (Router Health -> Restore Settings), through GL's own calls where GL
+# has one. A copy is never written back whole: only these items, so nothing changed since is undone.
+_nm_files() { echo "adguardhome network wireless firewall dhcp repeater gl-black_white_list route_policy tailscale zerotier tor"; }
+_nm_dir() { bk_dir netmode; }                 # snapshot/<file>; away = when it was first seen out of Router mode
+_nm_etc() { printf '%s' "${NM_ETC:-/etc/config}"; }
+nm_mode() { local m; m=$(uci -q get glconfig.general.mode 2>/dev/null); echo "${m:-router}"; }
+_nmg() { uci -q -c "$(_nm_dir)/snapshot" get "$1" 2>/dev/null; }   # the Router-mode copy
+_nmc() { uci -q -c "$(_nm_etc)" get "$1" 2>/dev/null; }            # now
+nm_tick() {   # toolkit start, every Router Health check and the Router Health page: keep the copy, note leaving
+    local d s f; d=$(_nm_dir); s="$d/snapshot"
+    if [ "$(nm_mode)" != router ]; then
+        [ -d "$s" ] && [ ! -f "$d/away" ] && date +%s > "$d/away"
+        [ -f "$d/ap_since" ] || date +%s > "$d/ap_since"   # this stay (Turn Back On's offer is per stay)
+        return 0
+    fi
+    rm -f "$d/ap_since" "$d/ap_done"
+    if [ -f "$d/away" ]; then
+        [ -n "$(nm_items)" ] && return 0      # an offer is open: the copy stays as it was
+        rm -f "$d/away"                       # nothing to restore (or done): copying resumes
+    fi
+    mkdir -p "$s"; chmod 700 "$s" 2>/dev/null    # it holds the repeater's Wi-Fi key, like /etc/config: root only
+    for f in $(_nm_files); do
+        if [ -f "$(_nm_etc)/$f" ]; then cmp -s "$(_nm_etc)/$f" "$s/$f" || cp -p "$(_nm_etc)/$f" "$s/$f"
+        else rm -f "$s/$f"; fi
+    done
+}
+# named sections of <type> (optionally only those whose <opt>=<val>) in the copy or now: <copy|now> <config> <type> [opt val]
+_nm_secs() {
+    local c; [ "$1" = copy ] && c="$(_nm_dir)/snapshot" || c="$(_nm_etc)"
+    uci -q -c "$c" show "$2" 2>/dev/null | sed -n "s/^$2\.\([A-Za-z0-9_]*\)=$3\$/\1/p" | while read -r s; do
+        [ -z "$4" ] || [ "$(uci -q -c "$c" get "$2.$s.$4")" = "$5" ] && echo "$s"
+    done
+}
+_nm_fw_off() {   # firewall sections (by name) GL turned off: on in the copy, enabled=0 now - or gone (the Tailscale zone,
+    local s       # the guest / IoT isolation rules)
+    for s in $(_nm_secs copy firewall rule; _nm_secs copy firewall redirect; _nm_secs copy firewall zone); do
+        case "$s" in wgserver|wgserver[_2]*|ovpnserver|ovpnserver[_2]*) continue ;; esac   # GL's server start/stop owns these
+        [ "$(_nmg "firewall.$s.enabled")" = 0 ] && continue
+        if [ -z "$(_nmc "firewall.$s")" ]; then echo "$s"
+        elif [ "$(_nmc "firewall.$s.enabled")" = 0 ]; then echo "$s"; fi
+    done
+}
+_nm_vpnc_off() { awk 'BEGIN{n=0} /^route_policy\.@rule\[[0-9]+\]\.enabled=.1.$/{n++} END{print n}' "$1"; }
+# the services GL's switch turned off that the Router-mode copy had on (Restore Settings, and Turn Back On on an AP)
+_nm_svc_items() {
+    [ "$(_nmg adguardhome.config.enabled)" = 1 ] && [ "$(_nmc adguardhome.config.enabled)" != 1 ] && echo "agh|AdGuardHome|ENABLED"
+    [ "$(_nmg network.wgserver.disabled)" = 0 ] && [ "$(_nmc network.wgserver.disabled)" = 1 ] && echo "wgs|WireGuard Server|ENABLED"
+    [ "$(_nmg network.ovpnserver.disabled)" = 0 ] && [ "$(_nmc network.ovpnserver.disabled)" = 1 ] && echo "ovs|OpenVPN Server|ENABLED"
+    [ "$(_nmg tailscale.settings.enabled)" = 1 ] && [ "$(_nmc tailscale.settings.enabled)" != 1 ] && echo "ts|Tailscale|ENABLED"
+    [ "$(_nmg zerotier.gl.enabled)" = 1 ] && [ "$(_nmc zerotier.gl.enabled)" != 1 ] && echo "zt|ZeroTier|ENABLED"
+    [ "$(_nmg tor.global.enable)" = 1 ] && [ "$(_nmc tor.global.enable)" != 1 ] && echo "tor|Tor|ENABLED"
+    return 0
+}
+# What GL turned off that the copy had on: "key|name|was" - only after a stay out of Router mode, back in it
+nm_items() {
+    [ -f "$(_nm_dir)/away" ] && [ "$(nm_mode)" = router ] || return 0
+    local n s ssid
+    _nm_svc_items
+    for n in guest iot; do
+        [ -n "$(_nmg "network.$n")" ] && [ "$(_nmg "network.$n.disabled")" != 1 ] && [ "$(_nmc "network.$n.disabled")" = 1 ] \
+            && echo "net:$n|$([ "$n" = guest ] && echo "Guest network" || echo "IoT network")|ENABLED"
+    done
+    for s in $(_nm_secs copy wireless wifi-iface mode sta); do
+        [ -n "$(_nmc "wireless.$s")" ] && continue
+        ssid=$(_nmg "wireless.$s.ssid")
+        echo "rep:$s|Repeater link${ssid:+ ($ssid)}|$([ "$(_nmg "wireless.$s.disabled")" = 1 ] && echo SAVED || echo ENABLED)"
+    done
+    n=$(_nm_fw_off | grep -c .); [ "$n" -gt 0 ] && echo "fw|Firewall rules ($n)|ENABLED"
+    s=$(_nmg 'dhcp.@dnsmasq[0].domain'); [ -n "$s" ] && [ "$s" != "$(_nmc 'dhcp.@dnsmasq[0].domain')" ] && echo "dom|Local domain|$s"
+    # GL's switch sets the router's DNS back to answering only its own subnets (localservice 1): VPN clients lose it
+    [ "$(_nmg 'dhcp.@dnsmasq[0].localservice')" = 0 ] && [ "$(_nmc 'dhcp.@dnsmasq[0].localservice')" != 0 ] && echo "dnsl|DNS for VPN clients|ENABLED"
+    return 0
+}
+# VPN client tunnels GL turned off: listed, not restored (GL's VPN client module has no call the toolkit can use there -
+# its own page turns them back on)
+nm_vpnc_note() {
+    [ -f "$(_nm_dir)/away" ] && [ "$(nm_mode)" = router ] || return 0
+    local was now
+    was=$(uci -q -c "$(_nm_dir)/snapshot" show route_policy 2>/dev/null > /tmp/.nm_rp.$$; _nm_vpnc_off /tmp/.nm_rp.$$)
+    now=$(uci -q -c "$(_nm_etc)" show route_policy 2>/dev/null > /tmp/.nm_rp.$$; _nm_vpnc_off /tmp/.nm_rp.$$); rm -f /tmp/.nm_rp.$$
+    [ "${was:-0}" -gt "${now:-0}" ] && echo "VPN client tunnels ($((was - now))) aren't restored here: turn them back on in\nGL.iNet's VPN Client page"
+    return 0
+}
+nm_since() { local a; a=$(cat "$(_nm_dir)/away" 2>/dev/null); [ -n "$a" ] && _rh_time "$a"; }
+nm_notice() {   # Router Health's banner (menu + page), while there's something to restore
+    local n; n=$(nm_items | grep -c .); [ "$n" -gt 0 ] || return 0
+    echo "info|Back in Router mode: $n setting$([ "$n" = 1 ] || echo s) GL.iNet turned off can be restored"
+}
+_nm_gl() { ubus call gl-session call "{\"module\":\"$1\",\"func\":\"$2\",\"params\":${3:-{\}}}" >/dev/null 2>&1 </dev/null; }   # GL's own route
+_nm_bool() { [ "$1" = 1 ] && echo true || echo false; }
+_nm_copy_sec() {   # <config> <section>: the section's block from the copy, appended to the live file (named sections only)
+    local f="$(_nm_dir)/snapshot/$1"
+    awk -v s="$2" '/^config / { p = ($3 == s || $3 == "\047" s "\047" || $3 == "\"" s "\"") } p' "$f" >> "$(_nm_etc)/$1"
+}
+_nm_svc() {   # <service> <action>: a reload after a restore (wifi = the wifi command)
+    if [ "$1" = wifi ]; then command -v wifi >/dev/null 2>&1 && wifi "$2" >/dev/null 2>&1
+    else [ -x "/etc/init.d/$1" ] && "/etc/init.d/$1" "$2" >/dev/null 2>&1; fi
+    return 0
+}
+_nm_wait() {   # <seconds> <command...> -> 0 once the command succeeds (a service takes a few seconds to come up)
+    local t=0 m="$1"; shift
+    while ! "$@"; do [ "$t" -ge "$m" ] && return 1; sleep 2; t=$((t + 2)); done
+}
+_nm_up() { [ "$(ifstatus "$1" 2>/dev/null | jsonfilter -e '@.up' 2>/dev/null)" = true ]; }
+_nm_is() { [ "$(_nmc "$1")" = "$2" ]; }
+nm_restore_one() {   # <key> -> 0 once it's verified back (not on the call's say-so)
+    local k="$1" s n w
+    case "$k" in
+        agh) _nm_gl adguardhome set_config '{"enabled":true}'; _nm_wait 20 _nm_is adguardhome.config.enabled 1 ;;
+        wgs) _nm_gl wg-server start; _nm_wait 30 _nm_up wgserver ;;
+        ovs) _nm_gl ovpn-server start; _nm_wait 30 _nm_up ovpnserver ;;
+        ts)  _nm_gl tailscale set_config "{\"enabled\":true,\"lan_enabled\":$(_nm_bool "$(_nmg tailscale.settings.lan_enabled)"),\"wan_enabled\":$(_nm_bool "$(_nmg tailscale.settings.wan_enabled)"),\"masq\":$(_nm_bool "$(_nmg tailscale.settings.masq)"),\"run_exit_node\":$(_nm_bool "$(_nmg tailscale.settings.run_exit_node)"),\"exit_node_ip\":\"$(_nmg tailscale.settings.exit_node_ip)\"}"
+             _nm_wait 20 _nm_is tailscale.settings.enabled 1 ;;
+        zt)  _nm_gl zerotier set_config '{"enabled":true}'; _nm_wait 20 _nm_is zerotier.gl.enabled 1 ;;
+        tor) _nm_gl tor set_config '{"enable":true}'; _nm_wait 20 _nm_is tor.global.enable 1 ;;
+        net:*) n=${k#net:}
+             uci -q -c "$(_nm_etc)" set "network.$n.disabled=0"
+             for w in $(_nm_secs copy wireless wifi-iface network "$n"); do
+                 [ -n "$(_nmc "wireless.$w")" ] && uci -q -c "$(_nm_etc)" set "wireless.$w.disabled=$(_nmg "wireless.$w.disabled" || echo 0)"
+             done
+             s=$(_nmg "gl-black_white_list.$n.wan_isolate"); [ -n "$s" ] && uci -q -c "$(_nm_etc)" set "gl-black_white_list.$n.wan_isolate=$s"
+             uci -q -c "$(_nm_etc)" commit network; uci -q -c "$(_nm_etc)" commit wireless; uci -q -c "$(_nm_etc)" commit gl-black_white_list
+             _nm_svc network reload; _nm_svc wifi reload
+             [ "$(_nmc "network.$n.disabled")" = 0 ] ;;
+        rep:*) s=${k#rep:}
+             _nm_copy_sec wireless "$s"
+             w=$(_nmg 'repeater.@main[0].disabled'); [ -n "$w" ] && uci -q -c "$(_nm_etc)" set "repeater.@main[0].disabled=$w" && uci -q -c "$(_nm_etc)" commit repeater
+             _nm_svc wifi reload
+             _nm_svc repeater restart
+             [ -n "$(_nmc "wireless.$s")" ] ;;
+        fw)  for s in $(_nm_fw_off); do
+                 if [ -z "$(_nmc "firewall.$s")" ]; then _nm_copy_sec firewall "$s"
+                 else w=$(_nmg "firewall.$s.enabled")
+                      if [ -n "$w" ]; then uci -q -c "$(_nm_etc)" set "firewall.$s.enabled=$w"; else uci -q -c "$(_nm_etc)" delete "firewall.$s.enabled"; fi
+                 fi
+             done
+             uci -q -c "$(_nm_etc)" commit firewall; _nm_svc firewall reload
+             [ -z "$(_nm_fw_off)" ] ;;
+        dom) uci -q -c "$(_nm_etc)" set "dhcp.@dnsmasq[0].domain=$(_nmg 'dhcp.@dnsmasq[0].domain')"; uci -q -c "$(_nm_etc)" commit dhcp
+             _nm_svc dnsmasq restart; _nm_is 'dhcp.@dnsmasq[0].domain' "$(_nmg 'dhcp.@dnsmasq[0].domain')" ;;
+        dnsl) uci -q -c "$(_nm_etc)" set "dhcp.@dnsmasq[0].localservice=0"; uci -q -c "$(_nm_etc)" commit dhcp
+             _nm_svc dnsmasq restart; _nm_is 'dhcp.@dnsmasq[0].localservice' 0 ;;
+        *) return 1 ;;
+    esac
+}
+nm_restore_all() {   # every item, in order; one that fails is named and the rest still run -> 0 when all came back
+    local k nm was bad=0 ok=0
+    nm_items > /tmp/.nm_items.$$
+    while IFS='|' read -r k nm was; do
+        [ -n "$k" ] || continue
+        if spin_run "Restoring $nm" nm_restore_one "$k"; then ok=$((ok + 1))
+        else bad=$((bad + 1)); print_error "$nm didn't come back - turn it on in GL.iNet's Admin Panel"; fi
+    done < /tmp/.nm_items.$$
+    rm -f /tmp/.nm_items.$$
+    nm_forget
+    [ "$ok" -gt 0 ] && print_success "Restored $ok setting$([ "$ok" = 1 ] || echo s)"
+    [ "$bad" = 0 ]
+}
+nm_forget() { rm -f "$(_nm_dir)/away"; nm_tick; }   # the offer goes; the copy follows Router mode again
+# the Restore Settings screen's list (menu): what GL turned off and when
+nm_list() {
+    local k nm was
+    printf " %bTurned off by GL.iNet for Access Point mode%b%s\n" "$CYAN" "$RESET" "$(s=$(nm_since); [ -n "$s" ] && printf ' (%s)' "$s")"
+    nm_items | while IFS='|' read -r k nm was; do
+        [ -n "$k" ] || continue; printf "   %-24s %bwas %s%b\n" "$nm:" "$GREY" "$was" "$RESET"
+    done
+}
+nm_restore_screen() {   # Router Health -> Restore Settings
+    local a v
+    [ -n "$(nm_items)" ] || { print_info "Nothing to restore: GL.iNet's settings are back as they were"; press_any_key; return 0; }
+    nm_list
+    v=$(nm_vpnc_note); [ -n "$v" ] && { printf "\n"; print_info "$v"; }
+    printf "\nRestore these settings? [Y/n]: "; read -r a; printf "\n"
+    case "$a" in
+        0) print_info "No change"; press_any_key; return 0 ;;
+        n|N) printf "Forget them instead? [y/N]: "; read -r a; printf "\n"
+             case "$a" in y|Y) nm_forget; print_info "No change - settings left as they are" ;; *) print_info "No change" ;; esac
+             press_any_key; return 0 ;;
+    esac
+    nm_restore_all
+    press_any_key
+}
+# ---- Access Point Support (Access Point Phases 2-3, 2026-11-21) ----
+# GL.iNet's own pages do the work (Vincent 2026-11-20: GL-native first). In Access Point mode GL hides pages that
+# still work there and turns their services off; this feature (System Tweaks) un-hides those pages and fixes only
+# what breaks on an access point:
+#   - un-hide: "ap" added to the page's show_mode in its menu file (GL's own list - its always-visible pages name
+#     "ap" the same way); GL's file is kept and put back exactly on Disable
+#   - VPN servers: source NAT for the tunnel subnets out of the LAN (LAN hosts answer via the main router, which has
+#     no route back to the tunnel - measured 2026-11-20); a firewall nat section, Access Point mode only
+#   - DNS: 4.10+ turns the access point's DNS (dnsmasq) off; kept on (its DHCP stays off until it's turned on in
+#     GL's LAN page - dnsmasq won't serve while another DHCP server answers), so AdGuard Home and GL's DNS page work
+#   - Tailscale: GL refuses outside Router mode (its rpc and gl_tailscale check the mode) and reads the LAN from a
+#     fixed address; both patched (marked "glinet_utils AP"), GL's files kept and put back on Disable
+#   - a fixed address (D3): the current address, so the access point no longer depends on the main router's DHCP -
+#     GL's LAN page then shows and edits it. GL keeps that address when it switches back to Router mode (measured:
+#     the router came back with its LAN on the main router's subnet), so the Router-mode address GL saved is kept
+#     here and put back on the way out
+# A network hook (ifup lan) follows every mode switch: the fixes apply in Access Point mode and come off outside it.
+_aps_dir() { bk_dir apsupport; }
+_aps_md() { printf '%s' "${GL_MENU_D:-/usr/share/oui/menu.d}"; }
+_aps_etc() { printf '%s' "${APS_ETC:-/etc/config}"; }
+_apsu() { uci -q -c "$(_aps_etc)" "$@" 2>/dev/null; }
+aps_enabled() { [ -f "$(_aps_dir)/enabled" ]; }
+aps_in_ap() { [ "$(nm_mode)" = ap ]; }
+_aps_mode_words() { [ "$(nm_mode)" = router ] && echo "in Router mode" || _gl_mode_label; }
+# GL's pages, in screen order: "<views, first the firmware has>|<label>" (vlan = 4.9.2+, lanip = 4.3 / 4.9.0).
+# Not Ethernet Port: on 4.10 it sets each port's role (WAN/LAN) and VLAN mode, not its speed - on an access point the
+# WAN port is the uplink, and changing its role there is untested (2026-11-21: only a no-change save was tried)
+_aps_pages() {
+    printf '%s\n' "wgserver|WireGuard Server" "ovpnserver|OpenVPN Server" "tailscaleview|Tailscale" "zerotierview|ZeroTier" \
+        "adguardhome|AdGuardHome" "dnsview|DNS" "vlan lanip|LAN" "ethernet-port netport|Ethernet Port"
+}
+_aps_view() { local v; for v in $1; do [ -f "$(_aps_md)/$v.json" ] && { echo "$v"; return 0; }; done; return 1; }
+_aps_views() { _aps_pages | while IFS='|' read -r v _l; do _aps_view "$v"; done; }
+# GL's own (English) menu name for its LAN page, else the toolkit's: GL renamed it - 4.9.2-4.10 "Subnet", 4.11 "LAN"
+_aps_label() {   # <view> <the toolkit's label>
+    local k l
+    case "$1" in vlan|lanip) ;; *) echo "$2"; return 0 ;; esac
+    k=$(jsonfilter -i "$(_aps_md)/$1.json" -e '@.title.translate' 2>/dev/null </dev/null)
+    l=$(jsonfilter -i "$(_aps_www)/i18n/gl-sdk4-ui-$1.en.json" -e "@.${k:-menu_$1}" 2>/dev/null </dev/null)
+    echo "${l:-$2}"
+}
+# the page's show_mode (or 4.3's parent_show_mode) names Access Point mode
+_aps_lists_ap() {
+    local f="$(_aps_md)/$1.json" m
+    m=$(jsonfilter -i "$f" -e '@.show_mode[*]' 2>/dev/null </dev/null)
+    [ -n "$m" ] || m=$(jsonfilter -i "$f" -e '@.parent_show_mode[*]' 2>/dev/null </dev/null)
+    [ -z "$m" ] || printf '%s\n' "$m" | grep -qx ap
+}
+# GL's LAN page (Network → LAN): 4.9.2's "vlan" page is always shown - the toolkit's overlay (glwebui_prov_aplan) hides
+# what doesn't apply on an access point and shows the real address. The older "lanip" page (4.3, 4.9.0) only with a fixed
+# address: with none (a DHCP client) it shows GL's default 192.168.8.1, and an Apply there would set it
+_aps_wants() { case "$1" in lanip) aps_fixed_on ;; *) return 0 ;; esac; }
+_aps_www() { printf '%s' "${APS_WWW:-/www}"; }
+# what the overlay reads: Access Point Support on in Access Point mode, and whether the address is fixed (only on a change)
+_aps_lanpage_on() {
+    local f t; f="$(_aps_www)/glu-ap.json"
+    t="{\"ap\":true,\"fixed\":$(aps_fixed_on && echo true || echo false),\"vlan\":$(aps_vlan_on && _aps_vlan_ok && echo true || echo false)}"
+    [ "$(cat "$f" 2>/dev/null)" = "$t" ] || printf '%s\n' "$t" > "$f" 2>/dev/null
+    [ -n "${APS_NOSVC:-}" ] && return 0
+    [ -n "$(_aps_view vlan)" ] || return 0
+    glwebui_is_on aplan && _glwebui_marker_present aplan && return 0
+    glwebui_enable aplan
+}
+_aps_lanpage_off() {
+    rm -f "$(_aps_www)/glu-ap.json"
+    [ -n "${APS_NOSVC:-}" ] && return 0
+    glwebui_is_on aplan && glwebui_disable aplan
+    return 0
+}
+_aps_unhide() {   # <view>
+    local f="$(_aps_md)/$1.json" d t
+    [ -f "$f" ] || return 0
+    _aps_lists_ap "$1" && return 0
+    d=$(_aps_dir); mkdir -p "$d/orig" "$d/patched"; t="$d/.unhide.$$"
+    awk '/"(parent_)?show_mode"[ \t]*:[ \t]*\[/ { if ($0 ~ /\[[ \t]*\]/) sub(/\[[ \t]*\]/, "[\"ap\"]"); else sub(/\[/, "[\"ap\", ") } { print }' "$f" > "$t"
+    if ! jsonfilter -i "$t" -e '@.view' >/dev/null 2>&1 </dev/null; then rm -f "$t"; return 1; fi   # never write a broken menu file
+    cp -p "$f" "$d/orig/$1.json"; cat "$t" > "$f"; rm -f "$t"; cp -p "$f" "$d/patched/$1.json"
+}
+_aps_unhidden() { local f; for f in "$(_aps_dir)"/orig/*.json; do [ -f "$f" ] && basename "$f" .json; done; return 0; }   # GL's files it holds
+_aps_rehide() {   # <view> - GL's file back, only while it is still the toolkit's version (a GL update replaced it: leave it)
+    local f="$(_aps_md)/$1.json" d; d=$(_aps_dir)
+    [ -f "$d/orig/$1.json" ] || return 0
+    [ -f "$f" ] && cmp -s "$f" "$d/patched/$1.json" && cat "$d/orig/$1.json" > "$f"
+    rm -f "$d/orig/$1.json" "$d/patched/$1.json"
+}
+# a page's row: SHOWN | HIDDEN (why) | NOT SUPPORTED -> "label|VALUE|tone|note"
+aps_page_rows() {
+    local v l w
+    _aps_pages | while IFS='|' read -r v l; do
+        w=$(_aps_view "$v") || { echo "$l|NOT SUPPORTED|grey|"; continue; }
+        l=$(_aps_label "$w" "$l")
+        if aps_enabled && _aps_lists_ap "$w"; then echo "$l|SHOWN|green|"
+        elif aps_enabled && ! _aps_wants "$w"; then echo "$l|HIDDEN|grey|fixed address required"
+        else echo "$l|HIDDEN|grey|"; fi
+    done
+}
+
+# -- VPN servers: source NAT out of the LAN for the tunnel subnets --
+_aps_cidr() { ipcalc.sh "$@" 2>/dev/null | awk -F= '$1 == "NETWORK" { n = $2 } $1 == "PREFIX" { p = $2 } END { if (n != "" && p != "") print n "/" p }'; }
+_aps_wgs_net() { local a; a=$(_apsu get wireguard_server.main_server.address_v4); [ -n "$a" ] && _aps_cidr "$a"; }
+_aps_ovs_net() { local a m; a=$(_apsu get ovpnserver.vpn.subnetv4); m=$(_apsu get ovpnserver.vpn.mask); [ -n "$a" ] && _aps_cidr "$a" "${m:-255.255.255.0}"; }
+_aps_nat_want() {   # "<section>|<subnet>|<label>" for each server this firmware has
+    local n
+    n=$(_aps_wgs_net); [ -n "$n" ] && echo "glu_ap_wgs|$n|WireGuard Server"
+    n=$(_aps_ovs_net); [ -n "$n" ] && echo "glu_ap_ovs|$n|OpenVPN Server"
+    return 0
+}
+_aps_nat_ok() { [ "$(_apsu get "firewall.$1")" = nat ] && [ "$(_apsu get "firewall.$1.src_ip")" = "$2" ]; }
+_aps_nat_all_ok() {   # every server's rule in place
+    local s n l r=0
+    _aps_nat_want > "$(_aps_dir)/.nat.$$"
+    while IFS='|' read -r s n l; do [ -n "$s" ] && ! _aps_nat_ok "$s" "$n" && r=1; done < "$(_aps_dir)/.nat.$$"
+    rm -f "$(_aps_dir)/.nat.$$"; return $r
+}
+_aps_nat_on() {   # -> 0 changed, 1 already in place
+    local s n l ch=1
+    _aps_nat_want > "$(_aps_dir)/.nat.$$"
+    while IFS='|' read -r s n l; do
+        [ -n "$s" ] || continue; _aps_nat_ok "$s" "$n" && continue
+        _apsu delete "firewall.$s"; _apsu set "firewall.$s=nat"; _apsu set "firewall.$s.name=glinet_utils AP: $l LAN access"
+        _apsu set "firewall.$s.src=lan"; _apsu set "firewall.$s.src_ip=$n"; _apsu set "firewall.$s.target=MASQUERADE"
+        _apsu set "firewall.$s.proto=all"; ch=0
+    done < "$(_aps_dir)/.nat.$$"
+    rm -f "$(_aps_dir)/.nat.$$"
+    [ "$ch" = 0 ] && _apsu commit firewall && _aps_svc firewall reload
+    return $ch
+}
+_aps_nat_off() {
+    local s ch=1
+    for s in glu_ap_wgs glu_ap_ovs; do [ -n "$(_apsu get "firewall.$s")" ] && { _apsu delete "firewall.$s"; ch=0; }; done
+    [ "$ch" = 0 ] && _apsu commit firewall && _aps_svc firewall reload
+    return 0
+}
+_aps_svc() { [ -n "${APS_NOSVC:-}" ] && return 0; [ -x "/etc/init.d/$1" ] && "/etc/init.d/$1" "$2" >/dev/null 2>&1; return 0; }
+
+# -- DNS on the access point (dnsmasq) - its DHCP server held OFF --
+# GL's firmware turns the access point's dnsmasq off; turned back on for DNS (AdGuard Home, GL's DNS page), its DHCP
+# must stay off: GL rewrites the LAN's DHCP section ON (ignore 0, force 1 - which also skips dnsmasq's check for
+# another server) when a VPN server starts - measured 2026-11-21 on the Mango 2 (4.10.1): 17 s of a second DHCP server
+# on the lab network. So two holds: ignore 1 in the config (re-set at every sync), and dnsmasq's own
+# no-dhcp-interface in its conf-dir, which wins over any range GL writes between syncs.
+_aps_dhcp_guard() { printf '%s' "${APS_DNSMASQ_D:-/tmp/dnsmasq.d}/glinet-ap.conf"; }
+_aps_dns_on() {   # -> 0 changed, 1 already in place
+    local d g t ch=1; d=$(_aps_dir); g=$(_aps_dhcp_guard)
+    # once per stay in Access Point mode: what GL had (Disable in Access Point mode puts it back)
+    [ -f "$d/dns.orig" ] || printf 'disabled=%s\nignore=%s\n' "$(_apsu get 'dhcp.@dnsmasq[0].disabled')" "$(_apsu get dhcp.lan.ignore)" > "$d/dns.orig"
+    [ "$(_apsu get dhcp.lan.ignore)" = 1 ] || { _apsu set dhcp.lan.ignore=1; ch=0; }
+    [ "$(_apsu get 'dhcp.@dnsmasq[0].disabled')" = 1 ] && { _apsu set 'dhcp.@dnsmasq[0].disabled=0'; ch=0; }
+    # Guest and IoT VLANs: their DHCP comes from the main router too
+    t=$(printf '# glinet_utils Access Point Support: DNS only on this access point - its DHCP server stays off\nno-dhcp-interface=br-lan\n'
+        aps_vlan_on && printf 'no-dhcp-interface=%s\n' br-guest br-iot)
+    if [ -d "$(dirname "$g")" ] && [ "$(cat "$g" 2>/dev/null)" != "$t" ]; then printf '%s\n' "$t" > "$g"; ch=0; fi
+    [ "$ch" = 0 ] && { _apsu commit dhcp; _aps_svc dnsmasq enable; _aps_svc dnsmasq restart; }
+    return $ch
+}
+_aps_dns_off() {   # Access Point mode: back as GL had it there; outside it, the LAN's DHCP back as Router mode had it
+    local d o g; d=$(_aps_dir); g=$(_aps_dhcp_guard)
+    rm -f "$g"
+    # GL's switch back to Router mode doesn't always reset the DHCP hold (2026-11-21: it stayed ignore 1 - the router's
+    # LAN without DHCP): the Router-mode copy's own value (Restore Settings' copy), else Router mode's default (serve)
+    if [ -f "$d/dns.orig" ] && ! aps_in_ap; then
+        o=$(_nmg dhcp.lan.ignore); if [ -n "$o" ]; then _apsu set "dhcp.lan.ignore=$o"; else _apsu delete dhcp.lan.ignore; fi
+        _apsu commit dhcp; _aps_svc dnsmasq restart
+    fi
+    if [ -f "$d/dns.orig" ] && aps_in_ap; then
+        o=$(sed -n 's/^disabled=//p' "$d/dns.orig"); if [ -n "$o" ]; then _apsu set "dhcp.@dnsmasq[0].disabled=$o"; else _apsu delete 'dhcp.@dnsmasq[0].disabled'; fi
+        o=$(sed -n 's/^ignore=//p' "$d/dns.orig"); if [ -n "$o" ]; then _apsu set "dhcp.lan.ignore=$o"; else _apsu delete dhcp.lan.ignore; fi
+        _apsu commit dhcp; _aps_svc dnsmasq restart
+    fi
+    rm -f "$d/dns.orig"
+}
+_aps_gw() { ip -4 route show default 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "via") { print $(i+1); exit } }'; }
+# the access point's DHCP server: off (held) | on (serving - shouldn't happen while held)
+aps_dhcp_state() {
+    if grep -qs '^dhcp-range=.*lan' /var/etc/dnsmasq.conf* 2>/dev/null && [ ! -f "$(_aps_dhcp_guard)" ] && _aps_dns_running; then echo on; else echo off; fi
+}
+_aps_dns_running() { pidof dnsmasq >/dev/null 2>&1; }
+
+# -- Tailscale: GL's two Router-mode checks + the LAN subnet from the live address --
+_aps_ts_rpc() { printf '%s' "${APS_TS_RPC:-/usr/lib/oui-httpd/rpc/tailscale}"; }
+_aps_ts_sh() { printf '%s' "${APS_TS_SH:-/usr/bin/gl_tailscale}"; }
+_aps_ts_has() { [ -f "$(_aps_ts_rpc)" ] && [ -f "$(_aps_ts_sh)" ]; }
+_aps_ts_patched() { grep -q 'glinet_utils AP' "$(_aps_ts_rpc)" 2>/dev/null && grep -q 'glinet_utils AP' "$(_aps_ts_sh)" 2>/dev/null; }
+# GL's code as measured (4.9-4.11): the two checks and the LAN-mask line the patch hooks onto - else left alone
+_aps_ts_known() {
+    { grep -q 'glinet_utils AP' "$(_aps_ts_rpc)" || grep -q 'if mode ~= "router" and enabled then' "$(_aps_ts_rpc)"; } 2>/dev/null &&
+    { grep -q 'glinet_utils AP' "$(_aps_ts_sh)" || { grep -q 'if \[ "$sys_mode" != "router" \]; then' "$(_aps_ts_sh)" &&
+        grep -q '^ *lanmask="$(uci -q get network.lan.netmask)"' "$(_aps_ts_sh)"; }; } 2>/dev/null
+}
+aps_ts_state() {   # none (no Tailscale) | patched | unknown (GL's code changed) | off (patchable, not patched)
+    _aps_ts_has || { echo none; return 0; }
+    _aps_ts_patched && { echo patched; return 0; }
+    _aps_ts_known && echo off || echo unknown
+}
+_aps_ts_on() {   # -> 0 changed, 1 already patched (or no Tailscale), 2 GL's code isn't what was measured: left alone
+    _aps_ts_has || return 1; _aps_ts_patched && return 1
+    local d r s t; d=$(_aps_dir); r=$(_aps_ts_rpc); s=$(_aps_ts_sh); mkdir -p "$d/orig"
+    grep -q 'if mode ~= "router" and enabled then' "$r" && grep -q 'if \[ "$sys_mode" != "router" \]; then' "$s" \
+        && grep -q '^ *lanmask="$(uci -q get network.lan.netmask)"' "$s" || return 2
+    grep -q 'glinet_utils AP' "$r" || { cp -p "$r" "$d/orig/ts.rpc"; t="$r.glu.$$"
+        sed 's/if mode ~= "router" and enabled then/if mode ~= "router" and mode ~= "ap" and enabled then -- glinet_utils AP/' "$r" > "$t" && cat "$t" > "$r"; rm -f "$t"; }
+    grep -q 'glinet_utils AP' "$s" || { cp -p "$s" "$d/orig/ts.sh"; t="$s.glu.$$"
+        awk '
+            /if \[ "\$sys_mode" != "router" \]; then/ && !m { sub(/if \[ "\$sys_mode" != "router" \]; then/, "if [ \"$sys_mode\" != \"router\" ] \\&\\& [ \"$sys_mode\" != \"ap\" ]; then # glinet_utils AP"); m = 1 }
+            { print }
+            /^ *lanmask="\$\(uci -q get network.lan.netmask\)"/ && !l { l = 1
+                print "        [ -n \"$lanip\" ] || { lanip=$(ip -4 -o addr show br-lan 2>/dev/null | awk \047{ split($4, a, \"/\"); print a[1]; exit }\047); lanmask=$(ip -4 -o addr show br-lan 2>/dev/null | awk \047{ split($4, a, \"/\"); p = a[2]; for (i = 0; i < 4; i++) { b = (p >= 8) ? 255 : (p > 0 ? 256 - 2 ^ (8 - p) : 0); p -= 8; o = o sep b; sep = \".\" } print o; exit }\047); } # glinet_utils AP: an access point has no fixed LAN address" }' "$s" > "$t" && cat "$t" > "$s"; rm -f "$t"; }
+    _aps_nginx_hup; return 0
+}
+_aps_ts_off() {
+    local d r s; d=$(_aps_dir); r=$(_aps_ts_rpc); s=$(_aps_ts_sh)
+    if [ -f "$d/orig/ts.rpc" ]; then grep -q 'glinet_utils AP' "$r" 2>/dev/null && cat "$d/orig/ts.rpc" > "$r"; rm -f "$d/orig/ts.rpc"; fi
+    if [ -f "$d/orig/ts.sh" ]; then grep -q 'glinet_utils AP' "$s" 2>/dev/null && cat "$d/orig/ts.sh" > "$s"; rm -f "$d/orig/ts.sh"; fi
+    _aps_nginx_hup
+}
+# GL's rpc modules are loaded by GL's nginx: a changed one is read after a HUP of its master
+_aps_nginx_hup() { [ -n "${APS_NOSVC:-}" ] && return 0; local p; p=$(cat /var/run/nginx.pid 2>/dev/null); [ -n "$p" ] && kill -HUP "$p" 2>/dev/null; return 0; }
+
+# -- the fixed address (D3: the current one), and GL's Router-mode address put back outside Access Point mode --
+aps_fixed_on() { [ -f "$(_aps_dir)/fixed" ]; }
+_aps_lan_cidr() { ip -4 -o addr show br-lan 2>/dev/null | awk '{ print $4; exit }'; }
+aps_fixed_set() {   # [address] -> 0 set (the address it reads back)
+    local d c ip m g dns; d=$(_aps_dir); c=$(_aps_lan_cidr); [ -n "$c" ] || return 1
+    ip=${1:-${c%/*}}; m=$(ipcalc.sh "$c" 2>/dev/null | sed -n 's/^NETMASK=//p'); g=$(_aps_gw); [ -n "$g" ] || return 1
+    dns=$(ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@["dns-server"][0]' 2>/dev/null); : "${dns:=$g}"
+    # GL's Router-mode address: saved once, before anything changes (GL drops it when the access point has a fixed one)
+    [ -s "$d/router_ip" ] || { _apsu get network.lan.ipaddr_old > "$d/router_ip"; [ -s "$d/router_ip" ] || return 1; }
+    echo "$ip" > "$d/fixed"
+    _apsu set network.lan.proto=static; _apsu set network.lan.ipaddr="$ip"; _apsu set network.lan.netmask="${m:-255.255.255.0}"
+    _apsu set network.lan.gateway="$g"; _apsu delete network.lan.dns; _apsu add_list network.lan.dns="$dns"; _apsu commit network
+    _aps_net_reload; _aps_addr_wait "$ip"
+}
+aps_fixed_clear() {   # back to an address from the main router's DHCP (GL's own Access Point setting)
+    local d r; d=$(_aps_dir); r=$(cat "$d/router_ip" 2>/dev/null)
+    aps_fixed_on || return 0
+    rm -f "$d/fixed"
+    if aps_in_ap; then
+        _apsu set network.lan.proto=dhcp; _apsu delete network.lan.ipaddr; _apsu delete network.lan.gateway; _apsu delete network.lan.dns
+        [ -n "$r" ] && _apsu set network.lan.ipaddr_old="$r"
+        _apsu commit network; rm -f "$d/router_ip"; _aps_net_reload; _aps_addr_wait
+    fi
+}
+# Router mode after a fixed Access Point address: GL kept the access point's address - put GL's Router address back
+_aps_fixed_back() {
+    local d r; d=$(_aps_dir); r=$(cat "$d/router_ip" 2>/dev/null)
+    [ -n "$r" ] && [ "$(nm_mode)" = router ] || return 0
+    if [ "$(_apsu get network.lan.ipaddr)" != "$r" ] || [ -n "$(_apsu get network.lan.gateway)" ]; then
+        _apsu set network.lan.proto=static; _apsu set network.lan.ipaddr="$r"; _apsu delete network.lan.gateway; _apsu delete network.lan.dns
+        _apsu commit network; _aps_net_reload
+    fi
+    rm -f "$d/router_ip"   # the fixed address itself stays chosen: it comes back at the next switch to Access Point mode
+}
+_aps_net_reload() { [ -n "${APS_NOSVC:-}" ] && return 0; ( /etc/init.d/network reload >/dev/null 2>&1 & ); return 0; }
+# after an address change: wait (up to ~20 s) until the access point has its new address, so the screen read next never
+# catches it between addresses (FIXED with no address, "()" in the notices - MT3000 2026-11-25)
+_aps_addr_wait() {   # [the address it should have]
+    [ -n "${APS_NOSVC:-}" ] && return 0
+    local i=0 c; sleep 2
+    while [ "$i" -lt 18 ]; do
+        c=$(_aps_lan_cidr); [ -n "$c" ] && { [ -z "$1" ] || [ "${c%/*}" = "$1" ]; } && return 0
+        sleep 1; i=$((i + 1))
+    done
+    return 0
+}
+
+# -- Guest and IoT VLANs: GL's Guest and IoT networks carried to the main router --
+# On an access point GL turns Guest and IoT into networks of their own (gateway 192.168.9.1, 192.168.10.1, with their
+# Wi-Fi off and hidden) whose traffic can only leave through the WAN - which an access point doesn't use. With this on
+# they become plain pass-throughs (no address, no DHCP here) tagged with GL's own VLAN IDs (its LAN page) on the WAN
+# port, bridged into the LAN on an access point; the main router serves them (GL.iNet in Router mode: the same VLAN IDs
+# + Ethernet Port -> Multiple VLANs on its port to this access point). GL's own Multiple VLANs covers a LAN port but not
+# the WAN port, and its Guest/IoT Apply writes the gateway back (2026-11-28, Mango 2 4.10.1 in the lab: tagged 9 and 10
+# leave both ports, the access point answers no DHCP; GL's Guest Apply put 192.168.9.1 back). 4.9.2 and later only
+# (the firmware with VLAN IDs); a WAN port inside a switch VLAN (eth0.2 - older MediaTek switches) isn't supported.
+aps_vlan_on() { [ -f "$(_aps_dir)/vlan" ]; }   # chosen
+_apsux() { uci -q -X -c "$(_aps_etc)" "$@" 2>/dev/null; }
+_aps_dev_sid() { [ -n "$1" ] && _apsux show network | sed -n "s/^network\.\([^.]*\)\.name='$1'$/\1/p" | head -n 1; }   # <device name>
+_aps_vlan_nets() { local n; for n in guest iot; do [ "$(_apsu get "network.$n")" = interface ] && [ -n "$(_apsu get "network.$n.vlan_id")" ] && echo "$n"; done; return 0; }
+_aps_uplink() {   # the WAN port when it's a port of its own bridged into the LAN (a DSA port or its own NIC)
+    local d s; d=$(_apsu get network.wan.device); [ -n "$d" ] || d=$(_apsu get network.wan.ifname)
+    case "$d" in ""|*.*|@*|br-*) return 1 ;; esac
+    s=$(_aps_dev_sid br-lan); [ -n "$s" ] || return 1
+    case " $(_apsu get "network.$s.ports") " in *" $d "*) echo "$d" ;; *) return 1 ;; esac
+}
+aps_vlan_supported() { [ -n "$(_aps_view vlan)" ] && [ -n "$(_aps_vlan_nets)" ] && _aps_uplink >/dev/null; }
+aps_vlan_ids() {   # "Guest 9, IoT 10"
+    local n o=""
+    for n in $(_aps_vlan_nets); do o="${o:+$o, }$([ "$n" = iot ] && echo IoT || echo Guest) $(_apsu get "network.$n.vlan_id")"; done
+    echo "$o"
+}
+_aps_vlan_vids() { local n o=""; for n in $(_aps_vlan_nets); do o="${o:+$o and }$(_apsu get "network.$n.vlan_id")"; done; echo "$o"; }   # "9 and 10"
+_aps_uset() { if [ -n "$2" ]; then _apsu set "$1=$2"; else _apsu delete "$1"; fi; }
+_aps_vlan_reload() { [ -n "${APS_NOSVC:-}" ] && return 0; /etc/init.d/network reload >/dev/null 2>&1; _aps_svc dnsmasq restart; return 0; }
+# A VLAN copy of a switch port (wan.9) leaving its bridge passes the bridge's "disabled" down to the port itself on
+# GL's 5.10 kernels (DSA): the switch stops passing the WAN port's traffic - the access point goes dark, its LAN port
+# with it, until a reboot - while Linux still shows the port forwarding (measured on the Mango 2, 2026-12-04). Once the
+# reload has caught up, the port is set forwarding again: in the LAN bridge through the bridge (the link stays up), on
+# its own (Router mode) by taking it down and up.
+_aps_port_stale() {   # <port> -> 0 while the bridges' VLAN copies of the port differ from the config (reload running)
+    local p="$1" live want
+    live=$(ls "${APS_SYS:-/sys/class/net}"/br-*/brif/ 2>/dev/null | grep "^$p\." | sort | tr '\n' ' ')
+    want=$(_apsux show network | sed -n "s/^network\.[^.]*\.ports=//p" | tr -d "'" | tr ' ' '\n' | grep "^$p\." | sort | tr '\n' ' ')
+    [ "$live" != "$want" ]
+}
+_aps_port_refwd() {   # <port> - set a switch port forwarding again after a VLAN copy of it left a bridge
+    local p="$1" i=0
+    [ -n "$p" ] && [ -d "${APS_SYS:-/sys/class/net}/$p" ] || return 0
+    while [ "$i" -lt 15 ] && _aps_port_stale "$p"; do sleep 1; i=$((i+1)); done
+    [ -d "${APS_SYS:-/sys/class/net}/$p/brport" ] && ip link set dev "$p" type bridge_slave state 3 2>/dev/null && return 0
+    ip link set dev "$p" down 2>/dev/null; ip link set dev "$p" up 2>/dev/null   # on its own, or busybox ip
+    return 0
+}
+_aps_vlan_apply() {   # -> 0 changed, 1 already in place, 2 not supported here
+    local d up n v s o w ch=1 gone=""
+    d=$(_aps_dir); up=$(_aps_uplink) || return 2; [ -n "$(_aps_view vlan)" ] || return 2
+    for n in $(_aps_vlan_nets); do
+        v=$(_apsu get "network.$n.vlan_id"); s=$(_aps_dev_sid "$(_apsu get "network.$n.device")"); [ -n "$s" ] || continue
+        # what GL had, once per stay in Access Point mode (Disable and Router mode put it back), its Wi-Fi with it
+        if ! grep -q "^n|$n|" "$d/vlan.orig" 2>/dev/null; then
+            printf 'n|%s|%s|%s|%s|%s|%s|%s\n' "$n" "$(_apsu get "network.$n.proto")" "$(_apsu get "network.$n.ipaddr")" \
+                "$(_apsu get "network.$n.netmask")" "$(_apsu get "network.$n.ip6assign")" "$(_apsu get "network.$n.disabled")" \
+                "$(_apsu get "dhcp.$n.ignore")" >> "$d/vlan.orig"
+            _apsux show wireless | sed -n "s/^wireless\.\([^.]*\)\.network='$n'$/\1/p" | while read -r w; do
+                printf 'w|%s|%s\n' "$w" "$(_apsu get "wireless.$w.disabled")"; done >> "$d/vlan.orig"
+        fi
+        [ "$(_apsu get "network.$n.proto")" = none ] || { _apsu set "network.$n.proto=none"; ch=0; }
+        for o in ipaddr netmask ip6assign; do [ -n "$(_apsu get "network.$n.$o")" ] && { _apsu delete "network.$n.$o"; ch=0; }; done
+        [ "$(_apsu get "network.$n.disabled")" = 1 ] && { _apsu set "network.$n.disabled=0"; ch=0; }
+        [ "$(_apsu get "dhcp.$n")" = dhcp ] && [ "$(_apsu get "dhcp.$n.ignore")" != 1 ] && { _apsu set "dhcp.$n.ignore=1"; ch=0; }
+        # the tagged port in the network's bridge; a VLAN ID changed in GL's LAN page: the old one out
+        for o in $(_apsu get "network.$s.ports"); do
+            case "$o" in "$up".*) [ "$o" = "$up.$v" ] || { _apsu del_list "network.$s.ports=$o"; ch=0; gone=1; } ;; esac
+        done
+        if [ -z "$(_aps_dev_sid "$up.$v")" ]; then
+            o=$(_apsu add network device); _apsu set "network.$o.name=$up.$v"; _apsu set "network.$o.ifname=$up"
+            grep -qx "$up.$v" "$d/vlan.devs" 2>/dev/null || echo "$up.$v" >> "$d/vlan.devs"; ch=0
+        fi
+        case " $(_apsu get "network.$s.ports") " in *" $up.$v "*) ;; *) _apsu add_list "network.$s.ports=$up.$v"; ch=0 ;; esac
+    done
+    [ "$ch" = 0 ] && { _apsu commit network; _apsu commit dhcp; _aps_vlan_reload; }
+    [ -n "$gone" ] && [ -z "${APS_NOSVC:-}" ] && _aps_port_refwd "$up"
+    return $ch
+}
+_aps_vlan_undo() {   # Guest and IoT back as GL had them -> 0 changed, 1 nothing to undo
+    local d t n p a m six dis ig s o ports
+    d=$(_aps_dir); [ -f "$d/vlan.orig" ] || return 1
+    ports=$(sed 's/\.[^.]*$//' "$d/vlan.devs" 2>/dev/null | sort -u)   # wan.9 -> wan (Router mode: no uplink to ask)
+    while IFS='|' read -r t n p a m six dis ig; do
+        case "$t" in
+            n) s=$(_aps_dev_sid "$(_apsu get "network.$n.device")")
+               [ -n "$s" ] && for o in $(cat "$d/vlan.devs" 2>/dev/null); do _apsu del_list "network.$s.ports=$o"; done
+               _aps_uset "network.$n.proto" "$p"; _aps_uset "network.$n.ipaddr" "$a"; _aps_uset "network.$n.netmask" "$m"
+               _aps_uset "network.$n.ip6assign" "$six"; _aps_uset "network.$n.disabled" "$dis"
+               [ "$(_apsu get "dhcp.$n")" = dhcp ] && _aps_uset "dhcp.$n.ignore" "$ig" ;;
+            w) [ -n "$(_apsu get "wireless.$n")" ] && _aps_uset "wireless.$n.disabled" "$p" ;;
+        esac
+    done < "$d/vlan.orig"
+    for o in $(cat "$d/vlan.devs" 2>/dev/null); do s=$(_aps_dev_sid "$o"); [ -n "$s" ] && _apsu delete "network.$s"; done
+    rm -f "$d/vlan.orig" "$d/vlan.devs"
+    _apsu commit network; _apsu commit dhcp; _apsu commit wireless
+    [ -n "${APS_NOSVC:-}" ] || { _aps_vlan_reload; wifi reload >/dev/null 2>&1; for p in $ports; do _aps_port_refwd "$p"; done; }
+    return 0
+}
+_aps_vlan_ok() {   # chosen and in place
+    local up n v s; up=$(_aps_uplink) || return 1
+    for n in $(_aps_vlan_nets); do
+        v=$(_apsu get "network.$n.vlan_id"); s=$(_aps_dev_sid "$(_apsu get "network.$n.device")")
+        [ "$(_apsu get "network.$n.proto")" = none ] || return 1
+        case " $(_apsu get "network.$s.ports") " in *" $up.$v "*) ;; *) return 1 ;; esac
+    done
+    return 0
+}
+aps_vlan_enable() { aps_enabled && aps_in_ap && aps_vlan_supported || return 1; _aps_lock 30 || return 1; : > "$(_aps_dir)/vlan"; _aps_sync_now; _aps_unlock; _aps_vlan_ok; }
+aps_vlan_disable() { _aps_lock 30 || return 1; rm -f "$(_aps_dir)/vlan"; _aps_sync_now; _aps_unlock; return 0; }
+
+# -- the whole feature, in step with the network mode --
+# Access Point mode + enabled: every page shown and every fix in place. Elsewhere the fixes come off (the pages stay
+# un-hidden - GL's lists for Router mode don't change - until Disable).
+# one change to GL's files at a time: a scheduled health check's sync once ran in the middle of a Disable and un-hid four
+# pages again between Disable putting GL's file back and dropping its own copies - left un-hidden with nothing to put
+# back (MT3000, 2026-11-24). <seconds to wait> (0 = only if free); a holder that died leaves the lock to the next one
+_aps_lock_dir() { printf '%s' "${TMPDIR:-/tmp}/.glu_aps.lock"; }
+_aps_lock() {
+    local l n="${1:-0}" p; l=$(_aps_lock_dir)
+    while ! mkdir "$l" 2>/dev/null; do
+        p=$(cat "$l/pid" 2>/dev/null)
+        if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then rm -rf "$l"; continue; fi
+        [ "$n" -gt 0 ] || return 1
+        n=$((n - 1)); sleep 1
+    done
+    echo $$ > "$l/pid"
+}
+_aps_unlock() { rm -rf "$(_aps_lock_dir)"; }
+# <seconds to wait for a change in progress>: a user's own change waits; a background sync just skips (the change
+# in progress leaves things in step)
+aps_sync() {
+    _aps_lock "${1:-0}" || return 0
+    _aps_sync_now; _aps_unlock
+    return 0
+}
+_aps_sync_now() {
+    local v vs
+    _nm_hook_sync
+    if aps_in_ap && aps_enabled; then
+        for v in $(_aps_views); do if _aps_wants "$v"; then _aps_unhide "$v"; else _aps_rehide "$v"; fi; done
+        vs=$(_aps_views)
+        for v in $(_aps_unhidden); do case "
+$vs
+" in *"
+$v
+"*) ;; *) _aps_rehide "$v" ;; esac; done   # no longer on the list
+        _aps_nat_on; _aps_dns_on; _aps_ts_on
+        if aps_vlan_on; then _aps_vlan_apply; else _aps_vlan_undo; fi
+        _aps_lanpage_on
+        # the chosen fixed address comes back at each switch to Access Point mode (only on the subnet it belongs to);
+        # changed in GL's LAN page, the new one is the one kept
+        if aps_fixed_on && [ "$(_apsu get network.lan.proto)" = static ] && [ -n "$(_apsu get network.lan.ipaddr)" ]; then
+            _apsu get network.lan.ipaddr > "$(_aps_dir)/fixed"
+        elif aps_fixed_on && [ "$(_apsu get network.lan.proto)" = dhcp ]; then
+            v=$(cat "$(_aps_dir)/fixed"); [ -n "$(_aps_lan_cidr)" ] && [ "${v%.*}" = "$(_aps_lan_cidr | sed 's/\.[0-9]*\/.*//')" ] && aps_fixed_set "$v"
+        fi
+    else
+        _aps_nat_off; _aps_dns_off; _aps_vlan_undo; _aps_lanpage_off
+    fi
+    _aps_fixed_back
+    return 0
+}
+# everything in place (Access Point mode, enabled) -> 0; a piece missing = SERVICE DOWN (Reinstall puts it back)
+aps_intact() {
+    aps_in_ap || return 0
+    local v s n l
+    for v in $(_aps_views); do _aps_wants "$v" && ! _aps_lists_ap "$v" && return 1; done
+    _aps_nat_all_ok || return 1
+    [ "$(_apsu get 'dhcp.@dnsmasq[0].disabled')" = 1 ] && return 1
+    [ -d "$(dirname "$(_aps_dhcp_guard)")" ] && [ ! -f "$(_aps_dhcp_guard)" ] && return 1
+    [ "$(aps_ts_state)" = off ] && return 1
+    aps_vlan_on && aps_vlan_supported && ! _aps_vlan_ok && return 1
+    return 0
+}
+aps_enable() {   # -> 0 enabled; the pages, fixes and the fixed address in place
+    aps_in_ap || return 1
+    _aps_lock 30 || return 1
+    touch "$(_aps_dir)/enabled"
+    aps_fixed_on || [ "$(_apsu get network.lan.proto)" != dhcp ] || aps_fixed_set
+    _aps_sync_now; _aps_unlock; aps_intact
+}
+aps_disable() {   # everything back as GL had it: pages, fixes, the address from the main router
+    local v
+    _aps_lock 30 || return 1
+    rm -f "$(_aps_dir)/enabled"
+    for v in $(_aps_unhidden); do _aps_rehide "$v"; done
+    rm -f "$(_aps_dir)/vlan"
+    _aps_nat_off; _aps_dns_off; _aps_ts_off; _aps_vlan_undo; aps_fixed_clear; _aps_lanpage_off
+    _aps_unlock
+    glpersist_is_on aps && glpersist_disable aps
+    return 0
+}
+
+# -- the network hook: every mode switch brings the LAN up (ifup lan) - the toolkit follows it, headless --
+_nm_hook_path() { printf '%s' "${NM_HOOK:-/etc/hotplug.d/iface/61-glinet-netmode}"; }
+_nm_hook_body() {
+    cat <<'HKEOF'
+#!/bin/sh
+# glinet_utils: follow GL.iNet's network mode switches (Router <-> Access Point) - written by the toolkit
+[ "$ACTION" = ifup ] && [ "$INTERFACE" = lan ] || exit 0
+[ -x /usr/sbin/glinet_utils ] || exit 0
+( __GL_HEADLESS=1 /usr/sbin/glinet_utils --netmode-sync >/dev/null 2>&1 </dev/null & )
+HKEOF
+}
+_nm_hook_sync() {   # written when missing or out of date (flash: only on a change)
+    local h t; h=$(_nm_hook_path); t="$h.new.$$"
+    [ -d "$(dirname "$h")" ] || return 0
+    _nm_hook_body > "$t" 2>/dev/null || { rm -f "$t"; return 0; }
+    if cmp -s "$t" "$h"; then rm -f "$t"; else mv -f "$t" "$h"; chmod 755 "$h"; fi
+    return 0
+}
+# --netmode-sync (the hook): one run at a time; the Router-mode copy and the feature follow the new mode
+nm_mode_sync() {
+    local l="${TMPDIR:-/tmp}/.glu_netmode.lock"
+    mkdir "$l" 2>/dev/null || return 0
+    sleep "${NM_SYNC_WAIT:-3}"     # GL finishes its own switch first (its last steps run after the LAN comes up)
+    nm_tick; aps_sync 30
+    rmdir "$l" 2>/dev/null; return 0
+}
+
+# -- Turn Back On: what GL's switch to Access Point mode turned off that works on an access point --
+nm_ap_items() {
+    local d a; d=$(_nm_dir); a=$(cat "$d/ap_since" 2>/dev/null)
+    aps_in_ap && [ -n "$a" ] && aps_enabled || return 0
+    [ "$(cat "$d/ap_done" 2>/dev/null)" = "$a" ] && return 0
+    _nm_svc_items | grep -E '^(agh|wgs|ovs|ts|zt)\|'
+    return 0
+}
+nm_ap_done() { cat "$(_nm_dir)/ap_since" > "$(_nm_dir)/ap_done" 2>/dev/null; }   # this stay's offer is answered
+nm_ap_since() { local a; a=$(cat "$(_nm_dir)/ap_since" 2>/dev/null); [ -n "$a" ] && _rh_time "$a"; }
+aps_turn_back_on() {   # every item; one that fails is named, the rest still run -> 0 when all came back
+    local k nm was bad=0 ok=0
+    nm_ap_items > /tmp/.aps_items.$$
+    while IFS='|' read -r k nm was; do
+        [ -n "$k" ] || continue
+        if spin_run "Turning $nm back on" nm_restore_one "$k"; then ok=$((ok + 1))
+        else bad=$((bad + 1)); print_error "$nm didn't come back - turn it on in GL.iNet's Admin Panel"; fi
+    done < /tmp/.aps_items.$$
+    rm -f /tmp/.aps_items.$$
+    nm_ap_done
+    [ "$ok" -gt 0 ] && print_success "Turned $ok setting$([ "$ok" = 1 ] || echo s) back on"
+    [ "$bad" = 0 ]
+}
+rh_check() {   # a subshell: the loaded config / previous state never leak
+  (
+    now=${RH_NOW:-$(date +%s)}; r=$(_rh_run); mkdir -p "$RH_DIR" "$r"
+    _rh_load config C; _rh_load state P
+    # an updated toolkit brings its own tick: replace the installed one when it differs (flash: only on a change)
+    if [ -f "$RH_DIR/tick.sh" ]; then _rh_tick_write "$r/tick.new"; cmp -s "$r/tick.new" "$RH_DIR/tick.sh" || _rh_put "$RH_DIR/tick.sh" < "$r/tick.new"; rm -f "$r/tick.new"; fi
+    # a change the flash couldn't take at an earlier check: write it now if it can
+    if [ -f "$r/events.unsaved" ] && _rh_put "$RH_DIR/events" < "$r/events.unsaved"; then rm -f "$r/events.unsaved"; fi
+    rhc_boot "$now"
+    bc=$(rh_boot_counts); unexp=${bc%%|*}; bc=${bc#*|}; usince=${bc%%|*}; bat=${bc#*|}
+    # the independent readings run side by side (they share no files): services | uplinks + route + ping | hourly
+    t="$(_rh_run)/.check.$$"; mkdir -p "$t"
+    ( rhc_services > "$t/svc" ) &
+    ( rhc_uplinks > "$t/up"; v=$(rhc_via); [ -n "$v" ] && rhc_ping_ms > "$t/ms"
+      [ "$v" = "$(_rhc_lan_via)" ] && [ ! -s "$t/ms" ] && v=""      # an AP / node: UP only when the internet answers
+      printf '%s' "$v" > "$t/via" ) &
+    [ "$(_rh_age "$(_rh_file updates)" "$now")" -ge 3600 ] && ( rh_updates ) &
+    mem=$(rhc_mem); swp=$(rhc_swap); swt=$(rhc_swaptotal); mtot=$(rhc_memtotal); sto=$(rhc_storage); stot=$(rhc_storage_size); dsk=$(rhc_disks); tmp=$(rhc_temp)
+    wait
+    svc=$(cat "$t/svc" 2>/dev/null); up=$(cat "$t/up" 2>/dev/null); via=$(cat "$t/via" 2>/dev/null); ms=$(cat "$t/ms" 2>/dev/null); rm -rf "$t"
+    if [ -n "$via" ]; then net=up; since=""
+    else net=down; since=$RHP_net_since; { [ "$RHP_net" = down ] && [ -n "$since" ]; } || since=$now; fi
+    # predictions from the per-minute readings: when (seconds) each would reach its Critical floor, within the warning time
+    hz=$(( ${RHC_warn_min:-120} * 60 )); set -- $(rh_mem_floors "$mtot"); aw=$1; ac=$2; hw=$3; hc=$4
+    mpred=$(rh_series avail | rh_predict "$ac" "$hz" "$now")                 # the sooner of the two trends
+    if [ "${swt:-0}" -gt 0 ]; then p=$(rh_series mem | rh_predict "$hc" "$hz" "$now")
+        [ -n "$p" ] && { [ -z "$mpred" ] || [ "$p" -lt "$mpred" ]; } && mpred=$p; fi
+    ml=$(_rh_mem_level "${mem:-0}" "${swp:-0}" "${swt:-0}" "$aw" "$ac" "$hw" "$hc")
+    dl=$(printf '%s\n' "$dsk" | while read -r m f z; do [ -n "$m" ] || continue
+        set -- $(rh_disk_floors "$m" "$z"); printf '%s|%s|%s|%s|%s|%s\n' "$m" "$f" "$z" "$(rh_series "$m" | rh_predict "$2" "$hz" "$now")" "$1" "$2"; done)
+    {   printf 'swap_kb=%s\nswap_total_kb=%s\nmem_total_kb=%s\nmem_pred=%s\n' "$swp" "$swt" "$mtot" "$mpred"
+        printf '%s\n' "$dl" | awk -F'|' 'NF { print "disk=" $1 "|" $2 "|" $3 "|" $4 }'
+        printf 'at=%s\nmem_kb=%s\nsto_kb=%s\nsto_total_kb=%s\ntemp_mc=%s\nsvc_run=%s\nsvc_down=%s\n' "$now" "$mem" "$sto" "$stot" "$tmp" "${svc%%|*}" "${svc#*|}"
+        printf 'boot_at=%s\nunexp=%s\nunexp_since=%s\nnet=%s\nnet_via=%s\nnet_ms=%s\nnet_since=%s\n' "$bat" "$unexp" "$usince" "$net" "$via" "$ms" "$since"
+        printf '%s\n' "$up" | sed -n 's/^./up=&/p'
+        if [ -n "$RHP_last_sent" ]; then printf 'last_sent=%s\n' "$RHP_last_sent"; fi
+    } > "$(_rh_file state).$$"; mv "$(_rh_file state).$$" "$(_rh_file state)"
+    _rh_open() { awk -F'|' -v k="$1" '$2 == k && $4 == "" { f = 1 } END { exit !f }' "$(_rh_ev)" 2>/dev/null; }
+    # the conditions true now ("key|event|rank": rank 2 = critical, 1 = low; "-|0" only keeps an open episode open - a
+    # problem clears only when it's genuinely fixed: 25% past Warn and no longer predicted)
+    {   [ "$net" = down ] && echo "internet|Internet down"
+        # a failover is an event the checks SEE: the internet moving off the preferred uplink. It stays open (through an
+        # outage too) until the internet is back on that uplink; a router on a backup uplink from the start never logs one
+        pri=$(rhc_primary)
+        if [ "$via" = "$(_rhc_lan_via)" ] || [ "$RHP_net_via" = "$(_rhc_lan_via)" ]; then :   # an AP / node: no uplinks to fail over between
+        elif [ -n "$via" ] && [ "$via" != "$pri" ] && [ "$RHP_net_via" = "$pri" ]; then echo "failover|WAN failover to $via"
+        elif [ "$via" != "$pri" ] && { grep -q '^failover|' "$(_rh_run)/pending" 2>/dev/null ||
+             awk -F'|' '$2 == "failover" && $4 == "" { f = 1 } END { exit !f }' "$(_rh_ev)" 2>/dev/null; }; then echo "failover|-"; fi
+        printf '%s\n' "${svc#*|}" | tr ',' '\n' | sed -n 's/^\(.\{1,\}\)$/svc:\1|\1 down/p'
+        mn=$(_rh_mem_note "${mem:-0}" "${swp:-0}" "${swt:-0}" "$aw" "$ac" "$hw" "$hc")
+        if [ "$ml" = crit ]; then echo "memory|Memory critical ($mn)|2"
+        elif [ -n "$mpred" ]; then if [ "$mpred" = 0 ]; then echo "memory|Memory low (out now)|1"; else echo "memory|Memory low (out in $(_rh_dur "$mpred"))|1"; fi
+        elif [ "$ml" = warn ]; then echo "memory|Memory low ($mn)|1|slow"   # a plain dip: bursts look like this
+        elif _rh_open memory && [ "$(_rh_mem_level "${mem:-0}" "${swp:-0}" "${swt:-0}" $((aw * 5 / 4)) "$ac" $((hw * 5 / 4)) "$hc")" != ok ]; then
+            echo "memory|-|0"; fi                                              # not yet 25% past Warn: still open
+        printf '%s\n' "$dl" | while IFS='|' read -r m f z p w c; do [ -n "$m" ] || continue
+            if [ "$m" = /overlay ]; then k=storage; else k="disk:$(_rh_disk_id "$m")"; fi
+            n=$(_rh_disk_name "$m"); n=${n:+$n, }
+            if [ "$f" -lt "$c" ]; then echo "$k|Storage critical (${n}$(_rh_kb "$f") free)|2"
+            elif [ -n "$p" ]; then if [ "$p" = 0 ]; then echo "$k|Storage low (${n}full now)|1"; else echo "$k|Storage low (${n}full in $(_rh_dur "$p"))|1"; fi
+            elif [ "$f" -lt "$w" ]; then echo "$k|Storage low (${n}$(_rh_kb "$f") free)|1"
+            elif _rh_open "$k" && [ "$f" -lt $((w * 5 / 4)) ]; then echo "$k|-|0"; fi
+        done
+        [ -n "$tmp" ] && [ "$(rhc_level $(( (tmp + 500) / 1000 )) "${RHC_th_tmp_w:-85}" "${RHC_th_tmp_c:-95}" high)" != ok ] && echo "temp|Temperature high ($(( (tmp + 500) / 1000 ))°C)|1"
+    } > "$r/active"
+    # a NEW problem counts only after 3 readings 60 s apart (settled 11-02). Memory merely under Warn ("slow": what a
+    # burst looks like) waits 5 minutes between readings; memory falling steadily (a prediction = 20+ minutes of decline)
+    # or under Critical does not (Vincent 2026-11-11: on the Beryl a slow leak's 5-minute wait logged it AT the failure).
+    # It waits in RAM ($r/pending: "key|first seen|readings|last reading|event"), and $r/confirm tells tick.sh to look
+    # again sooner. A problem already logged stays open; one that clears before its 3rd reading is never logged.
+    rm -f "$r/confirm"
+    awk -F'|' -v now="$now" -v E="$(_rh_ev)" -v P="$r/pending" -v NP="$r/pending.new" -v C="$r/confirmed" -v CF="$r/confirm" '
+        BEGIN { while ((getline l < E) > 0) { split(l, f, "|"); if (f[4] == "") open[f[2]] = 1 }
+                while ((getline l < P) > 0) { split(l, f, "|"); fs[f[1]] = f[2]; n[f[1]] = f[3]; ls[f[1]] = f[4]; pt[f[1]] = f[5] }
+                printf "" > NP; printf "" > C }
+        { k = $1; t = $2; rk = ($3 == "" ? 1 : $3)
+          if (k in open) { print k "|" t "|" now "|" rk > C; next }
+          if (rk == 0) next                                                    # only keeps an open episode open
+          gap = ($4 == "slow" ? 300 : 60)
+          if (k in fs) { c = n[k]; l = ls[k]; if (now - l >= gap) { c++; l = now }; s0 = fs[k]; if (k == "failover") t = pt[k] }
+          else { c = 1; l = now; s0 = now }
+          if (c >= 3) print k "|" t "|" s0 "|" rk > C; else { print k "|" s0 "|" c "|" l "|" t > NP; if (!cf || gap < cf) cf = gap } }
+        END { if (cf) print cf > CF }' "$r/active"
+    mv "$r/pending.new" "$r/pending"
+    _rh_load updates U
+    {   rh_evidence "$now"
+        [ "$RHC_BOOT_KIND" = unexpected ] && echo "$bat|reboot:$bat|Unexpected reboot"
+        [ "$RHU_fw" = update ] && echo "$now|fw:$RHU_fw_new|Firmware update ($RHU_fw_new)"
+        [ "$RHU_agh" = update ] && echo "$now|agh:$RHU_agh_new|AdGuardHome update ($RHU_agh_new)"
+        [ "$RHU_tk" = update ] && echo "$now|tk:$RHU_tk_new|Toolkit update ($RHU_tk_new)"
+        rh_persist_lost "$bat"
+        # back in Router mode with settings GL turned off: one event per stay away (its start is the key)
+        nm_tick; aps_sync >/dev/null 2>&1; _nma=$(cat "$(_nm_dir)/away" 2>/dev/null); _nmn=$(nm_items | grep -c .)
+        [ -n "$_nma" ] && [ "$_nmn" -gt 0 ] && echo "$now|nmode:$_nma|Back in Router mode ($_nmn setting$([ "$_nmn" = 1 ] || echo s) to restore)"
+    } > "$r/once"
+    res="NOT SENT"; [ "$RHC_notify" = 1 ] && res=""
+    # events: "start|key|event|end|result" - open the new conditions, close the ended ones, add each one-off once
+    [ -f "$(_rh_ev)" ] || touch "$RH_DIR/events" 2>/dev/null
+    # events: "start|key|event|end|result|rank" - open the new conditions, escalate an open one to the worst level reached
+    # (one row per episode), close the ended ones, add each one-off once
+    awk -F'|' -v now="$now" -v res="$res" -v A="$r/confirmed" -v O="$r/once" '
+        BEGIN { while ((getline l < A) > 0) { split(l, f, "|"); act[f[1]] = f[2]; ast[f[1]] = f[3]; ark[f[1]] = f[4] }
+                while ((getline l < O) > 0) { n++; ok[n] = l } }
+        { seen[$2] = 1; rk = ($6 == "" ? 1 : $6)
+          if ($4 == "" && $2 !~ /^(reboot|fw|plost|agh|tk|oom|nospace|nmode):/) {
+              # worse (Low -> Critical): the row shows it, and it is due to go out once more (decision 5b, Vincent
+              # 2026-11-11) - unless it has not gone out yet (HELD: it will, with the new wording)
+              if ($2 in act) { open[$2] = 1; if (ark[$2] + 0 > rk + 0 && act[$2] != "-") { $3 = act[$2]; rk = ark[$2]; if ($5 != "HELD") $5 = res } }
+              else $4 = now }
+          print $1 "|" $2 "|" $3 "|" $4 "|" $5 "|" rk "|" $7 }
+        END { for (k in act) if (!(k in open) && act[k] != "-") print ast[k] "|" k "|" act[k] "||" res "|" ark[k]
+              for (i = 1; i <= n; i++) { split(ok[i], f, "|"); if (!(f[2] in seen)) print f[1] "|" f[2] "|" f[3] "||" res "|1" } }
+    ' OFS='|' "$(_rh_ev)" | tail -n 200 > "$r/events.new"
+    _rh_ev_save "$r/events.new"; rm -f "$r/events.new"                     # flash: only on a change, never cut short
+    # what the per-minute tick watches until the next check (written after this check's logging, so it's never a check
+    # behind): "<key> <warn kB> <critical kB>" for a metric not in an episode; "esc <key> <critical kB>" for one logged at
+    # Low - a reading under Critical runs the check the next minute to escalate the row (retest 2026-11-11: the Beryl and
+    # Beryl 7 failed ~3 minutes after Critical, before the next scheduled check); nothing once it's Critical
+    _rh_rank() { awk -F'|' -v k="$1" '$2 == k && $4 == "" { r = ($6 == "" ? 1 : $6) } END { print r }' "$(_rh_ev)" 2>/dev/null; }
+    {   echo "horizon $hz"
+        rk=$(_rh_rank memory)
+        if [ -z "$rk" ]; then echo "avail $aw $ac"; [ "${swt:-0}" -gt 0 ] && echo "mem $hw $hc"
+        elif [ "$rk" -lt 2 ]; then echo "esc avail $ac"; [ "${swt:-0}" -gt 0 ] && echo "esc mem $hc"; fi
+        printf '%s\n' "$dl" | while IFS='|' read -r m f z p w c; do [ -n "$m" ] || continue
+            if [ "$m" = /overlay ]; then k=storage; else k="disk:$(_rh_disk_id "$m")"; fi; rk=$(_rh_rank "$k")
+            if [ -z "$rk" ]; then echo "$m $w $c"; elif [ "$rk" -lt 2 ]; then echo "esc $m $c"; fi; done
+    } > "$r/floors"
+    rm -f "$r/active" "$r/confirmed" "$r/once"
+    rh_notify_run                                                           # phase 2: send what's due
+    rh_rows | rh_home_save                                                  # the main menu's notice
+  )
+}
+# ---- scheduled checks: cron -> tick.sh (every minute; exits at once unless a check is due) -> glinet_utils --health-check ----
+_rh_init() { printf '%s' "${RH_INIT:-/etc/init.d/glinet_health}"; }
+_rh_crontab() { printf '%s' "${RH_CRONTAB:-/etc/crontabs/root}"; }
+rh_config_get() { sed -n "s/^$1=//p" "$RH_DIR/config" 2>/dev/null | tail -n 1; }
+rh_config_set() {   # <key> <value>
+    mkdir -p "$RH_DIR"
+    { grep -v "^$1=" "$RH_DIR/config" 2>/dev/null; printf '%s=%s\n' "$1" "$2"; } | ( umask 077; _rh_put "$RH_DIR/config" ) || return 1
+    chmod 600 "$RH_DIR/config" 2>/dev/null                                 # it holds the push service's keys: root only
+}
+rh_config_del() { [ -f "$RH_DIR/config" ] || return 0; grep -v "^$1=" "$RH_DIR/config" | ( umask 077; _rh_put "$RH_DIR/config" ); }
+rh_warn_min() { local v; v=$(rh_config_get warn_min); echo "${v:-120}"; }            # (not "| sed s/^$/120/": no line in, no line out)
+rh_service_or_default() { local v; v=$(rh_config_get service); echo "${v:-pushover}"; }
+rh_checks_on() { [ "$(rh_config_get checks)" = 1 ]; }
+rh_beat_on() { [ -n "$(rh_config_get beat_url)" ]; }
+_rh_tick_write() {   # [file] (default: the live tick.sh)
+    mkdir -p "$RH_DIR"
+    cat > "${1:-$RH_DIR/tick.sh}" << 'TICKEOF'
+#!/bin/sh
+# Router Health (glinet_utils): cron runs this every minute. It starts a health check only when one is due, never two
+# at once, at low priority - the check itself is the installed toolkit, headless.
+D="${RH_DIR:-/etc/glinet_utils/health}"; R="${RH_RUN:-/tmp/glinet_health}"; T="${RH_TOOLKIT:-/usr/sbin/glinet_utils}"
+# two scheduled checks, each with its own switch (Option B, 2026-11-12): health checks, and the Heartbeat
+grep -qE '^(checks=1|beat_url=.)' "$D/config" 2>/dev/null || exit 0
+mkdir -p "$R"; now=$(date +%s)
+# the Heartbeat: check in with the outside service on its own timer (it alerts when the check-ins stop). The answer is
+# noted in RAM - "<last try> <ok|fail> <last ok>" - for the Heartbeat row, so showing it costs no network request.
+b=$(sed -n 's/^beat_url=//p' "$D/config" | tail -n 1)
+if [ -n "$b" ]; then
+    be=$(sed -n 's/^beat_every=//p' "$D/config" | tail -n 1); case "$be" in ''|*[!0-9]*) be=5 ;; esac
+    set -- $(cat "$R/beat" 2>/dev/null); lb=${1:-0}; lo=${3:-0}; case "$lb$lo" in *[!0-9]*) lb=0; lo=0 ;; esac
+    if [ $((now - lb)) -ge $((be * 60 - 30)) ]; then
+        bs=$(sed -n 's/^beat_svc=//p' "$D/config" | tail -n 1)
+        h=$(sed -n 's/^[a-z]*|//p' "$R/home" 2>/dev/null); [ -n "$h" ] || h=OK      # Router Health's state: "1 critical, 2 warnings"
+        grep -q '^checks=1' "$D/config" 2>/dev/null || h="health checks off"           # nothing checked: never a stale state
+        u=$b; p=""
+        case "$bs" in
+            hc)   p=$h ;;                                                       # shows in the check's log
+            kuma) u="$b?status=up&msg=$(printf '%s' "$h" | sed 's/ /%20/g; s/,/%2C/g')&ping=$(sed -n 's/^net_ms=//p' "$R/state" 2>/dev/null | tail -n 1)" ;;
+        esac
+        if [ -n "${RHT_CURL:-}" ] || command -v curl >/dev/null 2>&1; then
+            if [ -n "$p" ]; then "${RHT_CURL:-curl}" -fsS -m 10 -o /dev/null --data-binary "$p" "$u" >/dev/null 2>&1 </dev/null
+            else "${RHT_CURL:-curl}" -fsS -m 10 -o /dev/null "$u" >/dev/null 2>&1 </dev/null; fi
+        elif [ -n "$p" ]; then wget -q -T 10 -O /dev/null --post-data "$p" "$u" >/dev/null 2>&1 </dev/null
+        else wget -q -T 10 -O /dev/null "$u" >/dev/null 2>&1 </dev/null; fi
+        if [ $? = 0 ]; then echo "$now ok $now" > "$R/beat"; else echo "$now fail $lo" > "$R/beat"; fi
+    fi
+fi
+grep -qx 'checks=1' "$D/config" 2>/dev/null || exit 0
+# one reading a minute, kept in RAM for the trend: memory headroom (available + free swap), available alone, every disk
+m=$(awk '$1 == "MemAvailable:" { a = $2 } $1 == "SwapFree:" { s = $2 } END { print a + s, a }' "${RHT_PROC:-/proc}/meminfo")
+d=$("${RHT_DF:-df}" -k 2>/dev/null | awk 'NR > 1 && ($NF == "/overlay" || $NF == "/tmp" || $NF ~ /^\/mnt\//) { printf " %s=%s:%s", $NF, $(NF-2), $(NF-4) }')
+echo "$now mem=${m% *} avail=${m#* }$d" >> "$R/samples"; tail -n 120 "$R/samples" > "$R/samples.t"; mv "$R/samples.t" "$R/samples"
+e=$(sed -n 's/^every=//p' "$D/config" | tail -n 1); case "$e" in ''|*[!0-9]*) e=15 ;; esac
+last=$(cat "$R/last_run" 2>/dev/null); case "$last" in ''|*[!0-9]*) last=0 ;; esac
+s=$((e * 60)); c=$(cat "$R/confirm" 2>/dev/null); case "$c" in ''|*[!0-9]*) ;; *) [ "$c" -lt "$s" ] && s=$c ;; esac   # a problem waiting to be confirmed: sooner
+# between checks, watch the floors the last check wrote ("<key> <warn kB> <critical kB>", "horizon <s>"): a reading under
+# its Warn floor, or one whose last 20 minutes (the prediction's own minimum) reach Critical within the warning time,
+# brings the next check forward to 5 minutes. A problem logged at Low ("esc <key> <critical kB>") under its Critical
+# floor brings it to the next minute, to escalate the row. The check decides; this only makes it come sooner.
+f=$(awk -v now="$now" -v S="$R/samples" '
+    BEGIN { while ((getline l < S) > 0) { n = split(l, a, " "); t = a[1] + 0
+                for (i = 2; i <= n; i++) { split(a[i], b, "="); split(b[2], c, ":"); v[b[1]] = c[1] + 0
+                    if (t <= now - 1200 && (!(b[1] in ot) || t > ot[b[1]])) { o[b[1]] = c[1] + 0; ot[b[1]] = t } } } }
+    $1 == "horizon" { h = $2 + 0; next }
+    $1 == "esc" { if (($2 in v) && v[$2] < $3 + 0) x = 2; next }
+    { k = $1; if (!(k in v) || x) next
+      if (v[k] < $2 + 0) { x = 1; next }
+      if ((k in o) && o[k] > v[k] && h > 0) { r = (o[k] - v[k]) / (now - ot[k]); if ((v[k] - $3) / r <= h) x = 1 } }
+    END { if (x) print x }' "$R/floors" 2>/dev/null)
+[ "$f" = 2 ] && [ "$s" -gt 60 ] && s=60
+[ "$f" = 1 ] && [ "$s" -gt 300 ] && s=300
+[ $((now - last)) -ge $((s - 30)) ] || exit 0
+run=$(cat "$R/running" 2>/dev/null); case "$run" in ''|*[!0-9]*) run=0 ;; esac
+[ $((now - run)) -lt 600 ] && exit 0
+mkdir -p "$R"; echo "$now" > "$R/last_run"; echo "$now" > "$R/running"
+nice -n 10 sh "$T" --health-check >/dev/null 2>&1 </dev/null
+rm -f "$R/running"
+TICKEOF
+}
+_rh_init_write() {   # the shutdown hook: a clean shutdown marks the restart as planned
+    local i rc; i=$(_rh_init); rc="${GLPERSIST_RCDIR:-/etc/rc.d}"; mkdir -p "$(dirname "$i")" "$rc"
+    cat > "$i" << 'INITEOF'
+#!/bin/sh /etc/rc.common
+# Router Health (glinet_utils): at shutdown, mark the restart as planned. The boot ledger counts a boot without this
+# mark as UNEXPECTED (a power cut, a crash, a watchdog reset).
+START=99
+STOP=10
+start() { :; }
+stop() { mkdir -p /etc/glinet_utils/health; date +%s > /etc/glinet_utils/health/clean; sync; }
+INITEOF
+    chmod +x "$i"
+    ln -sf ../init.d/glinet_health "$rc/S99glinet_health"; ln -sf ../init.d/glinet_health "$rc/K10glinet_health"
+}
+_rh_init_remove() { local rc="${GLPERSIST_RCDIR:-/etc/rc.d}"; rm -f "$(_rh_init)" "$rc/S99glinet_health" "$rc/K10glinet_health"; }
+_rh_cron_kick() { [ -x /etc/init.d/cron ] && { /etc/init.d/cron enable >/dev/null 2>&1; /etc/init.d/cron restart >/dev/null 2>&1; }; return 0; }
+rh_cron_sync() {   # one cron line while health checks or the Heartbeat are on, none while both are off
+    local ct line; ct=$(_rh_crontab); line="* * * * * sh $RH_DIR/tick.sh >/dev/null 2>&1"
+    mkdir -p "$(dirname "$ct")"; [ -f "$ct" ] || printf '' > "$ct" 2>/dev/null
+    # the router's whole crontab: replaced only when the new copy was written whole (a full flash once could have
+    # emptied it, taking every other job with it)
+    if rh_checks_on || rh_beat_on; then grep -qxF "$line" "$ct" 2>/dev/null || { { cat "$ct" 2>/dev/null; printf '%s\n' "$line"; } | _rh_put "$ct" && _rh_cron_kick; }
+    elif grep -qF "$RH_DIR/tick.sh" "$ct" 2>/dev/null; then grep -vF "$RH_DIR/tick.sh" "$ct" | _rh_put "$ct" && _rh_cron_kick; fi
+}
+rh_checks_enable() {   # [minutes] - 1 when there's no installed toolkit for cron to run
+    _glpersist_ensure_toolkit_installed || return 1
+    rh_config_set checks 1
+    if [ -n "$1" ]; then rh_config_set every "$1"; elif [ -z "$(rh_config_get every)" ]; then rh_config_set every 15; fi
+    _rh_tick_write; _rh_init_write; rh_cron_sync
+    if rh_persisted; then rh_persist_set 1; fi        # the hook's links are new: keep them too
+    return 0
+}
+rh_checks_disable() {   # the tick stays while the Heartbeat needs it
+    rh_config_set checks 0; rh_cron_sync; _rh_init_remove; rh_beat_on || rm -f "$RH_DIR/tick.sh"; rh_boot_forget
+    if rh_persisted; then rh_persist_set 1; fi        # drop the links' keep lines
+    return 0
+}
+rh_persist_set() {   # <1|0> - keep the health folder, the shutdown hook and its links (and the toolkit cron runs)
+    local c rc l; c=$(_glpersist_keepconf); rc="${GLPERSIST_RCDIR:-/etc/rc.d}"
+    [ -f "$c" ] && { grep -v '/[SK][0-9]*glinet_health$' "$c" > "$c.t.$$"; mv "$c.t.$$" "$c"; }
+    if [ "$1" = 1 ]; then
+        _glpersist_keep_add "$RH_DIR"; _glpersist_keep_add "$(_rh_init)"
+        for l in "$rc"/[SK]*glinet_health; do { [ -e "$l" ] || [ -L "$l" ]; } && _glpersist_keep_add "$l"; done
+        _glpersist_keep_add "$INSTALL_PATH"           # Toolkit Management owns this line; never removed here
+    else _glpersist_keep_del "$RH_DIR"; _glpersist_keep_del "$(_rh_init)"; fi
+}
+# Event History, newest first: "<epoch>|<event>|<status>|<result>" (Status from the checker, never set by hand)
+rh_event_rows() {
+    [ -s "$(_rh_ev)" ] || return 0
+    awk -F'|' -v a="$(cat "$RH_DIR/ack" 2>/dev/null)" '{
+        if ($2 ~ /^reboot:/) s = ($1 + 0 <= a + 0) ? "ACKNOWLEDGED" : "NEEDS ACK"
+        else if ($2 ~ /^(fw|plost|agh|tk|oom|nospace|nmode):/ || $2 == "test" || $2 == "summary") s = "-"
+        else s = ($4 == "") ? "ONGOING" : "RECOVERED"
+        print $1 "|" $3 "|" s "|" ($5 == "" ? "-" : $5) }' "$(_rh_ev)" | sort -rn
+}
+
+# ---- phase 2: notifications (decision 1 + the v3 events list) ----
+rh_ev_kind() {   # an event's key -> its Notification Events setting
+    case "$1" in internet) echo net ;; failover) echo fail ;; svc:*) echo svc ;; storage|disk:*|nospace:*) echo sto ;; memory) echo mem ;;
+        temp) echo tmp ;; reboot:*) echo boot ;; oom:*) echo oom ;; fw:*) echo fw ;; plost:*) echo plost ;; agh:*) echo agh ;; tk:*) echo tk ;; nmode:*) echo nmode ;; *) echo other ;; esac
+}
+rh_ev_setting() {   # <kind> -> off | on | bypass (defaults, 2026-11-12: all on - Memory too, its floors measured;
+                    # services and temperature bypass; Internet Notify)
+    local v; v=$(rh_config_get "ev_$1")
+    [ -n "$v" ] && { echo "$v"; return 0; }
+    case "$1" in svc|tmp) echo bypass ;; *) echo on ;; esac   # Internet: Notify - its alert only gets out once it's over
+}
+_rh_min() { local h m; h=${1%%:*}; m=${1#*:}; h=${h#0}; m=${m#0}; echo $(( ${h:-0} * 60 + ${m:-0} )); }   # "HH:MM" -> minutes (never octal)
+rh_sched_allows() {   # <epoch> - may an alert go out now? sched_<day> = off | all (default) | HH:MM-HH:MM (may cross midnight)
+    local d v m f t
+    d=$(_rh_date "$1" %a | tr 'A-Z' 'a-z'); v=$(rh_config_get "sched_$d")
+    case "$v" in off) return 1 ;; ''|all) return 0 ;; esac
+    m=$(_rh_min "$(_rh_date "$1" %H:%M)"); f=$(_rh_min "${v%-*}"); t=$(_rh_min "${v#*-}")
+    if [ "$f" -le "$t" ]; then [ "$m" -ge "$f" ] && [ "$m" -lt "$t" ]; else [ "$m" -ge "$f" ] || [ "$m" -lt "$t" ]; fi
+}
+# what alerts call this router when nobody named it: a hostname someone changed ("Office"), else the common name
+# ("Brume 3" - shorter, and what people call it), else the hostname. GL's default hostname is GL-<MODEL>.
+_rh_name_default() {
+    local h m n; h=$(uci -q get system.@system[0].hostname 2>/dev/null); m=$(_fw_model)
+    case "$(printf '%s' "$h" | tr 'a-z' 'A-Z')" in ''|OPENWRT|"GL-$(printf '%s' "$m" | tr 'a-z' 'A-Z')") ;; *) echo "$h"; return 0 ;; esac
+    n=$(gl_model_name "$m"); echo "${n:-${h:-router}}"
+}
+_rh_host_or_default() { local h; h=$(rh_config_get host); [ -n "$h" ] || h=$(_rh_name_default); echo "$h"; }
+_rh_host() { local h; h=$(rh_config_get host); [ -n "$h" ] || h=$(uci -q get system.@system[0].hostname 2>/dev/null); echo "${h:-router}"; }
+# PagerDuty (Events API v2: one HTTPS call with the service's Integration Key, no mail): an incident per event.
+# RH_PD_KEY names the event (its dedup key, with the router's name) and RH_PD_ACT says what the message is:
+#   open    - a problem: the incident stays open until its recovery (resolve) closes it
+#   resolve - that recovery: closes the incident, no new alert
+#   (empty) - a one-off (a reboot, an update, a summary, a test): opened and closed at once - notified, nothing left open
+_rh_jstr() { printf '%s' "$1" | tr '\n\t' '  ' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+_rh_pd() {   # <curl> <trigger|resolve> <dedup key> [summary] [severity] -> 0 accepted
+    local b r
+    b="{\"routing_key\":\"$(_rh_jstr "$(rh_config_get pd_key)")\",\"event_action\":\"$2\",\"dedup_key\":\"$(_rh_jstr "$3")\""
+    [ "$2" = trigger ] && b="$b,\"payload\":{\"summary\":\"$(_rh_jstr "$4" | cut -c1-1000)\",\"source\":\"$(_rh_jstr "$(_rh_host)")\",\"severity\":\"$5\",\"component\":\"router\",\"group\":\"Router Health\"}"
+    r=$("$1" -s -m 15 -H "Content-Type: application/json" -d "$b}" https://events.pagerduty.com/v2/enqueue 2>/dev/null </dev/null)
+    case "$r" in *'"status":"success"'*) return 0 ;; *) return 1 ;; esac
+}
+# the ONE place that talks to the push service. <title> <message> <priority 0|1>; 0 = accepted. RH_CURL: the test seam.
+rh_push() {
+    local svc t r c; svc=$(rh_config_get service); t="$(_rh_host) · $1"; c="${RH_CURL:-curl}"
+    case "$svc" in
+        pushover)
+            set -- "$t" "$2" "$3"
+            if [ -n "$(rh_config_get po_device)" ]; then
+                r=$("$c" -s -m 15 --form-string "token=$(rh_config_get po_token)" --form-string "user=$(rh_config_get po_user)" --form-string "device=$(rh_config_get po_device)" \
+                    --form-string "title=$1" --form-string "message=$2" --form-string "priority=$3" https://api.pushover.net/1/messages.json 2>/dev/null </dev/null)
+            else
+                r=$("$c" -s -m 15 --form-string "token=$(rh_config_get po_token)" --form-string "user=$(rh_config_get po_user)" \
+                    --form-string "title=$1" --form-string "message=$2" --form-string "priority=$3" https://api.pushover.net/1/messages.json 2>/dev/null </dev/null)
+            fi
+            case "$r" in *'"status":1'*) return 0 ;; *) return 1 ;; esac ;;
+        ntfy)
+            local u p k; u="$(rh_config_get ntfy_server)"; u="${u:-https://ntfy.sh}/$(rh_config_get ntfy_topic)"; k=$(rh_config_get ntfy_token)
+            if [ "$3" = 1 ]; then p=high; else p=default; fi
+            if [ -n "$k" ]; then r=$("$c" -s -m 15 -H "Title: $t" -H "Priority: $p" -H "Authorization: Bearer $k" -d "$2" "$u" 2>/dev/null </dev/null)
+            else r=$("$c" -s -m 15 -H "Title: $t" -H "Priority: $p" -d "$2" "$u" 2>/dev/null </dev/null); fi
+            case "$r" in *'"id"'*) return 0 ;; *) return 1 ;; esac ;;
+        pagerduty)
+            local k s; k="$(_rh_host)|${RH_PD_KEY:-once-$(date +%s)-$$}"; if [ "$3" = 1 ]; then s=critical; else s=warning; fi
+            [ "${RH_PD_ACT:-}" = resolve ] && { _rh_pd "$c" resolve "$k"; return; }
+            _rh_pd "$c" trigger "$k" "$t: $2" "$s" || return 1
+            [ "${RH_PD_ACT:-}" = open ] || _rh_pd "$c" resolve "$k" || true
+            return 0 ;;
+        *) return 1 ;;
+    esac
+}
+_rh_span() {   # <start> <end> -> "09:12-09:48 EST (36 min)"
+    local m; m=$(( ($2 - $1 + 30) / 60 ))
+    if [ "$(_rh_date "$1" %Y%m%d)" = "$(_rh_date "$2" %Y%m%d)" ]; then printf '%s-%s' "$(_rh_date "$1" %H:%M)" "$(_rh_date "$2" '%H:%M %Z')"
+    else printf '%s to %s' "$(_rh_time "$1")" "$(_rh_time "$2")"; fi
+    if [ "$m" -lt 120 ]; then printf ' (%s min)' "$m"; else printf ' (%s)' "$(_rh_dur $(($2 - $1)) | tr -d '~')"; fi
+}
+_rh_sent() { echo "${RH_NOW:-$(date +%s)}" | _rh_put "$RH_DIR/last_sent"; }
+# After each check: decide every new ("") or HELD event - SENT / HELD / NOT SENT - send recoveries and the daily summary.
+# an alert's message: when it started ("Since 09:44 EST") or, for a one-off, when it happened ("At 10:10 EST");
+# the date only when it wasn't today ("Since Nov 9 10:00 EST") - the app already shows when the message arrived
+_rh_when() {   # <event key> <start epoch> <now epoch>
+    local w=Since d
+    case "$1" in reboot:*|oom:*|nospace:*|fw:*|plost:*|agh:*|tk:*|nmode:*) w=At ;; esac
+    if [ "$(_rh_date "$2" %Y%m%d)" = "$(_rh_date "$3" %Y%m%d)" ]; then echo "$w $(_rh_date "$2" '%H:%M %Z')"
+    else d=$(_rh_date "$2" %d); echo "$w $(_rh_date "$2" %b) ${d#0} $(_rh_date "$2" '%H:%M %Z')"; fi
+}
+# one alert = title + message. iOS cuts a notification's title to ONE line, so the title is the event alone
+# ("Storage low") and its detail moves into the message, which wraps: "/tmp, full in ~2 h, since 10:36 EST"
+_rh_alert() {   # <key> <event text> <start> <now> - sends it; <priority> as $5
+    local w d r; w=$(_rh_when "$1" "$3" "$4")
+    case "$2" in *" ("*")") d=${2#* (}; d=${d%)}; w="$d, $(printf '%s' "$w" | sed 's/^Since/since/; s/^At/at/')" ;; esac
+    RH_PD_KEY=$1; case "$w" in At*|*", at "*) RH_PD_ACT="" ;; *) RH_PD_ACT=open ;; esac   # "Since" = ongoing: it stays open
+    rh_push "${2%% (*}" "$w" "$5"; r=$?; RH_PD_KEY=""; RH_PD_ACT=""; return $r
+}
+rh_notify_run() {
+    local now n dl e key kind st txt res end rk rec held sb sl today cut N
+    [ -f "$(_rh_ev)" ] || return 0
+    N="$(_rh_run)/events.notify"; mkdir -p "$(_rh_run)"                   # scratch in RAM, never on flash (wear, a full flash)
+    now=${RH_NOW:-$(date +%s)}; n=$(rh_config_get notify); dl=$(rh_config_get delivery); dl=${dl:-immediate}
+    printf '' > "$N"; held=""
+    while IFS='|' read -r st key txt end res rk rec; do
+        [ -n "$st" ] || continue
+        if { [ "$res" = "" ] || [ "$res" = HELD ]; } && [ "$key" = internet ] && [ -n "$end" ]; then
+            # the internet's own alert can't get out while it's down: once it's over, ONE message, normal priority, with
+            # how long it lasted (agreed 2026-11-12; the Heartbeat is what alerts DURING an outage)
+            e=$(rh_ev_setting net)
+            if [ "$n" != 1 ] || [ "$e" = off ]; then res="NOT SENT"
+            elif [ "$dl" = summary ]; then res=HELD
+            elif { [ "$e" = bypass ] || rh_sched_allows "$now"; } && rh_push "Internet back" "Internet was down $(_rh_span "$st" "$end")" 0; then
+                res=SENT; rec=R; _rh_sent
+            else res=HELD; fi
+        elif [ "$res" = "" ] || [ "$res" = HELD ]; then
+            kind=$(rh_ev_kind "$key"); e=$(rh_ev_setting "$kind")
+            if [ "$n" != 1 ] || [ "$e" = off ]; then res="NOT SENT"
+            elif [ "$e" = bypass ]; then if _rh_alert "$key" "$txt" "$st" "$now" 1; then res=SENT; _rh_sent; else res=HELD; fi
+            elif [ "$dl" = summary ]; then res=HELD
+            elif rh_sched_allows "$now"; then held="$held$st|$key|$txt
+"; res=HELD
+            else res=HELD; fi
+        fi
+        # a sent problem that has ended: its recovery, once
+        if [ -n "$end" ] && [ "$res" = SENT ] && [ "$rec" != R ] && [ "$n" = 1 ]; then
+            case "$key" in
+                internet) rh_push "Internet back" "Internet was down $(_rh_span "$st" "$end")" 0 && rec=R ;;
+                *) RH_PD_KEY=$key; RH_PD_ACT=resolve; rh_push "${txt%% (*} ended" "${txt} $(_rh_span "$st" "$end")" 0 && rec=R; RH_PD_KEY=""; RH_PD_ACT="" ;;
+            esac
+        fi
+        printf '%s|%s|%s|%s|%s|%s|%s\n' "$st" "$key" "$txt" "$end" "$res" "${rk:-1}" "$rec" >> "$N"
+    done < "$(_rh_ev)"
+    # immediate alerts inside the schedule: one at a time, or one message when several were held
+    if [ -n "$held" ] && [ "$dl" != summary ]; then
+        sb=$(printf '%s' "$held" | grep -c .)
+        if [ "$sb" = 1 ]; then _rh_alert "$(printf '%s' "$held" | cut -d'|' -f2)" "$(printf '%s' "$held" | cut -d'|' -f3)" "$(printf '%s' "$held" | cut -d'|' -f1)" "$now" 0
+        elif [ "$(rh_config_get service)" = pagerduty ]; then   # an incident each: each one's recovery closes its own
+            printf '%s' "$held" | { r=0; while IFS='|' read -r a b c; do [ -n "$b" ] && { _rh_alert "$b" "$c" "$a" "$now" 0 || r=1; }; done; exit $r; }
+        else rh_push "$sb alerts" "$(printf '%s' "$held" | cut -d'|' -f3 | awk 'NF { printf "%s%s", (NR > 1 ? ", " : ""), $0 }')" 0; fi
+        if [ $? = 0 ]; then _rh_sent; printf '%s' "$held" | cut -d'|' -f1,2 > "$N.ok"
+            awk -F'|' -v OK="$N.ok" 'BEGIN { while ((getline l < OK) > 0) ok[l] = 1 } { if (($1 "|" $2) in ok) $5 = "SENT"; print }' OFS='|' "$N" > "$N.2"
+            mv "$N.2" "$N"; rm -f "$N.ok"; fi
+    fi
+    # the daily summary: once a day at its time, on a day that sends, listing what happened since the last one
+    if [ "$n" = 1 ] && { [ "$dl" = summary ] || [ "$dl" = both ]; }; then
+        today=$(_rh_date "$now" %Y%m%d); sl=$(cat "$(_rh_run)/last_summary" 2>/dev/null || cat "$RH_DIR/last_summary" 2>/dev/null)   # RAM first: a mark the flash couldn't take
+        sb=$(rh_config_get sum_at); sb=${sb:-08:00}
+        if [ "${sl%%|*}" != "$today" ] && [ "$(_rh_date "$now" %H%M)" -ge "$(echo "$sb" | tr -d ':')" ] && [ "$(rh_config_get "sched_$(_rh_date "$now" %a | tr 'A-Z' 'a-z')")" != off ]; then
+            # covers the previous summary's cut-off up to today's summary time (later events wait for tomorrow's), plus
+            # an older problem still waiting (HELD): one that got worse since the last summary is due again (decision 5b)
+            cut=$(( now - $(_rh_min "$(_rh_date "$now" %H:%M)") * 60 - $(_rh_date "$now" %S | sed 's/^0//') + $(_rh_min "$sb") * 60 ))
+            e=$(awk -F'|' -v s="${sl#*|}" -v c="$cut" '$1 + 0 <= c && $5 != "NOT SENT" && ($1 + 0 > s + 0 || $5 == "HELD") { printf "%s%s", (n++ ? ", " : ""), $3 } END { if (n) printf "\n%d", n }' "$N")
+            if [ -n "$e" ]; then
+                if rh_push "Daily summary" "$(printf '%s' "$e" | tail -n 1) event$( [ "$(printf '%s' "$e" | tail -n 1)" = 1 ] || echo s): $(printf '%s' "$e" | head -n 1)" 0; then
+                    _rh_sent; echo "$today|$cut" > "$(_rh_run)/last_summary"; _rh_put "$RH_DIR/last_summary" < "$(_rh_run)/last_summary"
+                    [ "$dl" = summary ] && { awk -F'|' -v c="$cut" '{ if ($5 == "HELD" && $1 + 0 <= c) $5 = "SENT"; print }' OFS='|' "$N" > "$N.2"; mv "$N.2" "$N"; }
+                fi
+            else echo "$today|$cut" > "$(_rh_run)/last_summary"; _rh_put "$RH_DIR/last_summary" < "$(_rh_run)/last_summary"; fi
+        fi
+    fi
+    _rh_ev_save "$N"; rm -f "$N"
+}
+
+# ---- the Notifications screen (item 4; decision 1's agreed frame) ----
+# the events, in Notification Events order: "<setting>|<name>|<group>"
+rh_events_list() {
+    printf '%s\n' "fw|Firmware update|Updates" "plost|Persistence lost|Updates" "agh|AdGuardHome update|Updates" "tk|Toolkit update|Updates" \
+        "net|Internet down / back|Connectivity" "fail|WAN failover|Connectivity" \
+        "svc|Service down / back|System" "sto|Storage low or critical|System" "mem|Memory low or critical|System" "tmp|Temperature high|System" \
+        "boot|Unexpected reboot|System" "oom|Out of memory|System" "nmode|Back in Router mode|System"
+}
+rh_ev_counts() { local k on=0 b=0 t=0 v; for k in $(rh_events_list | cut -d'|' -f1); do t=$((t + 1)); v=$(rh_ev_setting "$k"); [ "$v" != off ] && on=$((on + 1)); [ "$v" = bypass ] && b=$((b + 1)); done; echo "$on $t $b"; }
+rh_notif_status() {
+  (
+    _rh_load config C
+    [ "$RHC_checks" = 1 ] || _cli_notice "info|Health checks are DISABLED: turning notifications on will offer to turn them on"
+    printf ' %bSTATUS%b\n' "$CYAN" "$RESET"
+    if [ "$RHC_notify" = 1 ] && [ "$RHC_checks" = 1 ]; then v="${GREEN}ENABLED${RESET}"
+    elif [ "$RHC_notify" = 1 ]; then v="${GREY}DISABLED${RESET} (health checks off)"; else v="${GREY}DISABLED${RESET}"; fi
+    printf '   %-18s%b\n' "Notifications:" "$v"
+    case "$RHC_service" in
+        pushover) printf '   %-18s%bPUSHOVER (%s)%b\n' "Service:" "$BLUE" "${RHC_po_device:-all devices}" "$RESET" ;;
+        pagerduty) printf '   %-18s%bPAGERDUTY%b\n' "Service:" "$BLUE" "$RESET" ;;
+        ntfy)     h=${RHC_ntfy_server:-ntfy.sh}; h=${h#*://}; h=${h%%/*}; printf '   %-18s%bNTFY (%s)%b\n' "Service:" "$BLUE" "$h" "$RESET" ;;
+        *)        printf '   %-18s%bNOT SET UP%b\n' "Service:" "$GREY" "$RESET" ;;
+    esac
+    [ -n "$RHC_service" ] && printf '   %-18s%b%s%b\n' "Router name:" "$BLUE" "$(_rh_host)" "$RESET"
+    z=$(date +%Z)
+    case "$RHC_delivery" in summary) v="DAILY SUMMARY (${RHC_sum_at:-08:00} $z)" ;; both) v="IMMEDIATE + SUMMARY (${RHC_sum_at:-08:00} $z)" ;; *) v=IMMEDIATE ;; esac
+    # what only takes effect while notifications are on reads grey (inactive) while they're off - the rows stay, so
+    # the screen keeps its shape and the Schedule / Events items below have their context (Vincent 2026-11-19)
+    s="$BLUE"; [ "$RHC_notify" = 1 ] && [ "$RHC_checks" = 1 ] || s="$GREY"
+    printf '   %-18s%b%s%b\n' "Delivery:" "$s" "$v" "$RESET"
+    n=0; c=0; for d in mon tue wed thu fri sat sun; do eval "v=\${RHC_sched_$d:-all}"; [ "$v" = off ] || n=$((n + 1)); [ "$v" = all ] || c=1; done
+    if [ "$c" = 0 ]; then v="ALL DAYS"; else v="CUSTOM ($n of 7 days)"; fi
+    printf '   %-18s%b%s%b\n' "Schedule:" "$s" "$v" "$RESET"
+    set -- $(rh_ev_counts); printf '   %-18s%b%s of %s (%s bypass)%b\n' "Events:" "$s" "$1" "$2" "$3" "$RESET"
+  )
+}
+rh_notif_enable() {   # 0 when notifications end up on
+    local a
+    [ -n "$(rh_config_get service)" ] || { print_error "Set up a push service first (Set Up Push Service, option 2)"; return 1; }
+    if ! rh_checks_on; then
+        printf "Notifications need health checks. Enable health checks too? [Y/n]: "; read -r a; printf "\n"
+        case "$a" in n|N|0) print_info "No change"; return 1 ;; esac
+        spin_run "Adding the scheduled check" rh_checks_enable
+        rh_checks_on || { print_error "Health checks couldn't be enabled, so notifications stay off"; return 1; }
+    fi
+    rh_config_set notify 1; print_success "Notifications enabled"
+}
+rh_notify_on() { [ "$(rh_config_get notify)" = 1 ] && rh_checks_on; }   # sending: switched on AND health checks run
+rh_notif_toggle() {
+    if rh_notify_on; then rh_config_set notify 0; print_success "Notifications disabled"
+    else rh_notif_enable; fi
+    return 0
+}
+# The push service's ONE save, for the menu and the page: <pushover|ntfy|pagerduty> <user key|server|integration key>
+# <API token|topic> <device|access token> <router name>. An empty device = all devices, an empty server = ntfy.sh, an empty token = none.
+# Saved only when the service accepts a test message; 1 = nothing changed.
+rh_notif_apply() {
+    local old c
+    old="$RH_DIR/config.before"; mkdir -p "$RH_DIR"; [ -f "$RH_DIR/config" ] || : > "$RH_DIR/config"; cp "$RH_DIR/config" "$old"
+    case "$1" in
+        pushover) rh_config_set service pushover; rh_config_set po_user "$2"; rh_config_set po_token "$3"; rh_config_set po_device "$4"
+                  for c in ntfy_server ntfy_topic ntfy_token pd_key; do rh_config_del "$c"; done; c=Pushover ;;
+        pagerduty) rh_config_set service pagerduty; rh_config_set pd_key "$2"
+                  for c in po_user po_token po_device ntfy_server ntfy_topic ntfy_token; do rh_config_del "$c"; done; c=PagerDuty ;;
+        *)        rh_config_set service ntfy; rh_config_set ntfy_server "$2"; rh_config_set ntfy_topic "$3"; rh_config_set ntfy_token "$4"
+                  for c in po_user po_token po_device pd_key; do rh_config_del "$c"; done; c=ntfy ;;
+    esac
+    rh_config_set host "${5:-$(_rh_host_or_default)}"
+    if spin_run "Sending a test notification" rh_push "Test message" "$c is set up" 0; then
+        rm -f "$old"; print_success "$c set up, test accepted"
+    else mv "$old" "$RH_DIR/config"; chmod 600 "$RH_DIR/config" 2>/dev/null; print_error "$c didn't accept the test message: nothing was changed"; return 1; fi
+}
+rh_notif_setup() {   # the menu's questions (the typed-answer standard), then rh_notif_apply; 3 = cancelled quietly
+    local c a b d n s
+    printf "Push service:\n\n%s%sPushover\n%s%sntfy\n%s%sPagerDuty\n%s%sBack\n\nChoose [1-3/0]: " "$N1" "$NSEP" "$N2" "$NSEP" "$N3" "$NSEP" "$N0" "$NSEP"; read -r c; printf "\n"
+    case "$c" in
+        1)  s=pushover
+            print_info "Pushover needs a User Key and an API Token from https://pushover.net\nUser Key: shown at the top right after logging in\nAPI Token: create an application at https://pushover.net/apps/build (any name), then copy its token"
+            ask_text "Enter User Key" "" || return 3; a=$TEXT_ANS
+            ask_text "Enter API Token" "" || return 3; b=$TEXT_ANS
+            ask_yes_default "Send to all devices?"; case $? in 2) return 0 ;; 1) ask_text "Enter device name" "" || return 3; d=$TEXT_ANS ;; esac ;;
+        2)  s=ntfy
+            print_info "ntfy sends to a topic, and on ntfy.sh anyone who knows the topic name can read it\nUse a long random name or an Access Token"
+            a=$(rh_config_get ntfy_server)
+            ask_yes_default "Use ${a:-https://ntfy.sh} as the ntfy server?"
+            case $? in 2) return 0 ;; 1) ask_text "Enter server address" "such as ntfy.example.com" _rh_chk_host "a server address, such as ntfy.example.com" || return 3; a=$TEXT_ANS ;; esac
+            ask_text "Enter topic" "" || return 3; b=$TEXT_ANS
+            printf "Use an Access Token? [y/N]: "; read -r c
+            case "$c" in 0) printf "\n"; print_info "No change"; return 0 ;; y|Y) printf "\n"; print_info "Create one in the ntfy web app (Account > Access tokens > Create access token, Expires: never)\nThe phone app can't create one"
+                       ask_text "Enter Access Token" "" || return 3; d=$TEXT_ANS ;; esac ;;
+        3)  s=pagerduty
+            print_info "PagerDuty needs an Integration Key: in PagerDuty open the service, then Integrations,\nadd Events API V2 and copy its Integration Key\nWho is alerted, and how (app, SMS, email), is set in PagerDuty"
+            ask_text "Enter Integration Key" "" || return 3; a=$TEXT_ANS ;;
+        0|'') return 3 ;;
+        *)  print_error "Invalid option"; return 0 ;;
+    esac
+    n=$(_rh_host_or_default)
+    ask_yes_default "Name this router \"$n\" in alerts?"; case $? in 2) return 0 ;; 1) ask_text "Enter router name" "" || return 3; n=$TEXT_ANS ;; esac
+    printf "\n"; rh_notif_apply "$s" "$a" "$b" "$d" "$n" || return 0
+    if [ "$(rh_config_get notify)" != 1 ]; then
+        printf "\nEnable Notifications now? [Y/n]: "; read -r a; printf "\n"
+        case "$a" in n|N|0) ;; *) rh_notif_enable ;; esac
+    fi
+    return 0
+}
+rh_notif_test_text() { set -- $(rh_ev_counts); echo "Alerts for $1 events will come here"; }
+rh_notif_test() {
+    [ -n "$(rh_config_get service)" ] || { print_error "Set up a push service first (Set Up Push Service, option 2)"; return 0; }
+    if spin_run "Sending a test notification" rh_push "Test message" "$(rh_notif_test_text)" 0; then _rh_sent; print_success "Test message sent"
+    else print_error "The test message wasn't accepted: check the push service (Set Up Push Service, option 2)"; fi
+}
+# ---- Notification Events: a row cycles Off -> Notify -> Notify + Bypass -> Off; nothing is saved until Confirm ----
+_rh_plan_ev() {   # <saved> <staged> -> "<planned action>|<tone>"
+    [ "$1" = "$2" ] && { echo "No Change|grey"; return 0; }
+    case "$1>$2" in
+        off\>on) echo "> Add Notify|green" ;; off\>bypass) echo "> Add Notify + Bypass|green" ;; on\>bypass) echo "> Add Bypass|green" ;;
+        bypass\>on) echo "> Remove Bypass|red" ;; on\>off) echo "> Remove Notify|red" ;; *) echo "> Remove Notify + Bypass|red" ;;
+    esac
+}
+_rh_plan_day() {   # <saved> <staged> -> "<planned action>|<tone>" - the planned-action words: > Enable / > Disable / > Change to
+    local w; [ "$2" = all ] && w="All Day" || w=$2
+    if [ "$1" = "$2" ]; then echo "No Change|grey"; elif [ "$2" = off ]; then echo "> Disable|red"
+    elif [ "$1" = off ]; then echo "> Enable $w|green"; else echo "> Change to $w|green"; fi
+}
+_rh_line() { awk -v n="$1" 'BEGIN { printf " "; for (i = 0; i < n; i++) printf "─"; printf "\n" }'; }
+rh_choose_page() {   # <staged "k=v ..."> - the table, key bar and prompt
+    local st="$1" i=0 g="" k nm grp v s0 pl hdr bar
+    hdr=$(printf ' %-6s%-8s%-8s%-26s%s' "" Notify Bypass Event "Planned Action")
+    bar=" [A] All   [N] None   [#] Toggle   [C] Confirm   [0] Cancel   [?] Help"
+    printf '%s\n' "$hdr"; _rh_line 72
+    rh_events_list | while IFS='|' read -r k nm grp; do
+        i=$((i + 1)); [ "$grp" != "$g" ] && { [ -n "$g" ] && printf '\n'; printf ' %b%s%b\n' "$HDR2" "$grp" "$RESET"; g=$grp; }
+        v=$(printf '%s\n' $st | sed -n "s/^$k=//p"); s0=$(rh_ev_setting "$k"); pl=$(_rh_plan_ev "$s0" "$v")
+        case "$v" in off) a="[ ]"; b="[ ]" ;; on) a="[✓]"; b="[ ]" ;; *) a="[✓]"; b="[✓]" ;; esac
+        printf ' %-6s  %s     %s   %-24s  %b%s%b\n' "$i." "$a" "$b" "$nm" "$(_tone_color "${pl#*|}")" "${pl%|*}" "$RESET"
+    done
+    _rh_line 72; printf '%s\n' "$bar"
+    printf '\n Choose [1-%s/A/N/C/0/?]: ' "$(rh_events_list | grep -c .)"
+}
+rh_choose_events() {
+    local st="" k c n t v ch
+    for k in $(rh_events_list | cut -d'|' -f1); do st="$st $k=$(rh_ev_setting "$k")"; done
+    t=$(rh_events_list | grep -c .)
+    while true; do
+        clear; print_centered_header "Notification Events"
+        rh_choose_page "$st"; read -r c || return 0; printf "\n"
+        case "$c" in
+            0) return 0 ;;                                       # the editors' Cancel: quiet (Package Manager, Lists Manager)
+            a|A) st=$(for k in $(rh_events_list | cut -d'|' -f1); do printf ' %s=on' "$k"; done) ;;
+            n|N) st=$(for k in $(rh_events_list | cut -d'|' -f1); do printf ' %s=off' "$k"; done) ;;
+            c|C) ch=0; for v in $st; do k=${v%%=*}; [ "${v#*=}" = "$(rh_ev_setting "$k")" ] || ch=$((ch + 1)); done
+                 if [ "$ch" = 0 ]; then print_info "No changes to apply"; sleep 2; continue; fi
+                 for v in $st; do k=${v%%=*}; [ "${v#*=}" = "$(rh_ev_setting "$k")" ] || rh_config_set "ev_$k" "${v#*=}"; done
+                 if [ "$ch" = 1 ]; then print_success "Events saved (1 change)"; else print_success "Events saved ($ch changes)"; fi
+                 press_any_key; return 0 ;;
+            \?|h|H|❓) show_choose_events_help ;;
+            *[!0-9]*|'') print_error "Invalid option"; sleep 1 ;;
+            *) if [ "$c" -ge 1 ] && [ "$c" -le "$t" ]; then
+                   k=$(rh_events_list | sed -n "${c}p" | cut -d'|' -f1); v=$(printf '%s\n' $st | sed -n "s/^$k=//p")
+                   case "$v" in off) v=on ;; on) v=bypass ;; *) v=off ;; esac
+                   st=$(printf '%s\n' $st | sed "s/^$k=.*/$k=$v/" | tr '\n' ' ')
+               else print_error "Invalid option"; sleep 1; fi ;;
+        esac
+    done
+}
+# ---- Set Notification Schedule: a day cycles Off -> All day -> Specific hours -> Off; [D] Set Delivery; Confirm saves ----
+_rh_is_hm() { case "$1" in [0-1][0-9]:[0-5][0-9]|2[0-3]:[0-5][0-9]) return 0 ;; *) return 1 ;; esac; }
+_rh_chk_hm() { local t=$1; case "$t" in [0-9]:[0-5][0-9]) t="0$t" ;; esac; _rh_is_hm "$t" && printf '%s' "$t"; }   # 8:00 = 08:00
+_rh_chk_hm_end() { local t; t=$(_rh_chk_hm "$1") && [ "$t" != "$_RH_NOT" ] && printf '%s' "$t"; }
+_rh_dl_word() { case "$1" in summary) echo "DAILY SUMMARY${2:+ ($2)}" ;; both) echo "IMMEDIATE + SUMMARY${2:+ ($2)}" ;; *) echo IMMEDIATE ;; esac; }
+rh_sched_page() {   # <staged days "mon=... ..."> <delivery> <summary time> <saved delivery word>
+    local st="$1" dl="$2" sa="$3" was="$4" i=0 d v v0 hrs pl w
+    w=$(_rh_dl_word "$dl" "$sa"); [ "$dl" = immediate ] && w=IMMEDIATE
+    printf ' %-13s%b%s%b\n' "Delivery:" "$BLUE" "$w" "$RESET"
+    [ "$w" != "$was" ] && printf '   %-11s%b%s%b\n' "Was:" "$BLUE" "$was" "$RESET"
+    printf ' %-13s%b%s%b\n\n' "Time zone:" "$BLUE" "$(date +%Z)" "$RESET"
+    if [ "$dl" = summary ]; then printf ' %-6s%-6s%-7s%s\n' "" Day Send "Planned Action"; else printf ' %-6s%-6s%-7s%-15s%s\n' "" Day Send Hours "Planned Action"; fi
+    _rh_line 88
+    for d in mon tue wed thu fri sat sun; do i=$((i + 1))
+        v=$(printf '%s\n' $st | sed -n "s/^$d=//p"); v0=$(rh_config_get "sched_$d"); v0=${v0:-all}
+        case "$v" in off) b="[ ]"; hrs="" ;; all) b="[✓]"; hrs="All day" ;; *) b="[✓]"; hrs=$v ;; esac
+        pl=$(_rh_plan_day "$v0" "$v"); pl="$(_tone_color "${pl#*|}")${pl%|*}${RESET}"
+        D=$(printf '%s' "$d" | awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }')
+        b=$(_rh_pad "$b" 7)                                   # by display width: "[✓]" is 5 bytes, 3 columns
+        if [ "$dl" = summary ]; then printf ' %-6s%-6s%s%b\n' "$i." "$D" "$b" "$pl"; else printf ' %-6s%-6s%s%-15s%b\n' "$i." "$D" "$b" "$hrs" "$pl"; fi
+    done
+    _rh_line 88
+    printf ' [A] All   [N] None   [#] Toggle   [D] Set Delivery   [C] Confirm   [0] Cancel   [?] Help\n'
+    printf '\n Choose [1-7/A/N/D/C/0/?]: '
+}
+_rh_copy_hours() {   # <hours> <day=value ...> - every day that sends gets these hours
+    local h="$1" k; shift
+    for k in "$@"; do if [ "${k#*=}" = off ]; then printf ' %s' "$k"; else printf ' %s=%s' "${k%%=*}" "$h"; fi; done
+}
+rh_notif_schedule() {
+    local st="" d v c a f t dl sa was k
+    for d in mon tue wed thu fri sat sun; do v=$(rh_config_get "sched_$d"); st="$st $d=${v:-all}"; done
+    dl=$(rh_config_get delivery); dl=${dl:-immediate}; sa=$(rh_config_get sum_at); sa=${sa:-08:00}
+    was=$(_rh_dl_word "$dl" "$sa"); [ "$dl" = immediate ] && was=IMMEDIATE
+    while true; do
+        clear; print_centered_header "Set Notification Schedule"
+        rh_sched_page "$st" "$dl" "$sa" "$was"; read -r c || return 0; printf "\n"
+        case "$c" in
+            0) return 0 ;;                                       # the editors' Cancel: quiet
+            a|A) st=" mon=all tue=all wed=all thu=all fri=all sat=all sun=all" ;;
+            n|N) st=" mon=off tue=off wed=off thu=off fri=off sat=off sun=off" ;;
+            d|D) printf "Delivery:\n\n%s%sImmediate\n%s%sDaily Summary\n%s%sImmediate + Summary\n%s%sBack\n" "$N1" "$NSEP" "$N2" "$NSEP" "$N3" "$NSEP" "$N0" "$NSEP"
+                 printf "\nChoose [1-3/0]: "; read -r a
+                 case "$a" in
+                     1) dl=immediate ;;
+                     2|3) ask_yes_default "Send the summary at $sa?"
+                          case $? in
+                              0) t=$sa ;;
+                              1) if ask_text "Enter summary time" "00:00-23:59" _rh_chk_hm; then t=$TEXT_ANS; else t=""; fi ;;
+                              *) t=""; sleep 1 ;;
+                          esac
+                          [ -n "$t" ] && { sa=$t; [ "$a" = 2 ] && dl=summary || dl=both; } ;;
+                 esac ;;
+            c|C) k=0; for v in $st; do d=$(rh_config_get "sched_${v%%=*}"); [ "${d:-all}" = "${v#*=}" ] || k=1; done
+                 d=$(rh_config_get delivery); [ "$dl" = "${d:-immediate}" ] || k=1; d=$(rh_config_get sum_at); [ "$sa" = "${d:-08:00}" ] || k=1
+                 if [ "$k" = 0 ]; then print_info "No changes to apply"; sleep 2; continue; fi
+                 for v in $st; do rh_config_set "sched_${v%%=*}" "${v#*=}"; done
+                 rh_config_set delivery "$dl"; rh_config_set sum_at "$sa"
+                 print_success "Schedule saved"; press_any_key; return 0 ;;
+            \?|h|H|❓) show_notif_schedule_help ;;
+            [1-7]) d=$(echo "mon tue wed thu fri sat sun" | cut -d' ' -f"$c"); v=$(printf '%s\n' $st | sed -n "s/^$d=//p")
+                 if [ "$dl" = summary ]; then [ "$v" = off ] && v=all || v=off
+                 else case "$v" in
+                     off) v=all ;;
+                     all) # specific hours: 08:00-22:00 unless changed; a cancel leaves the day as it was
+                          ask_yes_default "Send from 08:00 to 22:00?"
+                          case $? in
+                              0) f=08:00; t=22:00 ;;
+                              1) f=""; t=""
+                                 if ask_text "Enter start time" "00:00-23:59" _rh_chk_hm; then f=$TEXT_ANS
+                                     _RH_NOT=$f; ask_text "Enter end time" "00:00-23:59" _rh_chk_hm_end "an end time not the same as the start" && t=$TEXT_ANS; fi ;;
+                              *) f=""; t=""; sleep 1 ;;
+                          esac
+                          if [ -n "$f" ] && [ -n "$t" ]; then v="$f-$t"
+                              [ "$((1${t%:*}${t#*:}))" -lt "$((1${f%:*}${f#*:}))" ] && print_info "Sends from $f until $t the next day"
+                              printf "Use %s on the other days that send? [y/N]: " "$v"; read -r a
+                              case "$a" in y|Y) st=$(_rh_copy_hours "$v" $st) ;; esac
+                          fi ;;
+                     *) v=off ;;
+                 esac; fi
+                 st=$(printf '%s\n' $st | sed "s/^$d=.*/$d=$v/" | tr '\n' ' ') ;;
+            *) print_error "Invalid option"; sleep 1 ;;
+        esac
+    done
+}
+rh_notifications() {
+    local c a
+    while true; do
+        clear; print_centered_header "Notifications"
+        rh_notif_status; printf "\n"
+        if rh_notify_on; then a="Disable Notifications"; else a="Enable Notifications"; fi
+        printf "%s%s%s\n" "$N1" "$NSEP" "$a"
+        printf "%s%sSet Up Push Service\n" "$N2" "$NSEP"
+        printf "%s%sChoose Notification Events\n" "$N3" "$NSEP"
+        printf "%s%sSet Notification Schedule\n" "$N4" "$NSEP"
+        printf "%s%sSend Test Notification\n" "$N5" "$NSEP"
+        printf "%s%sBack\n" "$N0" "$NSEP"
+        printf "%s Help\n" "$NQ"
+        printf "\nChoose [1-5/0/?]: "; read -r c || return 0; printf "\n"
+        case "$c" in
+            1) rh_notif_toggle; press_any_key ;;
+            2) rh_notif_setup; pause_unless_cancelled $? ;;
+            3) rh_choose_events ;;
+            4) rh_notif_schedule ;;
+            5) rh_notif_test; press_any_key ;;
+            0) return 0 ;;
+            \?|h|H|❓) show_notifications_help ;;
+            *) print_error "Invalid option"; sleep 1 ;;
+        esac
+    done
+}
+
+# ---- the Router Health screen ----
+# Notices: only what needs acting on (the rows' colours carry the rest) - stale checks, unexpected reboots. "tone|text".
+rh_notices() {   # <cli|web>
+  (
+    _rh_load config C; _rh_load state S; now=${RH_NOW:-$(date +%s)}
+    if [ "$RHC_checks" = 1 ] && [ -n "$RHS_at" ] && [ $((now - RHS_at)) -gt $(( ${RHC_every:-15} * 120 )) ]; then
+        if [ "$(_rh_date "$RHS_at" %Y%m%d)" = "$(_rh_date "$now" %Y%m%d)" ]; then t=$(_rh_date "$RHS_at" '%H:%M %Z'); else t=$(_rh_time "$RHS_at"); fi
+        echo "warning|Health check is STALE: health checks stopped at $t, so no alerts will send"
+    fi
+    if [ "$1" = web ]; then w="on the Event History tab"; else w="in Event History (option 4)"; fi
+    case "${RHS_unexp:-0}" in
+        0) ;;
+        1) echo "warning|Last boot is UNEXPECTED: acknowledge it $w" ;;
+        *) echo "warning|Last boot is $RHS_unexp UNEXPECTED: acknowledge them $w" ;;
+    esac
+    nm_notice
+  )
+}
+rh_screen() {   # everything under the title: notices, then System | Internet over Updates | Monitoring
+    local rows; rows=$(rh_rows)
+    rh_notices cli | _cli_notices
+    rh_band System "$(printf '%s\n' "$rows" | sed -n 's/^sys|//p')" Internet "$(printf '%s\n' "$rows" | sed -n 's/^net|//p')"
+    printf "\n"
+    rh_band Updates "$(printf '%s\n' "$rows" | sed -n 's/^upd|//p')" Monitoring "$(printf '%s\n' "$rows" | sed -n 's/^mon|//p')"
+}
+# The main menu's ONE notice (decision 3 b): saved by each check as "tone|counts" (the menu redraws often - it must stay
+# cheap), and "stale" worked out here, because a stopped checker can't save anything. Not Persisted never raises it.
+# home.upd lists the updates it counted (name + version) so opening a screen can acknowledge them (rh_home_ack).
+rh_home_save() {   # stdin: rh_rows -> $(_rh_run)/home + home.upd
+    mkdir -p "$(_rh_run)"
+    awk -F'|' -v fp="$(_rh_run)/home.upd" 'BEGIN { printf "" > fp }
+        $3 == "Not Persisted" || $3 == "Last check" { next }
+        $1 == "upd" && $2 == "1" && last != "" { print last "|" $3 "|" $4 > fp; next }   # e.g. Firmware|Available|4.8.1
+        { last = "" }
+        $1 == "upd" && $4 == "UPDATE AVAILABLE" { u++; last = $3; print $3 "|" $6 > fp; next }
+        $5 == "red" { c++ } $5 == "yellow" { w++ }
+        END { t = (c ? "error" : (w ? "warning" : (u ? "info" : ""))); if (t == "") exit
+              s = ""; if (c) s = c " critical"
+              if (w) { p = (s != "") ? ", " : ""; q = (w > 1) ? "s" : ""; s = s p w " warning" q }   # (no "s (": busybox reads a call)
+              if (u) { p = (s != "") ? ", " : ""; q = (u > 1) ? "s" : ""; s = s p u " update" q }; print t "|" s }' > "$(_rh_run)/home"
+}
+rh_home_notice() {
+  (
+    [ -s "$(_rh_file state)" ] || exit 0
+    _rh_load config C; at=$(sed -n 's/^at=//p' "$(_rh_file state)"); [ -n "$at" ] || exit 0
+    now=${RH_NOW:-$(date +%s)}; t=$(_rh_time "$at")
+    if [ "$RHC_checks" = 1 ] && [ $((now - at)) -gt $(( ${RHC_every:-15} * 120 )) ]; then
+        echo "warning|Router Health (option 7): health checks stopped (checked $t)"; exit 0; fi
+    R=$(_rh_run); h=$(cat "$R/home" 2>/dev/null); [ -n "$h" ] || exit 0
+    # updates only (info): gone once acknowledged, until an update appears that wasn't (a new one, or a newer version)
+    if [ "${h%%|*}" = info ] && [ -f "$R/home.upd" ] && [ -s "$R/home.ack" ] && \
+       ! grep -vxFf "$R/home.ack" "$R/home.upd" >/dev/null 2>&1; then exit 0; fi
+    echo "${h%%|*}|Router Health (option 7): ${h#*|} (checked $t)"
+  )
+}
+# Opening any screen from the main menu acknowledges the updates its notice named (in RAM: they're back after a reboot).
+# Warnings and critical problems aren't acknowledged - they stay until they're fixed. Router Health still lists the updates.
+rh_home_ack() { local R; R=$(_rh_run); [ -s "$R/home.upd" ] && cp "$R/home.upd" "$R/home.ack" 2>/dev/null; return 0; }
+# ---- Event History: Time | Event | Status | Result, newest first, 22 a page, [A] Acknowledge All while reboots need it ----
+_rh_hist_pages() { local n; n=$(rh_event_rows | grep -c .); n=$(( (n + 21) / 22 )); [ "$n" -lt 1 ] && n=1; echo "$n"; }
+rh_history_page() {   # <page> - the notice, the framed table and the realtime footer (the title is the caller's)
+    local p="${1:-1}" pages rows u ev hdr foot plain w line t e st r sc rc
+    rows=$(rh_event_rows); pages=$(_rh_hist_pages)
+    [ "$p" -gt "$pages" ] && p=$pages; [ "$p" -lt 1 ] && p=1
+    u=$(rh_boot_counts); u=${u%%|*}
+    case "$u" in 0) ;; 1) _cli_notice "warning|Unexpected reboots: 1 needs acknowledging" ;; *) _cli_notice "warning|Unexpected reboots: $u need acknowledging" ;; esac
+    ev=$(printf '%s\n' "$rows" | awk -F'|' 'length($2) > m { m = length($2) } END { print (m < 20 ? 22 : m + 2) }')
+    hdr=$(printf '   %-22s%-*s%-14s%s' Time "$ev" Event Status Result)
+    foot=" [P] Previous   Page $p of $pages   [N] Next   "; [ "$u" -gt 0 ] && foot="${foot}[A] Acknowledge All   "; foot="${foot}[0] Back   [?] Help "
+    plain=$(printf '%s\n' "$rows" | sed -n "$(( (p - 1) * 22 + 1 )),$(( p * 22 ))p" | while IFS='|' read -r t e st r; do
+        [ -n "$t" ] && printf '   %-22s%-*s%-14s%s\n' "$(_rh_time "$t")" "$ev" "$e" "$st" "$r"; done)
+    w=$( { printf '%s\n%s\n' "$hdr" "$foot"; printf '%s\n' "$plain"; } | awk '{ t = $0; n = length($0); n -= gsub(/[\200-\277]/, "", t); if (n > m) m = n } END { print m - 1 }')
+    line=" $(awk -v n="$w" 'BEGIN { for (i = 0; i < n; i++) printf "─" }')"
+    printf '%s\n%s\n' "$hdr" "$line"
+    if [ -z "$rows" ]; then printf '   %bNo events yet%b\n' "$GREY" "$RESET"
+    else printf '%s\n' "$rows" | sed -n "$(( (p - 1) * 22 + 1 )),$(( p * 22 ))p" | while IFS='|' read -r t e st r; do
+        [ -n "$t" ] || continue
+        case "$st" in "NEEDS ACK"|ONGOING) sc=$YELLOW ;; *) sc=$GREY ;; esac
+        case "$r" in SENT) rc=$GREEN ;; HELD) rc=$YELLOW ;; *) rc=$GREY ;; esac
+        printf '   %-22s%-*s%b%-14s%b%b%s%b\n' "$(_rh_time "$t")" "$ev" "$e" "$sc" "$st" "$RESET" "$rc" "$r" "$RESET"
+    done; fi
+    printf '%s\n%s' "$line" "$foot"
+}
+rh_history_ack() {   # every unexpected reboot, on every page; the screen and the main menu follow at once
+    local n; n=$(rh_boot_counts); n=${n%%|*}
+    rh_ack_reboots
+    if [ -s "$(_rh_file state)" ]; then
+        sed -i 's/^unexp=.*/unexp=0/; s/^unexp_since=.*/unexp_since=/' "$(_rh_file state)" 2>/dev/null || {
+            sed 's/^unexp=.*/unexp=0/; s/^unexp_since=.*/unexp_since=/' "$(_rh_file state)" > "$(_rh_file state).t" && mv "$(_rh_file state).t" "$(_rh_file state)"; }
+        rh_rows | rh_home_save
+    fi
+    if [ "$n" = 1 ]; then print_success "1 unexpected reboot acknowledged"; else print_success "$n unexpected reboots acknowledged"; fi
+}
+rh_event_history() {
+    local p=1 c u
+    while true; do
+        clear; print_centered_header "Event History"
+        rh_history_page "$p"
+        c=$(read_single_char); printf '\n\n'
+        case "$c" in
+            p|P) [ "$p" -gt 1 ] && p=$((p - 1)) ;;
+            n|N) [ "$p" -lt "$(_rh_hist_pages)" ] && p=$((p + 1)) ;;
+            a|A) u=$(rh_boot_counts); if [ "${u%%|*}" -gt 0 ]; then rh_history_ack; press_any_key; else print_error "Invalid option"; sleep 1; fi ;;
+            0) return 0 ;;
+            \?|h|H|❓) show_event_history_help ;;
+            *) print_error "Invalid option"; sleep 1 ;;
+        esac
+    done
+}
+rh_parse_interval() {   # <text> <min minutes> <max minutes> -> minutes ("15m", "1h", "2d", "90" = minutes); 1 when refused
+    local v                 # decimals round to the minute (1.5h = 90, 22.4m = 22) - the success line states the value kept
+    v=$(printf '%s' "$1" | tr -d ' ' | tr 'A-Z' 'a-z')
+    case "$v" in ''|*[!0-9.mhd]*|*.*.*|[mhd]*|*[mhd]?*) return 1 ;; esac
+    v=$(printf '%s\n' "$v" | awk '{ u = substr($0, length($0)); n = $0
+        if (u ~ /[mhd]/) n = substr($0, 1, length($0) - 1); else u = "m"
+        if (n == "" || n == ".") exit 1
+        printf "%d", n * (u == "h" ? 60 : (u == "d" ? 1440 : 1)) + 0.5 }') || return 1
+    [ -n "$v" ] && [ "$v" -ge "$2" ] && [ "$v" -le "$3" ] || return 1
+    echo "$v"
+}
+_rh_mins() {   # <minutes> -> "1 minute", "90 minutes", "2 hours", "4.5 hours" (how a Period or Grace Time reads)
+    if [ "$1" = 1 ]; then echo "1 minute"; elif [ "$1" = 60 ]; then echo "1 hour"
+    elif [ $(( $1 % 60 )) = 0 ]; then echo "$(( $1 / 60 )) hours"; elif [ "$1" -lt 120 ]; then echo "$1 minutes"
+    else awk -v m="$1" 'BEGIN { printf "%.1f hours\n", m / 60 }' | sed 's/\.0 / /'; fi
+}
+_rh_clock() {   # <epoch> -> "09:38 EST" today, else "2026-11-12 09:38 EST"
+    if [ "$(_rh_date "$1" %Y%m%d)" = "$(_rh_date "${RH_NOW:-$(date +%s)}" %Y%m%d)" ]; then _rh_date "$1" '%H:%M %Z'
+    else _rh_date "$1" '%Y-%m-%d %H:%M %Z'; fi
+}
+# ---- Scheduled Checks (item 2): two kinds of scheduled check, each with its own switch (Option B, 2026-11-12) -
+# health checks (the check and its interval) and the Heartbeat (checking in with an outside service, which alerts when
+# the check-ins stop: the router can't report its own outage while it lasts) ----
+_rh_beat_name() { case "$1" in hc) echo Healthchecks.io ;; kuma) echo "Uptime Kuma" ;; *) echo Other ;; esac; }
+rh_beat_answer() {   # -> "ok <last ok epoch>" | "fail <last ok epoch>" | nothing (no check-in yet) - the tick's note in RAM
+    local t r o
+    [ -f "$(_rh_run)/beat" ] || return 0
+    read -r t r o < "$(_rh_run)/beat"; [ -n "$r" ] && echo "$r ${o:-0}"
+}
+rh_sched_toggle() {
+    local a
+    if rh_checks_on; then
+        [ "$(rh_config_get notify)" = 1 ] && printf "Notifications will stop too. "
+        printf "Disable Health Checks? [y/N]: "; read -r a; printf "\n"
+        case "$a" in y|Y) rh_checks_disable; if rh_checks_on; then print_error "Health checks couldn't be disabled"; else print_success "Health checks disabled"; fi ;;
+            *) print_info "No change" ;; esac
+    else
+        spin_run "Adding the scheduled check" rh_checks_enable
+        if rh_checks_on; then print_success "Health checks enabled, checking $(_rh_every "$(rh_config_get every)")"
+            [ "$(rh_config_get notify)" = 1 ] && print_info "Notifications are back on"
+        else print_error "Health checks couldn't be enabled: there's no installed toolkit copy for cron to run"; fi
+    fi
+}
+_rh_chk_every() { rh_parse_interval "$1" 1 10080; }
+_rh_chk_beat() { rh_parse_interval "$1" 1 1440; }
+_rh_chk_url() { case "$1" in *[[:space:]]*) return 1 ;; http://?*|https://?*) printf '%s' "$1" ;; *) return 1 ;; esac; }
+_rh_chk_host() { case "$1" in ''|*[[:space:]]*) return 1 ;; *) printf '%s' "$1" ;; esac; }
+rh_sched_interval() {   # a menu item that sets one value: straight to the typed answer; 3 = cancelled
+    ask_text "Enter check frequency" "1m to 7d" _rh_chk_every || return 3
+    rh_config_set every "$TEXT_ANS"; printf "\n"
+    if rh_checks_on; then print_success "Checking $(_rh_every "$TEXT_ANS")"
+    else print_success "Health checks will run $(_rh_every "$TEXT_ANS") once enabled"; fi
+}
+
+# ---- the Heartbeat's services: Healthchecks.io (its API creates the check), Uptime Kuma, any other URL ----
+_rh_url_host() { printf '%s' "$1" | sed 's#^[a-zA-Z]*://##; s#[/?:].*##'; }
+_rh_hc_base() {   # a server as typed ("hc.home.lan", "https://healthchecks.io/") -> "https://hc.home.lan"
+    local s; s=$(printf '%s' "${1:-healthchecks.io}" | sed 's#/*$##')
+    case "$s" in http://*|https://*) ;; *) s="https://$s" ;; esac; printf '%s' "$s"
+}
+_rh_hc_label() {   # <server base or a ping URL> -> "Healthchecks.io" for the hosted service, else the server's name
+    case "$(_rh_url_host "$1")" in healthchecks.io|hc-ping.com|'') echo Healthchecks.io ;; *) _rh_url_host "$1" ;; esac
+}
+rh_beat_kind() {   # <url> -> hc | kuma | other. Other's safety net: a known service's address is set up as that service
+    case "$1" in
+        *://hc-ping.com/*|*/ping/????????-????-????-????-????????????*) echo hc ;;
+        */api/push/*) echo kuma ;;
+        *) echo other ;;
+    esac
+}
+# Healthchecks.io's API: <GET|POST> <url> <API key> [JSON]. The reply lands in $(_rh_run)/hc.reply, the status in
+# $(_rh_run)/hc.code. 0 = accepted, 2 = the key refused (401/403), 3 = no answer, 1 = anything else.
+_rh_hc_req() {
+    local o c; mkdir -p "$(_rh_run)"; o="$(_rh_run)/hc.reply"; rm -f "$o"
+    if [ -n "${RHT_CURL:-}" ] || command -v curl >/dev/null 2>&1; then
+        if [ -n "${4:-}" ]; then c=$("${RHT_CURL:-curl}" -sS -m 15 -o "$o" -w '%{http_code}' -X "$1" -H "X-Api-Key: $3" -H 'Content-Type: application/json' --data-binary "$4" "$2" 2>/dev/null </dev/null)
+        else c=$("${RHT_CURL:-curl}" -sS -m 15 -o "$o" -w '%{http_code}' -X "$1" -H "X-Api-Key: $3" "$2" 2>/dev/null </dev/null); fi
+    else   # busybox wget: no status code, so a refused key can't be told from no answer
+        if [ -n "${4:-}" ]; then wget -q -T 15 -O "$o" --header "X-Api-Key: $3" --header 'Content-Type: application/json' --post-data "$4" "$2" >/dev/null 2>&1 </dev/null
+        else wget -q -T 15 -O "$o" --header "X-Api-Key: $3" "$2" >/dev/null 2>&1 </dev/null; fi && c=200 || c=000
+    fi
+    printf '%s\n' "${c:-000}" > "$(_rh_run)/hc.code"
+    case "$c" in 2??) return 0 ;; 401|403) return 2 ;; ''|000) return 3 ;; *) return 1 ;; esac
+}
+_rh_json() { grep -o "\"$1\": *\"[^\"]*\"" "$(_rh_run)/hc.reply" 2>/dev/null | head -n 1 | sed 's/^[^:]*: *"//; s/"$//'; }
+# why the last step failed, as one error line (the standard's forms): <why> <server base>
+_rh_hc_why() {
+    case "$1" in
+        refused)  echo "$(_rh_hc_label "$2") didn't accept the API key" ;;
+        readonly) echo "$(_rh_hc_label "$2") didn't accept the API key (that's the read-only key: use the one named API key)" ;;
+        limit)    echo "$(_rh_hc_label "$2") didn't accept the check (the project's check limit is reached)" ;;
+        check)    echo "$(_rh_hc_label "$2") didn't accept the check" ;;
+        *)        echo "Couldn't reach $(_rh_url_host "$2")" ;;
+    esac
+}
+rh_hc_check_key() {   # <server base> <API key> - 0 = a read-write key; else the reason in $(_rh_run)/hc.why
+    local rc; _rh_hc_req GET "$1/api/v3/checks/" "$2"; rc=$?   # (before the redirect below: its $( ) resets $?)
+    case $rc in
+        0) grep -q '"unique_key"' "$(_rh_run)/hc.reply" 2>/dev/null || return 0; echo readonly ;;   # read-only keys get unique_key
+        3) echo unreachable ;;
+        *) echo refused ;;
+    esac > "$(_rh_run)/hc.why"
+    return 1
+}
+_rh_hc_grace() { local g=$(( $1 * 2 )); [ "$g" -lt 10 ] && g=10; echo "$g"; }   # minutes: twice the frequency, at least 10
+# create (or, found by its name, update) the check "<router> internet": Period = the frequency, Grace Time = twice that
+# (at least 10 minutes), every integration in the project. Then the first check-in. -> "<ping URL>\n<API URL>" in
+# $(_rh_run)/hc.made; 1 = failed, the reason in $(_rh_run)/hc.why
+rh_hc_create() {   # <server base> <API key> <minutes> <check name>
+    local j t g p a rc
+    t=$(( $3 * 60 )); g=$(( $(_rh_hc_grace "$3") * 60 ))
+    rh_hc_check_key "$1" "$2" || return 1
+    j=$(printf '{"name":"%s","timeout":%s,"grace":%s,"unique":["name"],"channels":"*","tags":"glinet-utils"}' "$(printf '%s' "$4" | sed 's/["\\]/\\&/g')" "$t" "$g")
+    _rh_hc_req POST "$1/api/v3/checks/" "$2" "$j"; rc=$?
+    if [ "$rc" != 0 ]; then
+        if [ "$rc" = 3 ]; then echo unreachable; elif [ "$(cat "$(_rh_run)/hc.code")" = 403 ]; then echo limit; else echo check; fi > "$(_rh_run)/hc.why"
+        return 1
+    fi
+    p=$(_rh_json ping_url); a=$(_rh_json update_url)
+    [ -n "$p" ] && [ -n "$a" ] || { echo check > "$(_rh_run)/hc.why"; return 1; }
+    # a check found by its name keeps its old Period: set it (and resume it, if it was paused, with the first check-in)
+    _rh_hc_req POST "$a" "$2" "{\"timeout\":$t,\"grace\":$g,\"channels\":\"*\"}" || { echo check > "$(_rh_run)/hc.why"; return 1; }
+    _rh_beat_try hc "$p" || { echo unreachable > "$(_rh_run)/hc.why"; return 1; }
+    printf '%s\n%s\n' "$p" "$a" > "$(_rh_run)/hc.made"
+}
+_rh_beat_try() {   # <hc|kuma|other> <url> - one check-in, the way the tick does it
+    local h p="" u="$2"
+    h=$(sed -n 's/^[a-z]*|//p' "$(_rh_run)/home" 2>/dev/null); [ -n "$h" ] || h=OK
+    case "$1" in
+        hc)   p=$h ;;
+        kuma) u="$2?status=up&msg=$(printf '%s' "$h" | sed 's/ /%20/g; s/,/%2C/g')&ping=$(sed -n 's/^net_ms=//p' "$(_rh_file state)" 2>/dev/null | tail -n 1)" ;;
+    esac
+    if [ -n "${RHT_CURL:-}" ] || command -v curl >/dev/null 2>&1; then
+        if [ -n "$p" ]; then "${RHT_CURL:-curl}" -fsS -m 10 -o /dev/null --data-binary "$p" "$u" >/dev/null 2>&1 </dev/null
+        else "${RHT_CURL:-curl}" -fsS -m 10 -o /dev/null "$u" >/dev/null 2>&1 </dev/null; fi
+    elif [ -n "$p" ]; then wget -q -T 10 -O /dev/null --post-data "$p" "$u" >/dev/null 2>&1 </dev/null
+    else wget -q -T 10 -O /dev/null "$u" >/dev/null 2>&1 </dev/null; fi
+}
+# The Heartbeat's ONE setup, for the menu and the page: <hc|kuma|other> <minutes> [ping or push URL] [server] [API key].
+# Other recognises a Healthchecks.io or Uptime Kuma address. Healthchecks.io with an API key: the toolkit creates the
+# check; otherwise the URL is checked in to as given. The first check-in must get an answer before anything is saved.
+# Prints the result lines; 1 = nothing changed.
+rh_beat_setup() {
+    local svc="$1" m="$2" u="${3:-}" srv="${4:-}" key="${5:-}" api="" n l g t
+    [ -z "$key" ] && { _rh_chk_url "$u" >/dev/null || { print_error "Invalid entry: a URL starts with http:// or https://"; return 1; }; }
+    [ "$svc" = other ] && svc=$(rh_beat_kind "$u")
+    [ "$svc" = kuma ] && u=${u%%\?*}                                       # the toolkit adds its own status, msg and ping
+    if [ "$svc" = hc ] && [ -n "$key" ]; then
+        srv=$(_rh_hc_base "$srv"); l=$(_rh_hc_label "$srv"); n="$(_rh_host_or_default) internet"
+        if ! spin_run "Creating the check \"$n\" on $l" rh_hc_create "$srv" "$key" "$m" "$n"; then
+            print_error "$(_rh_hc_why "$(cat "$(_rh_run)/hc.why" 2>/dev/null)" "$srv")"; return 1
+        fi
+        u=$(sed -n 1p "$(_rh_run)/hc.made"); api=$(sed -n 2p "$(_rh_run)/hc.made")
+    elif ! spin_run "Checking in" _rh_beat_try "$svc" "$u"; then
+        print_error "Couldn't reach $(_rh_url_host "$u")"; return 1
+    fi
+    _rh_beat_retire "$u"
+    rh_config_set beat_svc "$svc"; rh_config_set beat_url "$u"; rh_config_set beat_every "$m"
+    if [ -n "$api" ]; then rh_config_set beat_srv "$srv"; rh_config_set beat_key "$key"; rh_config_set beat_api "$api"; rh_config_set beat_name "$n"
+    else rh_config_del beat_api; rh_config_del beat_name; [ "$svc" = hc ] && [ -n "$srv" ] && rh_config_set beat_srv "$(_rh_hc_base "$srv")"; fi
+    mkdir -p "$(_rh_run)"; t=$(date +%s); echo "$t ok $t" > "$(_rh_run)/beat"
+    _rh_tick_write; rh_cron_sync
+    case "$svc" in
+        hc) l=$(_rh_hc_label "${srv:-$u}"); g=$(_rh_hc_grace "$m")
+            if [ -n "$api" ]; then
+                print_success "Remote monitoring enabled: $l check \"$n\", checking in $(_rh_every "$m")"
+                print_info "$l will alert $(_rh_mins $((m + g))) after the last check-in (Period $(_rh_mins "$m"), Grace Time $(_rh_mins "$g"))"
+            else
+                print_success "Remote monitoring enabled: $l, checking in $(_rh_every "$m")"
+                print_info "In $l set this check's Period to $(_rh_mins "$m") and Grace Time to $(_rh_mins "$g")"
+            fi ;;
+        kuma) print_success "Remote monitoring enabled: Uptime Kuma, checking in $(_rh_every "$m") with the internet round-trip time"
+              print_info "In Uptime Kuma set the Push monitor's Heartbeat Interval to $((m * 60)) seconds and Retries to 2" ;;
+        *)    print_success "Remote monitoring enabled, checking in $(_rh_every "$m")" ;;
+    esac
+}
+_rh_beat_retire() {   # [new URL] - a check the toolkit created and is moving away from is paused, so it never reports
+    local api key                 # the router as down (best effort: a failure here changes nothing else)
+    api=$(rh_config_get beat_api); key=$(rh_config_get beat_key)
+    [ -n "$api" ] && [ -n "$key" ] && [ "$1" != "$(rh_config_get beat_url)" ] || return 0
+    _rh_hc_req POST "$api/pause" "$key" >/dev/null 2>&1
+    return 0
+}
+rh_beat_disable() {   # pauses a check the toolkit created, so turning the Heartbeat off never reports the router as down
+    local api key n srv
+    rh_beat_on || { print_info "Remote monitoring is already disabled"; return 0; }
+    api=$(rh_config_get beat_api); key=$(rh_config_get beat_key); n=$(rh_config_get beat_name); srv=$(rh_config_get beat_srv)
+    if [ -n "$api" ] && [ -n "$key" ]; then
+        if spin_run "Pausing the check \"$n\" on $(_rh_hc_label "$srv")" _rh_hc_req POST "$api/pause" "$key"; then api=paused; fi
+    fi
+    rh_config_set beat_url ""; rh_cron_sync; rh_checks_on || rm -f "$RH_DIR/tick.sh"; rm -f "$(_rh_run)/beat"
+    if [ "$api" = paused ]; then print_success "Remote monitoring disabled, and the check \"$n\" is paused on $(_rh_hc_label "$srv")"
+    elif [ -n "$api" ]; then print_success "Remote monitoring disabled"
+        print_warning "Couldn't pause the check \"$n\", so $(_rh_hc_label "$srv") will report this router as down: pause it there"
+    else print_success "Remote monitoring disabled"
+        case "$(rh_config_get beat_svc)" in
+            hc)   print_info "Pause the check in $(_rh_hc_label "${srv:-$(rh_config_get beat_srv)}"), or it will report this router as down" ;;
+            kuma) print_info "Pause the Push monitor in Uptime Kuma, or it will report this router as down" ;;
+            *)    print_info "Pause the monitor at the remote monitoring service, or it will report this router as down" ;;
+        esac
+    fi
+}
+_rh_beat_every_ask() {   # -> the frequency in BEAT_MIN: the saved (or 5-minute) default as a question, else typed
+    local d; d=$(rh_config_get beat_every); d=${d:-5}
+    ask_yes_default "Set check-ins to $(_rh_every "$d")?"
+    case $? in 0) BEAT_MIN=$d ;; 2) return 2 ;; *) ask_text "Enter check-in frequency" "1m to 24h" _rh_chk_beat || return 3; BEAT_MIN=$TEXT_ANS ;; esac
+}
+# item 3: the service list, then that service's questions (the typed-answer standard); 3 = cancelled quietly
+rh_remote_setup() {   # Set Up Remote Monitoring: the service, then its questions; 3 = cancelled
+    local c svc srv key u k h hint w
+    printf "Remote monitoring service:\n\n%s%sHealthchecks.io\n%s%sUptime Kuma\n%s%sOther (Paste a URL)\n" "$N1" "$NSEP" "$N2" "$NSEP" "$N3" "$NSEP"
+    printf "%s%sBack\n" "$N0" "$NSEP"
+    printf "\nChoose [1-3/0]: "; read -r c; printf "\n"
+    case "$c" in
+        1) svc=hc ;; 2) svc=kuma ;; 3) svc=other ;;
+        0|'') return 3 ;;
+        *) print_error "Invalid option"; return 0 ;;
+    esac
+    case "$svc" in
+        hc)
+            print_info "When this router stops checking in (an outage, a power cut or a crash), Healthchecks.io alerts\nwherever its Integrations page sends them: Pushover, ntfy, email or more (? Help shows how)"
+            srv=$(rh_config_get beat_srv); srv=$(_rh_hc_base "$srv")
+            ask_yes_default "Use $srv as the check-in server?"
+            case $? in 2) return 0 ;; 1) ask_text "Enter server address" "such as hc.home.lan" _rh_chk_host "a server address, such as hc.home.lan" || return 3
+                                         srv=$(_rh_hc_base "$TEXT_ANS") ;; esac
+            printf "\n"; print_info "The API key is at $srv → Settings → API Access → API key\n(not the read-only key or the Ping key)"
+            ask_yes_default "Create the check with an API key?"
+            case $? in
+                2) return 0 ;;
+                0)  k=$(rh_config_get beat_key)
+                    if [ -n "$k" ] && [ "$(rh_config_get beat_srv)" = "$srv" ]; then
+                        ask_yes_default "Use the saved API key ($(printf '%s' "$k" | cut -c1-8)…)?"
+                        case $? in 2) return 0 ;; 0) key=$k ;; esac
+                    fi
+                    hint=""
+                    while [ -z "$key" ]; do
+                        printf 'Enter API key%s: ' "${hint:+ ($hint)}"; read -r k || return 3
+                        k=$(printf '%s' "$k" | tr -d ' \t\r\n'); [ "$k" = 0 ] && return 3
+                        hint="0 to cancel"; printf "\n"
+                        if [ -z "$k" ]; then print_error "Invalid entry: enter the API key"; printf "\n"; continue; fi
+                        if spin_run "Checking the API key" rh_hc_check_key "$srv" "$k"; then key=$k
+                        else print_error "$(_rh_hc_why "$(cat "$(_rh_run)/hc.why" 2>/dev/null)" "$srv")"; printf "\n"; fi
+                    done ;;
+                *)  printf "\n"; print_info "The ping URL is at $srv → Checks → Ping URL column"
+                    ask_text "Enter ping URL" "" _rh_chk_url "a URL starts with http:// or https://" || return 3; u=$TEXT_ANS
+                    h=$(_rh_url_host "$srv"); w=$(_rh_url_host "$u")
+                    case "$h:$w" in healthchecks.io:hc-ping.com|healthchecks.io:healthchecks.io) ;;
+                        *) [ "$h" = "$w" ] || { printf "\n"; print_warning "That ping URL isn't on $h, so check the server or the URL"; } ;; esac ;;
+            esac ;;
+        kuma)
+            print_info "In Uptime Kuma add a Push monitor, then copy its Push URL"
+            ask_text "Enter Push URL" "" _rh_chk_url "a URL starts with http:// or https://" || return 3; u=$TEXT_ANS ;;
+        *)  ask_text "Enter check-in URL" "" _rh_chk_url "a URL starts with http:// or https://" || return 3; u=$TEXT_ANS ;;
+    esac
+    _rh_beat_every_ask; case $? in 2) return 0 ;; 3) return 3 ;; esac
+    printf "\n"; rh_beat_setup "$svc" "$BEAT_MIN" "$u" "$srv" "$key"
+    return 0
+}
+# ---- Health Checks (item 1): the router checking itself - run one now, switch the background checks, the limits ----
+rh_hc_status() {
+  (
+    _rh_load config C; _rh_load state S; now=${RH_NOW:-$(date +%s)}
+    printf ' %bSTATUS%b\n' "$CYAN" "$RESET"
+    if [ "$RHC_checks" = 1 ]; then printf '   %-18s%b\n' "Health checks:" "${GREEN}ENABLED${RESET}"; c=$BLUE
+    else printf '   %-18s%b\n' "Health checks:" "${GREY}DISABLED${RESET}"; c=$GREY; fi
+    # the interval is kept while they're off: grey then (it applies once they're on) - the kept-setting rule
+    printf '     %-16s%b%s%b\n' "Check every:" "$c" "$(_rh_every "${RHC_every:-15}" | sed 's/^every //')" "$RESET"
+    if [ -z "$RHS_at" ]; then v="${BLUE}-${RESET}"
+    elif [ "$RHC_checks" = 1 ] && [ $(( now - RHS_at )) -gt $(( ${RHC_every:-15} * 120 )) ]; then v="${YELLOW}STALE${RESET} ($(_rh_time "$RHS_at"))"
+    else v="${BLUE}$(_rh_time "$RHS_at")${RESET}"; fi
+    printf '     %-16s%b\n' "Last check:" "$v"
+  )
+}
+rh_health_checks() {
+    local c a
+    while true; do
+        clear; print_centered_header "Health Checks"
+        rh_hc_status; printf "\n"
+        printf "%s%sCheck Router Health Now\n" "$N1" "$NSEP"
+        if rh_checks_on; then a="Disable Health Checks"; else a="Enable Health Checks"; fi
+        printf "%s%s%s\n" "$N2" "$NSEP" "$a"
+        printf "%s%sSet Thresholds\n" "$N3" "$NSEP"
+        printf "%s%sSet Check Interval\n" "$N4" "$NSEP"   # kept while checks are off too (its STATUS row greys) - Vincent 2026-11-20
+        printf "%s%sBack\n" "$N0" "$NSEP"
+        printf "%s Help\n" "$NQ"
+        printf "\nChoose [1-4/0/?]: "; read -r c || return 0; printf "\n"
+        case "$c" in
+            1) spin_run "Checking router health" rh_check ;;
+            2) rh_sched_toggle; press_any_key ;;
+            3) rh_set_thresholds ;;
+            4) rh_sched_interval; pause_unless_cancelled $? ;;
+            0) return 0 ;;
+            \?|h|H|❓) show_health_checks_help ;;
+            *) print_error "Invalid option"; sleep 1 ;;
+        esac
+    done
+}
+# ---- Remote Monitoring (item 3): an outside service the router checks in with, which alerts when the check-ins stop ----
+rh_remote_status() {
+  (
+    _rh_load config C
+    printf ' %bSTATUS%b\n' "$CYAN" "$RESET"
+    if [ -n "$RHC_beat_url" ]; then
+        set -- $(rh_beat_answer)
+        if [ "$1" = fail ]; then v="${YELLOW}NO ANSWER${RESET}"; else v="${GREEN}ENABLED${RESET}"; fi
+        printf '   %-20s%b\n' "Remote monitoring:" "$v"
+        printf '     %-18s%b%s%b\n' "Service:" "$BLUE" "$(_rh_beat_name "$RHC_beat_svc")" "$RESET"
+        printf '     %-18s%b%s%b\n' "Check in every:" "$BLUE" "$(_rh_every "${RHC_beat_every:-5}" | sed 's/^every //')" "$RESET"
+        if [ "${2:-0}" -gt 0 ]; then l=$(_rh_clock "$2"); else l="-"; fi
+        printf '     %-18s%b%s%b\n' "Last check-in:" "$BLUE" "$l" "$RESET"
+    else printf '   %-20s%b\n' "Remote monitoring:" "${GREY}DISABLED${RESET}"   # kept-setting rule: nothing kept - turning it off clears the check-in URL, and on runs setup again
+    fi
+  )
+}
+rh_remote_monitoring() {
+    local c n
+    while true; do
+        clear; print_centered_header "Remote Monitoring"
+        rh_remote_status; printf "\n"
+        printf "%s%sSet Up Remote Monitoring\n" "$N1" "$NSEP"
+        n=1; rh_beat_on && { printf "%s%sDisable Remote Monitoring\n" "$N2" "$NSEP"; n=2; }   # nothing to disable: the last item drops
+        printf "%s%sBack\n" "$N0" "$NSEP"
+        printf "%s Help\n" "$NQ"
+        if [ "$n" = 1 ]; then printf "\nChoose [1/0/?]: "; else printf "\nChoose [1-2/0/?]: "; fi
+        read -r c || return 0; printf "\n"
+        case "$c" in
+            1) rh_remote_setup; pause_unless_cancelled $? ;;
+            2) if [ "$n" = 2 ]; then rh_beat_disable; press_any_key; else print_error "Invalid option"; sleep 1; fi ;;
+            0) return 0 ;;
+            \?|h|H|❓) show_remote_monitoring_help ;;
+            *) print_error "Invalid option"; sleep 1 ;;
+        esac
+    done
+}
+# ---- Set Thresholds (item 3): the early warning, then one row per metric - AUTO or CUSTOM ----
+rh_thresh_rows() {   # "label|kind|id|mode|warn|critical|now" - Memory, the flash, every other disk, Temperature
+  (
+    _rh_load config C; _rh_load state S
+    set -- $(rh_mem_floors "$RHS_mem_total_kb"); m=AUTO; { [ -n "$RHC_th_mem_w" ] || [ -n "$RHC_th_mem_c" ]; } && m=CUSTOM
+    echo "Memory|mem|mem|$m|$(_rh_kb "$1")|$(_rh_kb "$2")|$(_rh_kb "${RHS_mem_kb:-0}") available"
+    printf '%s\n' "$RHS_disk" | grep -q . || RHS_disk="/overlay|${RHS_sto_kb:-0}|$RHS_sto_total_kb|"
+    printf '%s\n' "$RHS_disk" | awk -F'|' '{ print ($1 == "/overlay" ? 1 : ($1 == "/tmp" ? 2 : 3)) "|" $0 }' | sort -n | cut -d'|' -f2- |
+    while IFS='|' read -r d f z p; do [ -n "$d" ] || continue
+        i=$(_rh_disk_id "$d"); n=$(_rh_disk_name "$d"); [ -n "$n" ] || n=Storage
+        eval "w=\${RHC_th_${i}_w:-}; c=\${RHC_th_${i}_c:-}"; m=AUTO; { [ -n "$w" ] || [ -n "$c" ]; } && m=CUSTOM
+        set -- $(rh_disk_floors "$d" "$z"); echo "$n|disk|$i|$m|$(_rh_kb "$1")|$(_rh_kb "$2")|$(_rh_kb "${f:-0}") free"
+    done
+    m=AUTO; { [ -n "$RHC_th_tmp_w" ] || [ -n "$RHC_th_tmp_c" ]; } && m=CUSTOM
+    if [ -n "$RHS_temp_mc" ]; then n="$(( (RHS_temp_mc + 500) / 1000 ))°C"; else n="-"; fi
+    echo "Temperature|temp|tmp|$m|${RHC_th_tmp_w:-85}°C|${RHC_th_tmp_c:-95}°C|$n"
+  )
+}
+_rh_pad() { printf '%s' "$1" | awk -v w="$2" '{ t = $0; n = length($0); n -= gsub(/[\200-\277]/, "", t); printf "%s", $0; for (i = n; i < w; i++) printf " " }'; }
+rh_thresh_page() {
+    local rows n hdr bar line w i l k id m wv cv now
+    rows=$(rh_thresh_rows); n=$(printf '%s\n' "$rows" | grep -c .)
+    w=$(rh_config_get warn_min); w=${w:-120}
+    printf ' %bSTATUS%b\n' "$CYAN" "$RESET"
+    printf '   %-31s%b%s%b\n\n' "Warning time before critical:" "$BLUE" "$(_rh_every "$w" | sed 's/^every //')" "$RESET"
+    hdr=$(printf ' %-6s%-15s%-8s%-10s%-10s%s' "" Alert Mode Warn Critical Now)
+    bar=" [#] Edit   [W] Set Warning Time   [R] Restore Defaults   [0] Back   [?] Help"
+    w=$( { printf '%s\n%s\n' "$hdr" "$bar"; i=0; printf '%s\n' "$rows" | while IFS='|' read -r l k id m wv cv now; do i=$((i + 1))
+        printf ' %-6s%-15s%-8s%s%s%s\n' "$i." "$l" "$m" "$(_rh_pad "$wv" 10)" "$(_rh_pad "$cv" 10)" "$now"; done; } |
+        awk '{ t = $0; c = length($0); c -= gsub(/[\200-\277]/, "", t); if (c > x) x = c } END { print x - 1 }')
+    line=" $(awk -v n="$w" 'BEGIN { for (i = 0; i < n; i++) printf "─" }')"
+    printf '%s\n%s\n' "$hdr" "$line"
+    i=0; printf '%s\n' "$rows" | while IFS='|' read -r l k id m wv cv now; do i=$((i + 1))
+        printf ' %-6s%-15s%b%-8s%b%b%s%s%b%b\n' "$i." "$l" "$BLUE" "$m" "$RESET" "$BLUE" "$(_rh_pad "$wv" 10)" "$(_rh_pad "$cv" 10)" "$RESET" "$BLUE$now$RESET"
+    done
+    printf '%s\n%s\n' "$line" "$bar"
+    printf '\n Choose [1-%s/W/R/0/?]: ' "$n"
+}
+_rh_thresh_max() {   # <kind> <id> -> the largest value a threshold can take: the memory or disk size in MB, 150 °C
+  (
+    _rh_load state S
+    case "$1" in
+        temp) echo 150 ;;
+        mem)  echo $(( ${RHS_mem_total_kb:-0} / 1024 )) ;;
+        *)    printf '%s\n' "$RHS_disk" | while IFS='|' read -r d f z p; do [ "$(_rh_disk_id "$d")" = "$2" ] && echo $(( ${z:-0} / 1024 )); done | head -n 1 ;;
+    esac
+  )
+}
+rh_thresh_edit() {   # <row number> - the automatic floors as a question, else Warn then Critical; 3 = cancelled quietly
+    local r l k id u o a b mx un
+    r=$(rh_thresh_rows | sed -n "${1}p"); [ -n "$r" ] || { print_error "Invalid option"; return 0; }
+    l=${r%%|*}; r=${r#*|}; k=${r%%|*}; r=${r#*|}; id=${r%%|*}
+    if [ "$k" = temp ]; then u="°C"; un=" °C"; o=over; else u=M; un=" MB"; o=under; fi
+    ask_yes_default "Use the automatic $l thresholds?"
+    case $? in
+        2) return 0 ;;
+        0) rh_config_del "th_${id}_w"; rh_config_del "th_${id}_c"; printf "\n"; print_success "$l thresholds: Auto"; return 0 ;;
+    esac
+    mx=$(_rh_thresh_max "$k" "$id"); [ "${mx:-0}" -gt 2 ] 2>/dev/null || mx=1000000
+    ASK_LO=1; ASK_HI=$mx; [ "$k" = temp ] && ASK_HI=$((mx - 1))
+    ask_text "Enter $l Warn $o" "1-$ASK_HI$un" ask_chk_num || return 3; a=$TEXT_ANS
+    if [ "$k" = temp ]; then ASK_LO=$((a + 1)); ASK_HI=$mx; else ASK_LO=1; ASK_HI=$((a - 1)); fi
+    [ "$ASK_LO" -le "$ASK_HI" ] || { printf "\n"; print_error "Invalid entry: Warn leaves no room for Critical"; return 0; }
+    ask_text "Enter $l Critical $o" "$ASK_LO-$ASK_HI$un" ask_chk_num || return 3; b=$TEXT_ANS
+    rh_config_set "th_${id}_w" "$a"; rh_config_set "th_${id}_c" "$b"
+    printf "\n"; print_success "$l thresholds set: Warn $o $a$u, Critical $o $b$u"
+}
+_rh_chk_warn() { rh_parse_interval "$1" 15 10080; }
+rh_thresh_warning() {   # [W]: one value - straight to the typed answer ([R] restores the 2-hour default); 3 = cancelled
+    ask_text "Enter warning time before critical" "15m to 7d" _rh_chk_warn || return 3
+    rh_config_set warn_min "$TEXT_ANS"; printf "\n"; print_success "Warning time before critical set to $(_rh_every "$TEXT_ANS" | sed 's/^every //')"
+}
+rh_thresh_restore() {
+    local a
+    printf "Restore every threshold and the warning time to the defaults? [y/N]: "; read -r a; printf "\n"
+    case "$a" in
+        y|Y) [ -f "$RH_DIR/config" ] && { grep -vE '^(th_[a-z0-9_]*|warn_min)=' "$RH_DIR/config" > "$RH_DIR/config.$$"; mv "$RH_DIR/config.$$" "$RH_DIR/config"; }
+             print_success "Thresholds and the warning time restored to the defaults" ;;
+        *) print_info "No change" ;;
+    esac
+}
+rh_set_thresholds() {
+    local c
+    while true; do
+        clear; print_centered_header "Set Thresholds"
+        rh_thresh_page; read -r c || return 0; printf "\n"
+        case "$c" in
+            0) return 0 ;;
+            w|W) rh_thresh_warning; pause_unless_cancelled $? ;;
+            r|R) rh_thresh_restore; press_any_key ;;
+            \?|h|H|❓) show_set_thresholds_help ;;
+            *[!0-9]*|'') print_error "Invalid option"; sleep 1 ;;
+            *) rh_thresh_edit "$c"; pause_unless_cancelled $? ;;
+        esac
+    done
+}
+show_router_health_help() {
+    show_paged "Router Health - Help" << 'HELPEOF'
+Router Health - Quick Help
+
+What it does
+────────────
+One screen for what keeps the router healthy: memory, storage, temperature, its
+services, how it last booted, the internet and every uplink, updates, and whether
+anything would be lost in a firmware update. Two things can watch it for you:
+• Health checks - the router checks itself in the background, keeps an Event
+  History, and can send notifications to your phone.
+• Remote monitoring - an outside service the router checks in with. It alerts you
+  when the check-ins stop - the router lost power, crashed or lost the internet -
+  when the router can't tell you itself.
+Each has its own switch; either works without the other.
+
+The groups
+──────────
+• System - Memory and Storage show how much is left, Temperature the hottest sensor,
+  Services the toolkit's features and the router's core services that are running,
+  and Last boot when it started. A restart the router didn't plan (a power cut, a
+  crash) shows as UNEXPECTED until you acknowledge it in Event History.
+• Internet - which uplink carries the internet and how fast it answers, then every
+  uplink in GL's Multi-WAN list: WAN, WAN2, Repeater, Tethering, Cellular. One that
+  isn't connected is grey. A port that's set up for LAN isn't listed. An access
+  point or mesh node has no uplinks of its own: it reads UP "through the main
+  router" while the internet answers.
+• Updates - firmware (the same check as Firmware Update), AdGuardHome, the toolkit,
+  and what a firmware update would remove (Not Persisted).
+• Monitoring - Health checks, with their Last check and the Notifications they send
+  under them; Remote monitoring; and Persistence. A last check older than two
+  intervals while health checks are on is STALE. Notifications read DISABLED
+  (health checks off) while the checks are off: nothing sends without them, and
+  they come back on with the checks.
+
+Words and colours
+─────────────────
+• OK (green) - inside the limits. LOW / HIGH (yellow) - past Warn, or heading for
+  Critical within the warning time ("LOW (out in ~1 h)"). CRITICAL (red) - past
+  Critical. NO SENSOR (grey) - this router can't measure it.
+• Memory watches two things and shows the worse: memory available, and on a router
+  with swap, available plus free swap - swap can run out first.
+• Storage shows whichever disk is worst: the flash, /tmp, or an SD card or USB
+  drive; it names the disk unless it's the flash.
+
+{cli}
+Actions
+───────
+• Health Checks - check now, switch the background checks on or off, the
+  thresholds, and how often they run.
+• Notifications - the push service, which events send, and when.
+• Remote Monitoring - set up the outside service, or turn it off.
+• Event History - what happened, newest first; acknowledge unexpected reboots there.
+• Enable / Disable Persistence - keep the settings and Event History across a
+  firmware update. It counts in Not Persisted when it's off.
+• Restore Settings - shown back in Router mode after Access Point mode, while
+  something GL.iNet turned off for it can be turned back on (below).
+{/cli}
+{web}
+The tabs
+────────
+• Overview - this summary. It changes nothing; the other tabs do.
+• Health Checks - health checks on or off, how often they run, persistence,
+  check now, and the thresholds (the gear).
+• Notifications - on or off; the Push Service card below it sets up the service
+  (the gear at its top right) and sends a test message.
+• Notification Events - which events send, and which bypass the schedule.
+• Notification Schedule - when messages may go out, and how they're delivered.
+• Remote Monitoring - set up the outside service (the gear), or turn it off.
+• Event History - what happened, newest first; acknowledge unexpected reboots there.
+
+Settings follow GL's own pages: a switch or a value per row and one Apply at the
+bottom (pale until something changes), or a gear at a card's top right that opens
+the setting's panel. The circular arrow at a card's top right checks again.
+{/web}
+
+Notes
+─────
+• A problem counts after three readings a minute apart (memory: five minutes), so
+  a brief spike never fills Event History.
+• Readings are kept in memory, not on the flash, so checks don't wear it out.
+
+Switching back from Access Point mode
+─────────────────────────────────────
+GL.iNet's switch to Access Point mode turns off AdGuardHome, the VPN servers,
+Tailscale, ZeroTier, Tor, the guest and IoT networks, repeater links, some
+firewall rules, the local domain and DNS for VPN clients - and switching back to
+Router mode leaves them off. The toolkit keeps a copy of those settings while the router is in Router
+mode, so back in it they can be restored in one go:
+{cli}
+Restore Settings (the last item while there's something to restore).
+{/cli}
+{web}
+the Restore Settings card on Overview.
+{/web}
+Only what was on before and is off now is turned back on; anything changed since
+stays as it is. VPN client tunnels are
+listed but turned back on in GL.iNet's VPN Client page. The switch back is also
+an event (Back in Router mode) that can send a notification.
+{cli}
+• The main menu shows one line when something needs a look. Updates alone leave it
+  once you open any screen, and come back only when there's a new one (or after a
+  reboot). Warnings and critical problems stay until they're fixed.
+{/cli}
+HELPEOF
+}
+show_health_checks_help() {
+    show_paged "Health Checks - Help" << 'HELPEOF'
+Health Checks - Quick Help
+
+What it does
+────────────
+The router checking itself. With health checks on, a small job wakes once a
+minute: it takes a reading of memory and storage (kept in memory, for the trend
+behind the warning time) and starts a full check when one is due. What a check
+finds goes to Event History, and to your phone if notifications are on.
+
+{cli}
+The STATUS lines
+────────────────
+• Health checks - ENABLED or DISABLED; Check every - how often a full check runs
+  (grey while they're off: it applies once they're on). A reading that crosses a
+  limit, or a trend heading for one, brings the next check forward to five
+  minutes, whatever this is set to.
+• Last check - when the readings on Router Health were taken. STALE (yellow) when
+  it's older than two intervals while health checks are on: they've stopped.
+
+Actions
+───────
+• Check Router Health Now - takes every reading again (a few seconds), whether or
+  not health checks are on.
+• Enable / Disable Health Checks - turning them off stops the notifications too
+  (they come back on with the checks), and a later restart can't be judged planned
+  or unexpected. Remote monitoring keeps running on its own.
+• Set Thresholds - each metric's limits, and the warning time before critical.
+• Set Check Interval - such as 15m, 1h or 1.5h (1 minute to 7 days). It can be set
+  while health checks are off too; turning them on uses it (15 minutes at first).
+{/cli}
+{web}
+Settings
+────────
+• Health checks - the switch. Turning it off stops the notifications too (they
+  come back on with the checks), and a later restart can't be judged planned or
+  unexpected. Remote monitoring keeps running on its own.
+• Check interval - such as 15m, 1h or 1.5h (1 minute to 7 days). Shown while the
+  switch is on. A reading that crosses a limit, or a trend heading for one, brings
+  the next check forward to five minutes, whatever this is set to.
+• Persistence - keep the settings and Event History across a firmware update.
+• Apply - save what changed (pale until something does). A switch says under it
+  what else the change does, such as notifications stopping.
+• Last check - when the readings were taken. STALE (yellow) when it's older than
+  two intervals while health checks are on: they've stopped.
+• The circular arrow at the card's top right - Check Router Health Now: takes every
+  reading again (a few seconds), whether or not health checks are on.
+
+The Thresholds table
+────────────────────
+Each metric's Mode (AUTO or CUSTOM), its Warn and Critical limits, and what it
+reads now. The gear opens Set Thresholds: the warning time before critical, and an
+Auto switch per metric - turned off, its Warn and Critical can be typed.
+{/web}
+HELPEOF
+}
+show_remote_monitoring_help() {
+    show_paged "Remote Monitoring - Help" << 'HELPEOF'
+Remote Monitoring - Quick Help
+
+What it does
+────────────
+The router checks in with an outside service every few minutes, and the service
+alerts you when the check-ins stop: the internet is down, the power is off, or the
+router has crashed. The router can't tell you any of that itself, because it can't
+reach you. Remote monitoring works whether or not health checks are on; while they
+are, each check-in also carries Router Health's state ("1 warning").
+
+The STATUS lines
+────────────────
+• Remote monitoring - ENABLED, DISABLED, or NO ANSWER (yellow) when the last
+  check-in didn't get through: expected during an outage, worth a look otherwise.
+• Service, Check in every, and the Last check-in that got an answer.
+
+Actions
+───────
+{cli}
+• Set Up Remote Monitoring - choose the service and answer its questions. The
+  first check-in must get an answer before anything is saved.
+{/cli}
+{web}
+• Set Up Remote Monitoring - the gear (and the button, while it's off): choose the
+  service and fill in its fields, on the saved values. A saved API key isn't
+  shown - left empty, it's kept. The first check-in must get an answer before
+  anything is saved.
+{/web}
+• Disable Remote Monitoring - shown while it's on. It pauses a check the toolkit
+  created, so the service doesn't report the router as down. A check set up by
+  hand needs pausing on the service.
+
+Healthchecks.io (free for 20 checks)
+────────────────────────────────────
+1. Sign up at https://healthchecks.io. At first its alerts go to that email only.
+2. For alerts on your phone: Integrations, then Add Integration next to one of:
+   ntfy       Topic: the topic your phone's ntfy app subscribes to (the one Router
+              Health's own notifications use works). Server URL: keep
+              https://ntfy.sh. Access Token: only if the topic is protected.
+              Priority for "down" events: High. Then Save Integration.
+   Pushover   Priority for "down" events: High. Then Subscribe with Pushover and
+              approve it on pushover.net (the account Router Health uses works).
+   Each one added sends both alerts: the router stopped checking in, and it's
+   back.
+3. Settings, API Access: Create next to API key (not the read-only key or the
+   Ping key) and copy it.
+4. Here: choose Healthchecks.io, keep https://healthchecks.io as the check-in server,
+   choose the API key and paste it. The toolkit creates the check
+   "<router name> internet" and sets it to match this router:
+     Period      how often the router checks in (5 minutes by default)
+     Grace Time  twice that, at least 10 minutes
+   It alerts when Period + Grace Time pass with no check-in: 15 minutes by default.
+   A reboot or one late check-in never alerts.
+5. Check it on Healthchecks.io: Checks shows the check as up after the first
+   check-in, and on Integrations each one's Assigned Checks counts it. An
+   integration added later may need the check ticked there.
+
+Without an API key: Checks, Add Check, set Period to how often the router checks in
+and Grace Time to twice that (at least 10 minutes), then copy the check's address
+from the Ping URL column, choose the ping URL instead of an API key, and paste it.
+A self-hosted Healthchecks works the same way: enter its address as the check-in
+server.
+
+Uptime Kuma (self-hosted)
+─────────────────────────
+1. In Uptime Kuma: Add New Monitor, Monitor Type Push.
+2. Name it, such as "<router name> internet", set Heartbeat Interval to how often
+   the router checks in (300 seconds = 5 minutes) and Retries to 2, so one late
+   check-in doesn't alert.
+3. Under Notifications, tick where it alerts (Pushover, ntfy and more are set up in
+   Settings, Notifications), save, and copy the Push URL.
+4. Here: choose Uptime Kuma and paste the Push URL. Each check-in also sends the
+   internet round-trip time, so Uptime Kuma graphs it.
+
+Other services
+──────────────
+Any service that alerts when check-ins to a URL stop works, such as Better Stack or
+Cronitor: create its heartbeat monitor, copy the URL it gives you, and choose Other.
+A Healthchecks.io or Uptime Kuma URL pasted there is recognised and set up as that
+service.
+
+Notes
+─────
+• The API key is stored root-only, with the push service's keys.
+{cli}
+• Typed answers: 0 cancels; a value that isn't valid is asked for again.
+{/cli}
+HELPEOF
+}
+show_set_thresholds_help() {
+    show_paged "Set Thresholds - Help" << 'HELPEOF'
+Set Thresholds - Quick Help
+
+What it does
+────────────
+Sets when a reading counts as a problem. Each row is AUTO (the toolkit's measured
+limits) or CUSTOM (yours).
+
+Warning time before critical
+────────────────────────────
+How long before Memory or Storage is predicted to reach Critical you want to know.
+The toolkit takes a reading a minute and follows the trend over the last hour; when
+memory or a disk is heading for Critical within this time, it reports LOW with when
+("out in ~1 h"). A steady
+reading, even a low one, never predicts a failure; a sudden jump isn't a trend.
+15 minutes to 7 days; 2 hours by default.
+
+The limits
+──────────
+• Memory - AUTO: Critical at 16M available (or 1.5% of the memory if more), Warn at
+  twice that. On a router with swap, available plus free swap is also watched. These
+  come from testing where routers stop working.
+• Storage, and each other disk - AUTO: Warn under 50M or a quarter of the disk,
+  Critical under 10M or a tenth of it, whichever is smaller - so a small flash isn't
+  always LOW.
+• Temperature - AUTO: Warn over 85°C, Critical over 95°C.
+
+{cli}
+Actions
+───────
+• Edit a row - Y keeps (or goes back to) AUTO; N asks for Warn, then Critical.
+• Set Warning Time - for Memory and Storage.
+• Restore Defaults - every row back to AUTO and the warning time to 2 hours.
+{/cli}
+{web}
+The panel
+─────────
+• Warning time before critical - for Memory and Storage; empty = Auto (2 hours).
+• Each metric's Auto switch - on, the toolkit's limits (shown greyed); off, type
+  Warn and Critical (MB for memory and disks, °C for temperature).
+• Apply - checks every value first: one that isn't valid changes nothing.
+{/web}
+HELPEOF
+}
+show_event_history_help() {
+    show_paged "Event History - Help" << 'HELPEOF'
+Event History - Quick Help
+
+What it does
+────────────
+What Router Health's checks found, newest first: problems, updates, unexpected
+restarts and out-of-memory kills. It's recorded whether or not notifications are on.
+
+The columns
+───────────
+• Time - when it started.
+• Event - what happened. A problem that got worse shows the worst it reached.
+• Status - filled in by the checks: NEEDS ACK (an unexpected restart not yet
+  acknowledged), ONGOING (still true), RECOVERED (fixed: well clear of its limit and
+  no longer heading back), ACKNOWLEDGED, or - for one-off events.
+• Result - what happened to its notification: SENT, HELD (sent when quiet time or
+  the outage ends), or NOT SENT.
+
+Keys
+────
+• Previous / Next - move through the pages.
+• Acknowledge All - shown while unexpected restarts need acknowledging. It clears
+  all of them on every page, and the Last boot warning on Router Health with them.
+  The history keeps them.
+HELPEOF
+}
+show_notifications_help() {
+    show_paged "Notifications - Help" << 'HELPEOF'
+Notifications - Quick Help
+
+What it does
+────────────
+Sends Router Health's events to your phone through a push service: Pushover,
+ntfy or PagerDuty, one at a time. Notifications need health checks - the checks find what to
+send - so turning them on offers to turn the checks on too.
+
+The STATUS lines
+────────────────
+{cli}
+• Notifications - ENABLED or DISABLED; DISABLED (health checks off) while the
+  checks are off - they come back on with the checks.
+{/cli}
+{web}
+• Notifications - the switch, once a push service is set up; off while health
+  checks are off - they come back on with the checks. Turning it on then turns
+  health checks on too (it says so under the switch before Apply).
+{/web}
+• Service - which push service, and where it sends. NOT SET UP until you set one up.
+  Its keys are kept in a file only root can read, and never shown.
+• Delivery - IMMEDIATE (each event as it happens), DAILY SUMMARY (one message a day),
+  or both, with the summary's time.
+• Schedule - ALL DAYS, or CUSTOM with how many days send.
+• Events - how many events send, and how many bypass the schedule.
+{cli}
+While notifications are off, Delivery, Schedule and Events read grey: they're
+kept, and take effect once notifications are on again.
+{/cli}
+{web}
+Delivery, Schedule and Events show while Notifications is on: they're kept while
+it's off, and take effect once it's on again.
+{/web}
+
+Actions
+───────
+{cli}
+• Enable / Disable Notifications.
+{/cli}
+• Set Up Push Service - Pushover needs a User Key and an API Token from
+  pushover.net; ntfy needs a topic (on the public ntfy.sh server anyone who knows
+  the topic can read it, so use a long random name or an access token).
+  - User Key: log in at pushover.net, it's at the top right (Your User Key).
+  - API Token: create an application at pushover.net/apps/build (any name, such
+    as GL Router), then copy its API Token.
+  - ntfy access token: only for a topic that needs a login. Create one in the
+    ntfy web app (Account > Access tokens > Create access token, Expires: never);
+    the phone app can't. Not the "Current browser session" token: it expires.
+  - PagerDuty Integration Key: in PagerDuty open the service, then Integrations,
+    add Events API V2 and copy its key. A problem opens an incident and its
+    recovery closes it; one-off events (a reboot, an update, the summary) open
+    and close at once. Who is alerted, and how (app, SMS, email), is set in
+    PagerDuty.
+  It also
+  asks what alerts call the router: Y keeps the name shown (a hostname someone
+  changed, else the model's name, such as Brume 3). A test message is sent first;
+  nothing changes unless it's accepted.
+{cli}
+• Choose Notification Events - which events send, and which bypass the schedule.
+• Set Notification Schedule - when messages may go out, and how they're delivered.
+{/cli}
+{web}
+  On this page it's the gear: its panel opens on the saved values, and a saved
+  key or token isn't shown - left empty, it's kept.
+• Notification Events and Notification Schedule - their own tabs.
+{/web}
+• Send Test Notification - checks the whole path to your phone.
+
+Notes
+─────
+• An alert that can't go out (outside the schedule, or no internet) is held and
+  sent when it can; Event History's Result column shows SENT, HELD or NOT SENT.
+• When a problem that was sent ends, a message says so ("Storage low ended").
+• The internet going down can only be reported once it's back: one message,
+  "Internet back", with how long it was down. For an alert during an outage, set
+  up Remote Monitoring (Router Health → Remote Monitoring).
+HELPEOF
+}
+show_choose_events_help() {
+    show_paged "Notification Events - Help" << 'HELPEOF'
+Notification Events - Quick Help
+
+What it does
+────────────
+{cli}
+Picks which events send a notification. Typing an event's number cycles it:
+Off -> Notify -> Notify + Bypass -> Off. Bypass means it sends at once, whatever
+the schedule says - for what can't wait, such as a service going down.
+
+Keys
+────
+• A number - cycle that event.
+• All - every event to Notify. None - every event off.
+• Confirm - save. Cancel - leave without saving.
+Planned Action shows what Confirm will change.
+{/cli}
+{web}
+Picks which events send a notification: Notify sends it, Bypass sends it at once,
+whatever the schedule says - for what can't wait, such as a service going down.
+Turning Bypass on turns Notify on.
+
+Switches
+────────
+• Each event's Notify and Bypass switch.
+• The switch under a column's name - every event on or off in that column.
+• Apply - save, after a confirm (pale until a switch changes).
+Planned Action shows what Apply will change.
+{/web}
+
+Notes
+─────
+• Event History records every event whether or not it sends.
+• Storage and Memory alert once when low, and once more if it reaches
+  critical.
+• Internet down / back sends one message once the internet is back. Remote
+  monitoring (Router Health → Remote Monitoring) alerts during an outage.
+• Persistence lost names what was set to persist but didn't come back
+  after a firmware update.
+HELPEOF
+}
+# the page's Notifications tab holds Events and the Schedule too: their help follows, in the menu's order
+show_notif_schedule_help() {
+    show_paged "Set Notification Schedule - Help" << 'HELPEOF'
+Set Notification Schedule - Quick Help
+
+What it does
+────────────
+Sets when messages may go out and how. The checks keep running whatever this says;
+only the messages wait. Events set to Bypass ignore it and send at once.
+
+Delivery
+────────
+• Immediate - each event sends as it happens, during the hours set below.
+• Daily Summary - one message a day, at its time, listing that day's events.
+• Immediate + Summary - both.
+{cli}
+A change shows the new value with what it was until you confirm it.
+
+Days
+────
+Typing a day's number cycles it: Off -> All day -> Specific hours -> Off. Specific
+hours asks From and To (0 cancels), then offers the same hours for the other days
+that send. Hours may cross midnight: 23:00-22:00 sends from 23:00 until 22:00 the
+next day.
+
+Keys
+────
+• All - every day all day. None - no day sends.
+• Set Delivery - choose the delivery and the summary's time.
+• Confirm - save. Cancel - leave without saving.
+{/cli}
+{web}
+Daily Summary hides the hours: the summary goes at its time.
+
+Days
+────
+Each day's Send switch, then All Day, or From and To for specific hours. Times are
+24-hour: type them (730 is 07:30, 1930 is 19:30) or pick the hour and minute. Hours
+may cross midnight: 23:00-22:00 sends from 23:00 until 22:00 the next day, and To
+says "(next day)". Copy to Other Days appears after you change a day's hours. From
+the same as To keeps Apply pale and says why.
+
+The switches in the Send and All Day headings set every day at once: Send turns
+every day on or off; All Day sets every day that sends to all day, or back to its
+own hours.
+
+Saving
+──────
+• Apply - save, after a confirm (pale until something changes).
+Planned Action shows what Apply will change.
+{/web}
+HELPEOF
+}
+rh_persist_toggle() {
+    if rh_persisted; then rh_persist_set 0; rh_persisted || { _persist_msg off "Router Health"; return 0; }
+    else rh_persist_set 1; rh_persisted && { _persist_msg on "Router Health"; return 0; }; fi
+    print_error "Persistence couldn't be changed, try again"
+}
+manage_router_health() {
+    local choice a _rs
+    if _rh_check_due; then clear; print_centered_header "Router Health"; spin_run "Checking router health" rh_check; fi
+    while true; do
+        clear
+        print_centered_header "Router Health"
+        rh_screen
+        printf "\n"
+        printf "%s%sHealth Checks\n" "$N1" "$NSEP"
+        printf "%s%sNotifications\n" "$N2" "$NSEP"
+        printf "%s%sRemote Monitoring\n" "$N3" "$NSEP"
+        printf "%s%sEvent History\n" "$N4" "$NSEP"
+        if rh_persisted; then a="Disable Persistence"; else a="Enable Persistence"; fi
+        printf "%s%s%s\n" "$N5" "$NSEP" "$a"
+        # back in Router mode with settings GL turned off: offered LAST, so no other number shifts (menu rule 3)
+        _rs=""; [ -n "$(nm_items)" ] && { _rs=6; printf "%s%sRestore Settings\n" "$N6" "$NSEP"; }
+        printf "%s%sMain Menu\n" "$N0" "$NSEP"
+        printf "%s Help\n" "$NQ"
+        printf "\nChoose [1-%s/0/?]: " "${_rs:-5}"
+        read -r choice || return 0; printf "\n"
+        [ -z "$_rs" ] && [ "$choice" = 6 ] && choice=invalid
+        case "$choice" in
+            1) rh_health_checks ;;
+            2) rh_notifications ;;
+            3) rh_remote_monitoring ;;
+            4) rh_event_history ;;
+            5) rh_persist_toggle; press_any_key ;;
+            6) nm_restore_screen ;;
+            0) return 0 ;;
+            \?|h|H|❓) show_router_health_help ;;
+            *) print_error "Invalid option"; sleep 1 ;;
+        esac
+    done
+}
+
 # -----------------------------
 # Startup
 # -----------------------------
 # Headless dispatch: every function is defined by here, so run the requested headless task
 # and exit BEFORE any interactive startup (installer / AGH checks / menu).
+_ab_keep_sync 2>/dev/null   # GL's A/B updater keeps only keep.d: mirror the keep list there (no-op elsewhere)
 if [ -n "${__GL_HEADLESS:-}" ]; then
     case "$1" in
-        --webui-persist-run) _glpersist_run; exit $? ;;
-        --api) shift; glu_api "$@"; exit $? ;;
-        --webui-refresh) _webui_refresh_if_stale; exit $? ;;
+        --webui-persist-run) PKG_WAIT=600; _glpersist_run; exit $? ;;   # unattended at boot: wait out GL's first-boot installs
+        --api) shift; glu_api "$@"; _r=$?; _ab_keep_sync 2>/dev/null; exit $_r ;;
+        # the Admin Panel page AND the add-ons in GL's own pages, as at an interactive start (an update from the page
+        # runs this: without the second, the add-ons kept the old code until the toolkit was next started)
+        --webui-refresh) _webui_refresh_if_stale; _r=$?; _glwebui_refresh_if_stale; exit $_r ;;
+        --health-check) rh_check; exit $? ;;
+        --netmode-sync) nm_mode_sync; exit 0 ;;
     esac
     exit 0
 fi
@@ -22847,6 +29679,8 @@ fi
 check_install_prompt "$@"
 printf "\n"
 check_self_update "$@"
+nm_tick 2>/dev/null   # keep the Router-mode copy GL's switch to Access Point mode would need (Router Health -> Restore Settings)
+aps_sync 2>/dev/null   # the network hook in place + Access Point Support in step with the mode (System Tweaks)
 
 # -----------------------------
 # Service Verification
@@ -22857,6 +29691,8 @@ check_self_update "$@"
 _agh_p=$(agh_presence)
 if [ "$_agh_p" = unsupported ]; then
     AGH_DISABLED=1
+elif [ "$_agh_p" = notmode ]; then
+    AGH_DISABLED=3
 elif [ "$_agh_p" = missing ]; then
     clear
     printf "%b\n" "$SPLASH"
@@ -22959,6 +29795,8 @@ area of the toolkit:
 • System Tweaks             – hardware, network, package and toolkit settings
 • System Benchmarks         – CPU, memory, disk and network speed tests
 • System Configuration      – read-only view of the router's UCI config
+• Router Health             – memory, storage, temperature, services, internet and
+                              updates at a glance, with health checks and Event History
 
 Getting around (the same keys work on every screen):
 • Type the number shown beside an item and press Enter to open it.
@@ -22972,6 +29810,7 @@ show_menu() {
     while true; do
         clear
         printf "%b\n" "$SPLASH"
+        _hn=$(rh_home_notice); [ -n "$_hn" ] && printf '%s\n' "$_hn" | _cli_notices
         printf "%b\n" "${CYAN}Please select an option:${RESET}\n"
         printf "%s%sShow Hardware Information\n" "$N1" "$NSEP"
         printf "%s%sAdGuardHome Control Center\n" "$N2" "$NSEP"
@@ -22979,11 +29818,12 @@ show_menu() {
         printf "%s%sSystem Benchmarks\n" "$N4" "$NSEP"
         printf "%s%sNetwork and VPN Tools\n" "$N5" "$NSEP"
         printf "%s%sView System Configuration (UCI)\n" "$N6" "$NSEP"
+        printf "%s%sRouter Health\n" "$N7" "$NSEP"
         printf "%s%sExit\n" "$N0" "$NSEP"
         printf "%s Help\n" "$NQ"
-        printf "\nChoose [1-6/0/?]: "
+        printf "\nChoose [1-7/0/?]: "
         read opt
-        
+        case "$opt:$_hn" in [1-7]:*update*) rh_home_ack ;; esac      # its updates were seen: off the menu until a new one
         case $opt in
             \?|h|H|❓) show_main_help ;;
             1) show_hardware_info ;;
@@ -22992,6 +29832,7 @@ show_menu() {
             4) benchmark_system ;;
             5) manage_vpn_tools ;;
             6) view_uci_config ;;
+            7) manage_router_health ;;
             0) clear; printf "\n"; print_success "Thanks for using GL.iNet Toolkit!"; printf "\n"; exit 0 ;;
             *) print_error "Invalid option"; sleep 1 ;;
         esac
@@ -23004,7 +29845,9 @@ show_menu() {
 _fw_post_check                # one-time: confirm a firmware update from Firmware Update really took
 _glpersist_show_report        # one-time report if a firmware update re-applied Web-UI tweaks
 _webui_refresh_if_stale       # the Admin Panel page follows a toolkit update (rewritten when it's stale)
+_glwebui_refresh_if_stale     # so do the Admin Panel add-ons (Web Terminal button, switch indicator, fan range)
 check_webui_prompt            # one-time offer: the Router Toolkit page in the Admin Panel menu
+check_health_prompt           # one-time question: Router Health's scheduled checks
 keycap_first_run_prompt       # one-time macOS Terminal keycap-gap calibration (mac profile only)
 # ALWAYS the last startup step: the menu clears the screen, so hold 2 s when any startup item printed a
 # message (print_* sets _STARTUP_MSG) - a clean start passes straight through. New startup items go ABOVE.

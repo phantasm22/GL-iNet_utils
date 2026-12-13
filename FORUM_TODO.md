@@ -5,8 +5,8 @@ These are research notes, not a plan: Vincent decides what gets built.
 Code references point at `glinet_utils.sh` on `main` (version 2026-12-11).
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-12 12:53 EST
-Last post read: #139
+Last updated: 2026-12-12 21:55 EST
+Last post read: #141
 Release baseline: #129 (2026-12-11 release, posted Dec 12). Only posts after it are open items.
 
 ---
@@ -20,13 +20,13 @@ Release baseline: #129 (2026-12-11 release, posted Dec 12). Only posts after it 
   2. Before pushing, explain the one unexplained difference in the build session's run: 229 menu screens recorded versus 230 the run before.
   3. Once shipped, a short follow-up to alans12 that updating the toolkit should clear the FAILED record on its own.
 
-## #133 - alans12: Router Health missing after updating the toolkit
+## #133 - alans12: Router Health missing after updating the toolkit - ANSWERED, folds into #140
 
 - **Problem:** After updating the toolkit, alans12 didn't see Router Health and asked for the right update procedure.
-- **Status:** We replied today as #137 (10:39 AM ET) with the update steps. No follow-up from alans12 yet. The build session started reproducing the update hand-off on one of Vincent's routers at 12:47 PM ET, running the update over a real terminal session the way a user would. Not confirmed yet where he looked for Router Health (main menu option 7, or the first entry on the Admin Panel page).
-- **Fix options:**
-  1. If the reproduction shows the old menu after an update: check the hand-off in `apply_update` (line ~1945), which copies to `$SCRIPT_PATH.new` and execs it, and whether the restarted copy runs the new version end to end.
-  2. If the terminal menu is right but the Admin Panel page is old: `_webui_refresh_if_stale` (line ~16386, called at startup) returns early when the toolkit runs from `/tmp`, so a copy started from there never rewrites the page. Refresh it from the installed copy instead, and check `_webui_complete` / `glwebui_cachebust` for a cached GL menu.
+- **Status:** We replied as #137 (Dec 12 10:39 AM ET) with the update steps. In #140 alans12 confirmed Router Health appeared once they clicked the refresh icon on the System Tweaks page, so the update itself worked and this is answered on the forum side. The remaining work is the menu refresh in #140. Close this item once the build session's update hand-off reproduction (started 12:47 PM ET Dec 12) doesn't show anything new.
+- **Earlier fix options** (only if the reproduction still shows a problem in the terminal menu):
+  1. Check the hand-off in `apply_update` (line ~1945), which copies to `$SCRIPT_PATH.new` and execs it.
+  2. `_webui_refresh_if_stale` (line ~16386) returns early when the toolkit runs from `/tmp`, so a copy started from there never rewrites the page.
   3. Show the running version in the main menu header so a poster can tell at a glance which copy is running.
 
 ## #134 - Pro4TLZZ: Ethernet Port page in Access Point mode (Flint 4 SFP+ as LAN) - UPDATED
@@ -37,6 +37,17 @@ Release baseline: #129 (2026-12-11 release, posted Dec 12). Only posts after it 
   1. Update the comment above `_aps_pages` (line ~27394) that calls a role change on an access point untested: it now has a Flint 4 test.
   2. If his firmware differs and the page doesn't show, check its view name against `_aps_pages` ("ethernet-port", "netport") and add the one his firmware uses.
   3. Optionally add a line to Access Point Support's help that the Ethernet Port page is where a Flint 4 sets SFP+ to LAN.
+
+## #140 - alans12: Router Health only showed after a page refresh - NEW
+
+- **Problem:** Follow-up to our #137. Router Health did not show in the Admin Panel menu until alans12 clicked the refresh icon at the top of the System Tweaks page. They suggest on-page text near the toolkit version and the update buttons saying a refresh is needed.
+- **Status:** We replied as #141 (Dec 12 9:49 PM ET) saying we'll look at having the menu refresh on its own after an update, or at least add a note by the update buttons. Vincent's call on which.
+- **Likely cause:** GL's Admin Panel reads its menu once at page load, so pages a toolkit update adds don't appear until the page reloads. (From a code read, not verified on a router.)
+- **Fix options:**
+  1. Reload the page automatically when an update run from Toolkit Management finishes, the same way the code already does for Access Point Support (`_ws_result_reload` ~line 23998 sets `glreload`). The update job's directory or name wasn't confirmed. Covers page updates only.
+  2. On page load, compare the panel's menu with the toolkit's page list (for example a hash) and show a refresh banner or reload once if they differ. Also covers updates run from the terminal.
+  3. Note only: a line next to the version row and update buttons (`ws_act update` ~line 25542) saying to refresh the page after an update.
+- **Recommendation from the readout:** option 1, plus option 2 if terminal updates matter.
 
 ---
 

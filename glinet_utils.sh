@@ -2,7 +2,7 @@
 # GL.iNet Router Toolkit
 # Author: phantasm22
 # License: GPL-3.0
-# Version: 2026-12-11
+# Version: 2026-12-13
 #
 # ── Versioning (bump the line above before every push to GitHub) ─────────────
 # The self-updater compares this value as a plain string (test's \> operator),
@@ -12275,15 +12275,38 @@ _is_toolkit_file() {
     head -1 "$1" 2>/dev/null | grep -q '^#!' || return 1
     grep -q '^# Version:' "$1" 2>/dev/null
 }
+# A copy's version, read the way the Admin Panel page reads it (its first 2 KB). Versions are dates, with a time
+# for a second release that day (2026-12-12 < 2026-12-12_10:01), so they compare as text
+_tk_ver() { head -c 2048 "$1" 2>/dev/null | grep -m1 '^# Version:' | awk '{print $3}' | tr -d '\r'; }
+_tk_newer() { [ -n "$1" ] && [ -n "$2" ] && [ "$1" \> "$2" ]; }   # <version a> <version b>: a is newer
 
 check_install_prompt() {
-    local ip_ans
+    local ip_ans iv tv
     [ "$SCRIPT_PATH" = "$INSTALL_PATH" ] && return
     [ "$INSTALL_PROMPTED" -eq 1 ] && return
     _is_toolkit_file "$SCRIPT_PATH" || return   # piped/stdin run: no real file to install, don't offer
 
-    print_info "Installing to $INSTALL_PATH makes it a system command that runs from anywhere"
-    printf "Install as a system command? [Y/n]: "
+    # an installed copy changes the question (forum #133: "Install as a system command?" read like a first install,
+    # a "no" kept the older copy as the command and the page). Same version: nothing to ask. Older: replace it.
+    # Newer: replacing it is a downgrade, so the default is No
+    iv=$(_tk_ver "$INSTALL_PATH"); tv=$(_tk_ver "$SCRIPT_PATH")
+    if _is_toolkit_file "$INSTALL_PATH" && [ -n "$iv" ]; then
+        [ "$iv" = "$tv" ] && return
+        if _tk_newer "$iv" "$tv"; then
+            printf "Replace the newer installed copy (%s) with this one (%s)? [y/N]: " "$iv" "$tv"
+            read -r ip_ans; printf "\n"
+            case "$ip_ans" in
+                y|Y) do_install_to_sbin "$@" ;;
+                *) sed -i 's/^INSTALL_PROMPTED=0/INSTALL_PROMPTED=1/' "$SCRIPT_PATH"
+                   print_info "No change"; print_info "The installed copy ($iv) still runs as glinet_utils"; STARTUP_NOTICE=1 ;;
+            esac
+            return
+        fi
+        printf "Replace the older installed copy (%s) with this one (%s)? [Y/n]: " "$iv" "$tv"
+    else
+        print_info "Installing to $INSTALL_PATH makes it a system command that runs from anywhere"
+        printf "Install as a system command? [Y/n]: "
+    fi
     read -r ip_ans
     printf "\n"
     case "$ip_ans" in
@@ -12291,7 +12314,9 @@ check_install_prompt() {
             # remember the "no" until the next update replaces this file (the line carries a comment, so match
             # its start - the old "=0$" match never fired, so this was asked on every run)
             sed -i 's/^INSTALL_PROMPTED=0/INSTALL_PROMPTED=1/' "$SCRIPT_PATH"
-            print_info "Skipped - install it later in System Tweaks → Toolkit Management"
+            # with a copy installed, Toolkit Management only offers to switch to it, so it isn't the way back here
+            if [ -n "$iv" ]; then print_info "No change"; print_info "The installed copy ($iv) still runs as glinet_utils"
+            else print_info "Skipped - install it later in System Tweaks → Toolkit Management"; fi
             STARTUP_NOTICE=1
             ;;
         *)
@@ -12301,7 +12326,7 @@ check_install_prompt() {
 }
 
 do_install_to_sbin() {
-    local persist_ans
+    local persist_ans _wl
     # Never copy anything that isn't this toolkit (see _is_toolkit_file). A piped run mis-resolves
     # SCRIPT_PATH to /bin/sh -> busybox; copying that would brick the installed command.
     if ! _is_toolkit_file "$SCRIPT_PATH"; then
@@ -12318,6 +12343,13 @@ do_install_to_sbin() {
         return 1
     fi
     print_success "Installed to $INSTALL_PATH with settings kept"
+    # an install is the person's choice of copy, an older one included: the page's list becomes the installed copy and
+    # this one, so a newer copy elsewhere stops answering it (the installed copy's start then rewrites the page)
+    if webui_installed; then
+        _wl=$(grep -m1 '^local CANDIDATES' "$WEBUI_RPC")
+        if ! _webui_write_rpc "$(_webui_paths)"; then print_warning "The Admin Panel page still uses the copy it had"
+        elif [ "$(grep -m1 '^local CANDIDATES' "$WEBUI_RPC")" != "$_wl" ]; then _webui_nginx_reload >/dev/null 2>&1; fi
+    fi
 
     if ! toolkit_persistence_enabled; then
         printf "\nPersist across firmware upgrades? [Y/n]: "
@@ -12981,18 +13013,24 @@ local cjson = require "cjson"
 local M = {}
 
 -- written by the toolkit: the installed command first, then the copy that installed this page; must
--- really be the toolkit (an old installer bug once copied busybox to /usr/sbin/glinet_utils)
+-- really be the toolkit (an old installer bug once copied busybox to /usr/sbin/glinet_utils). The page runs the
+-- NEWEST of them, the installed one on a tie: a newer copy that wrote the page while an older one stayed installed
+-- would otherwise get menu entries the older copy answers "Unknown screen" (forum #133, 2026-12-12). The toolkit's
+-- _webui_page_copy picks the same way
 local CANDIDATES = { @GLU_PATHS@ }
 
 local function toolkit()
+    local best, bestv
     for _, path in ipairs(CANDIDATES) do
         local f = io.open(path, "r")
         if f then
             local head = f:read(2048) or ""
             f:close()
-            if head:find("# Version:", 1, true) then return path end
+            local v = head:sub(1, 2) == "#!" and head:match("\n# Version:[ \t]*([^%s]+)")
+            if v and (not bestv or v > bestv) then best, bestv = path, v end
         end
     end
+    return best
 end
 
 local function fail(text)
@@ -14815,6 +14853,19 @@ const gen = {
     if (st.glreload && embedded) {
       carryKeep(st.message, det.open);
       setTimeout(() => { try { parent.location.reload(); } catch (e) {} }, 1800);
+    } else if (st.menu && embedded) {
+      // the same for any change to GL's menu files since GL's Admin Panel loaded: a toolkit update that adds a screen
+      // (forum #140: Router Health showed only after a refresh), from this page or the terminal. Once per change: the
+      // fingerprint is noted per Admin Panel load (its timeOrigin), so a fresh load never reloads
+      try {
+        const t = String(parent.performance.timeOrigin), k = "glu_menu";
+        const seen = JSON.parse(sessionStorage.getItem(k) || "null");
+        sessionStorage.setItem(k, JSON.stringify({ t: t, m: st.menu }));
+        if (seen && seen.t === t && seen.m !== st.menu) {
+          carryKeep(st.message, det.open);
+          setTimeout(() => { try { parent.location.reload(); } catch (e) {} }, 1800);
+        }
+      } catch (e) {}
     }
     helpFor = { feature: SCREEN, tab: gen.tab };
     $("title").textContent = st.title || $("title").textContent;
@@ -16335,13 +16386,9 @@ WEBUI_DEP=luci-lib-nixio
 _webui_dep_ok() { lua -e 'require "nixio"' >/dev/null 2>&1; }
 _webui_dep_install() { _webui_dep_ok || install_package "$WEBUI_DEP"; }   # on screen: index update + install, or its failure report
 webui_enable() {   # write every file, reload, verify the page is served; 0 only when it is
-    local paths i=0
+    local i=0
     webui_supported && _webui_toolkit_ok || return 1
-    paths="\"$INSTALL_PATH\""
-    if [ "$SCRIPT_PATH" != "$INSTALL_PATH" ] && _is_toolkit_file "$SCRIPT_PATH"; then
-        case "$SCRIPT_PATH" in /tmp/*) ;; *) paths="$paths, \"$SCRIPT_PATH\"" ;; esac
-    fi
-    _webui_write_rpc "$paths" && _webui_write_page && _webui_write_sampler && _webui_write_view && _webui_write_menu && _webui_write_nginx || return 1
+    _webui_write_rpc "$(_webui_paths)" && _webui_write_page && _webui_write_sampler && _webui_write_view && _webui_write_menu && _webui_write_nginx || return 1
     if ! _webui_nginx_reload; then rm -f "$WEBUI_NGINX"; return 1; fi
     md5sum < "$(_webui_sampler_src)" | cut -c1-32 > "$WEBUI_BUILD"   # which toolkit wrote these files
     # back after a firmware update too - when the toolkit itself is installed (the boot service runs that copy)
@@ -16383,12 +16430,39 @@ webui_toggle() {
 # The page's files are written FROM the toolkit, so a toolkit update leaves them behind until they're written
 # again: at startup, when the running toolkit isn't the one that wrote them, write them again (quietly - the
 # page simply shows the new version). Keyed on a checksum, so a same-version build counts too.
+# The copies the page may run: the installed command, then this copy (never a /tmp copy - gone at reboot)
+_webui_paths() {
+    local paths="\"$INSTALL_PATH\""
+    if [ "$SCRIPT_PATH" != "$INSTALL_PATH" ] && _is_toolkit_file "$SCRIPT_PATH"; then
+        case "$SCRIPT_PATH" in /tmp/*) ;; *) paths="$paths, \"$SCRIPT_PATH\"" ;; esac
+    fi
+    printf '%s' "$paths"
+}
+# The copy the page runs now: the newest of its candidates, the first listed on a tie (as its /rpc module picks)
+_webui_page_copy() {
+    local f v best="" bv=""
+    [ -f "$WEBUI_RPC" ] || return 1
+    for f in $(grep -m1 '^local CANDIDATES' "$WEBUI_RPC" | grep -o '"/[^"]*"' | tr -d '"'); do
+        head -c 2 "$f" 2>/dev/null | grep -q '^#!' || continue
+        v=$(_tk_ver "$f"); [ -n "$v" ] || continue
+        if [ -z "$bv" ] || _tk_newer "$v" "$bv"; then best=$f; bv=$v; fi
+    done
+    [ -n "$best" ] && printf '%s\n' "$best"
+}
 _webui_refresh_if_stale() {
+    local pc
     # a throwaway copy in /tmp never rewrites it: the page runs the installed copy (a /tmp copy is never one of its
     # candidates), so this copy's screens + sampler would point GL's menu at screens that copy doesn't know
     case "$SCRIPT_PATH" in /tmp/*) return 0 ;; esac
     # present in ANY layout (the first version had one menu entry) counts - an older layout is stale too
     [ -f "$WEBUI_RPC" ] && [ -f "$WEBUI_PAGE" ] && webui_supported && _webui_toolkit_ok || return 0
+    # an older copy leaves the page to the newer one it runs: rewriting it would give the page this copy's menu
+    # while the newer copy answers it, and the two would undo each other at every start
+    pc=$(_webui_page_copy)
+    if [ -n "$pc" ] && [ "$pc" != "$SCRIPT_PATH" ] && _tk_newer "$(_tk_ver "$pc")" "$(_tk_ver "$SCRIPT_PATH")"; then
+        print_info "The Admin Panel page uses the newer copy at $pc ($(_tk_ver "$pc"))"
+        return 0
+    fi
     _webui_complete && [ "$(cat "$WEBUI_BUILD" 2>/dev/null)" = "$(md5sum < "$(_webui_sampler_src)" | cut -c1-32)" ] && return 0
     _webui_dep_install   # a page turned on before nixio was its dependency (failing, it says why; the page still updates)
     if spin_run "Updating the Admin Panel page" webui_enable; then return 0; fi
@@ -18960,6 +19034,10 @@ A hub for the toolkit's VPN utilities:
     stops fragmenting and silently losing throughput.
   • Remote LAN Access - reach the LAN behind the far end of a tunnel (which
     GL.iNet's own "Allow Remote Access to LAN" toggle does not fully set up).
+  • Network Bandwidth Limiter - cap the speed of a network (Guest, IoT, ...).
+  • SSH Key Management - add or remove the keys that can sign in over SSH.
+  • Mesh Guest & IoT - carry the Guest and IoT networks to GL.iNet mesh
+    nodes, kept apart from the main network.
 
 Getting around
 ──────────────
@@ -19237,9 +19315,10 @@ manage_vpn_tools() {
         printf "%s%sRemote LAN Access\n" "$N2" "$NSEP"
         printf "%s%sNetwork Bandwidth Limiter\n" "$N3" "$NSEP"
         printf "%s%sSSH Key Management\n" "$N4" "$NSEP"
+        printf "%s%sMesh Guest & IoT\n" "$N5" "$NSEP"
         printf "%s%sMain Menu\n" "$N0" "$NSEP"
         printf "%s Help\n" "$NQ"
-        printf "\nChoose [1-4/0/?]: "
+        printf "\nChoose [1-5/0/?]: "
         read -r vpn_choice
         printf "\n"
         case "$vpn_choice" in
@@ -19247,6 +19326,7 @@ manage_vpn_tools() {
             2) manage_remote_lan_access ;;
             3) manage_netlimit ;;
             4) manage_ssh_keys ;;
+            5) manage_mesh_guest_iot ;;
             0) return ;;
             \?|h|H|❓) show_vpntools_help ;;
             *) print_error "Invalid option"; sleep 1 ;;
@@ -19898,8 +19978,19 @@ _fw_vercmp() { awk -v a="$1" -v b="$2" 'BEGIN{na=split(a,x,".");nb=split(b,y,"."
 # plan (what a picker calls it) UPDATE / DOWNGRADE in the current channel, INSTALL for another, SAME for the installed build.
 # One awk pass for a whole list (the page's table took a cut / awk per field per build: 0.7 s on MIPS).
 # < "idx|<row>" lines -> idx|PLAN|channel|label|released|MB|DIRECTION
+# When the installed build was made (epoch, 0 when unknown): its own file in GL's catalogue when it's there (same
+# version + build), else GL's /etc/version.date - the build machine's clock, China time (UTC+8: a Flint 2's kernel
+# stamp 02:11 UTC = its version.date 10:12). GL's file timestamp lands 17-75 min after it (measured on 3 routers).
+_fw_cur_epoch() {
+    local e
+    e=$(awk -F'|' -v v="${FW_CUR_VER%%-op*}" -v b="${FW_CUR_BUILD:-0}" 'b + 0 > 0 && $10 == v && $8 == b && $7 + 0 > 0 { print $7; exit }' \
+        "${FW_TMP:-/tmp/.glfw}/cat" 2>/dev/null)
+    [ -n "$e" ] || e=$(TZ=CST-8 date -d "$(cat "$FW_ETC/version.date" 2>/dev/null)" +%s 2>/dev/null)
+    case "$e" in ''|*[!0-9]*) e=0 ;; esac
+    printf '%s' "$e"
+}
 _fw_table_rows() {
-    awk -F'|' -v cv="${FW_CUR_VER%%-op*}" -v cb="${FW_CUR_BUILD:-0}" -v cc="$FW_CUR_CHAN" -v cl="$FW_CUR_LABEL" '
+    awk -F'|' -v cv="${FW_CUR_VER%%-op*}" -v cb="${FW_CUR_BUILD:-0}" -v cc="$FW_CUR_CHAN" -v cl="$FW_CUR_LABEL" -v ie="$(_fw_cur_epoch)" '
         function vercmp(a, b,   x, y, na, nb, n, i, p, q) { na = split(a, x, "."); nb = split(b, y, "."); n = na > nb ? na : nb
             for (i = 1; i <= n; i++) { p = x[i] + 0; q = y[i] + 0; if (p > q) return 1; if (p < q) return -1 }
             return 0 }
@@ -19907,9 +19998,15 @@ _fw_table_rows() {
           if (c == 1) d = "UPGRADE"
           else if (c == -1) d = "DOWNGRADE"
           else {
-              if (bd ~ /^[0-9]+$/ && bd + 0 > 0 && cb ~ /^[0-9]+$/ && cb + 0 > 0) {
-                  if (bd + 0 > cb + 0) d = "UPGRADE"; else if (bd + 0 < cb + 0) d = "DOWNGRADE"; else if (ch == cc) d = "SAME"
-              }
+              # the same version: the same build is SAME. Otherwise the newer build DATE wins when the two are more
+              # than 2 h apart (channels count builds apart: a Slate 7 nightly 4.11.0 was build 1207 from 11-17, its
+              # newer beta2 build 1202 from 12-03; the file timestamp trails the build by up to 75 min). Closer or
+              # undated, the build number decides
+              nb = (bd ~ /^[0-9]+$/ && bd + 0 > 0 && cb ~ /^[0-9]+$/ && cb + 0 > 0)
+              if (nb && bd + 0 == cb + 0) { if (ch == cc) d = "SAME" }
+              else if ($8 + 0 > 0 && ie + 0 > 0 && $8 + 0 > ie + 7200) d = "UPGRADE"
+              else if ($8 + 0 > 0 && ie + 0 > 0 && $8 + 0 < ie - 7200) d = "DOWNGRADE"
+              else if (nb) { if (bd + 0 > cb + 0) d = "UPGRADE"; else d = "DOWNGRADE" }
               if (d == "" && lb == cl && ch == cc) d = "SAME"
               if (d == "") d = "UPGRADE"
           }
@@ -19940,7 +20037,9 @@ _fw_status_rows() {   # <items not persisted> <latest history state file or "">
     echo "Channel|$FW_CUR_CHAN|$(ws_lc "$FW_CUR_CHAN")||0"
     echo "Version|$FW_CUR_LABEL|fact||1"
     case "$FW_UPD" in
-        AVAILABLE) echo "Update|AVAILABLE|yellow|$(_fw_build_plain "$(_fw_field "$FW_UPD_ROW" 2)")|1" ;;
+        # when the label can't tell it from the installed build (a nightly's label is just "4.11.0"), its date does
+        AVAILABLE) t=$(_fw_field "$FW_UPD_ROW" 2)
+                   echo "Update|AVAILABLE|yellow|$(_fw_build_plain "$t")$( { [ "$t" = "$FW_CUR_LABEL" ] || [ "$t" = "$(_fw_field "$FW_UPD_ROW" 10)" ]; } && printf ', %s' "$(_fw_field "$FW_UPD_ROW" 9)")|1" ;;
         UPTODATE)  echo "Update|UP TO DATE|green||1" ;;
         NONE)      echo "Update|NONE|grey|no $(printf '%s' "$FW_CUR_CHAN" | tr 'A-Z' 'a-z') builds|1" ;;
         *)         echo "Update|UNKNOWN|grey|offline|1" ;;
@@ -20193,6 +20292,10 @@ _fw_begin() {   # <row> <keep|wipe> <risk-file>
     {
         printf 'when=%s\nstatus=started\nmode=%s\n' "$(_fw_now)" "$2"
         printf 'from=%s\nfrom_chan=%s\nto=%s\nto_chan=%s\n' "$FW_CUR_LABEL" "$FW_CUR_CHAN" "$(_fw_field "$1" 2)" "$(_fw_field "$1" 1)"
+        # what proves the flash took: version + build, not the label (GL's file name can say "release" for a
+        # router that reports "release1")
+        printf 'from_ver=%s\nfrom_type=%s\nfrom_build=%s\nto_ver=%s\nto_build=%s\n' "${FW_CUR_VER%%-op*}" "$FW_CUR_TYPE" \
+            "$FW_CUR_BUILD" "$(_fw_field "$1" 10)" "$(_fw_field "$1" 8)"
         printf 'lan=%s\nkeys=%s\n' "$(uci -q get network.lan.ipaddr 2>/dev/null)" "$n"
         printf 'toolkit_kept=%s\n' "$(toolkit_persistence_enabled && echo 1 || echo 0)"
         printf 'agh=%s\n' "$( [ -f "$AGH_INIT" ] && { is_agh_running && echo running || echo stopped; } || echo none)"
@@ -20389,6 +20492,34 @@ _fw_end() {   # <status> [note] - close the record for an attempt that didn't fl
 # back - packages re-installing, a service starting), [REMOVED] (expected: it wasn't set to persist).
 # Writes an "After the update" section to the log, sets the status, and prints a short summary when
 # $2 = show. Re-runnable: a PENDING result is checked again on the next start / Firmware Update visit.
+# Did the flash take? <state-file> -> 0 the router runs the target build, 1 nothing changed, 2 another build runs.
+# By version + build number: GL's file name and the router can label the same build differently ("4.11.4_release"
+# vs release1), and a nightly has no label. The order:
+#   - the target's version and build                                      -> took
+#   - the target's version, a build other than before (a name mismatch)   -> took
+#   - the same version, type and build as before (a reinstall excepted)   -> nothing changed
+#   - anything else                                                        -> another build
+# A record from before the version/build keys compares labels, ignoring the number after the type.
+_fw_took() {
+    local st="$1" cv tv tb fv ft fb n
+    cv=${FW_CUR_VER%%-op*}; tv=$(_fw_st "$st" to_ver); tb=$(_fw_st "$st" to_build)
+    fv=$(_fw_st "$st" from_ver); ft=$(_fw_st "$st" from_type); fb=$(_fw_st "$st" from_build)
+    if [ -z "$tv" ]; then
+        n='s/(release|beta|rc|snapshot|nightly)[0-9]*/\1/'
+        [ "$(printf '%s' "$FW_CUR_LABEL" | sed -E "$n")" = "$(_fw_st "$st" to | sed -E "$n")" ] && return 0
+        [ "$FW_CUR_LABEL" = "$(_fw_st "$st" from)" ] && return 1
+        return 2
+    fi
+    if [ "$cv" = "$tv" ]; then
+        [ "${tb:-0}" -gt 0 ] 2>/dev/null && [ "$FW_CUR_BUILD" = "$tb" ] && return 0
+        [ "$cv|$FW_CUR_TYPE|$FW_CUR_BUILD" != "$fv|$ft|$fb" ] && return 0
+        # unchanged: a reinstall of the installed build looks the same before and after (the A/B slot decides there)
+        [ "$fv" = "$tv" ] && { [ "${tb:-0}" = 0 ] || [ "$fb" = "$tb" ]; } && return 0
+        return 1
+    fi
+    [ "$cv|$FW_CUR_TYPE|$FW_CUR_BUILD" = "$fv|$ft|$fb" ] && return 1
+    return 2
+}
 _fw_health() {   # <state-file> [show]
     local st="$1" show="${2:-}" log="${1%.state}.log" want chan mode age up iss=0 pen=0 okn=0 p n now t
     local out="${FW_TMP:-/tmp/.glfw}/health.$$" busy=0 rpt=/dev/null
@@ -20406,15 +20537,18 @@ _fw_health() {   # <state-file> [show]
     [ "$age" -gt "$FW_PENDING_MAX" ] && { busy=0; up=99999; }
     _r() { printf '%s|%s\n' "$1" "$2" >> "$out"; case "$1" in OK) okn=$((okn+1)) ;; ISSUE) iss=$((iss+1)) ;; PENDING) pen=$((pen+1)) ;; esac; }
     _fw_cur
-    local took=1 sb sn=""; [ "$FW_CUR_LABEL" = "$want" ] || took=0
+    local took=1 sb sn="" tk=0; _fw_took "$st" || { tk=$?; took=0; }
     # GL's A/B updater writes the other slot and switches to it: the same slot means nothing was flashed, even when
     # the version matches (a reinstall)
     sb=$(_fw_st "$st" ab_slot); [ -n "$sb" ] && sn=$(_fw_ab_slot)
     [ -n "$sn" ] && [ "$sn" = "$sb" ] && took=0
-    if [ "$took" = 1 ]; then _r OK "Firmware: $want on the $chan channel"
+    # the record names the build that runs (GL's file name can label it differently)
+    [ "$took" = 1 ] && [ "$FW_CUR_LABEL" != "$want" ] && { _fw_st_set "$st" to "$FW_CUR_LABEL"; want=$FW_CUR_LABEL; }
+    if [ "$took" = 1 ]; then _r OK "Firmware: $FW_CUR_LABEL on the $chan channel"
         [ -n "$sn" ] && _r OK "A/B slot: $sn (was $sb)"
     else
-        if [ "$FW_CUR_LABEL" = "$want" ]; then _r ISSUE "Firmware: the reinstall of $want didn't take"
+        if [ "$tk" = 2 ]; then _r ISSUE "Firmware is $FW_CUR_LABEL (build ${FW_CUR_BUILD:-?}), not the $want this update installed"
+        elif [ "$FW_CUR_LABEL" = "$want" ]; then _r ISSUE "Firmware: the reinstall of $want didn't take"
         else _r ISSUE "Firmware is still $FW_CUR_LABEL - the update to $want didn't take"; fi
         [ -n "$sn" ] && [ "$sn" = "$sb" ] && _r ISSUE "A/B slot: still $sn - the updater didn't switch slots"
         # GL's A/B updater (Mudi 7) keeps its own log across a failed run: its last error says why
@@ -20521,8 +20655,8 @@ _fw_health() {   # <state-file> [show]
         case "$now" in
             failed) if [ "$FW_CUR_LABEL" = "$want" ]; then print_error "The reinstall of $want didn't take"
                     else print_error "Firmware is still $FW_CUR_LABEL - the update to $want didn't take"; fi ;;
-            ok)     print_success "Firmware updated to $want on the $chan channel - everything came back ($okn checks)" ;;
-            *)      print_success "Firmware updated to $want on the $chan channel" ;;
+            ok)     print_success "Firmware updated to $FW_CUR_LABEL on the $chan channel - everything came back ($okn checks)" ;;
+            *)      print_success "Firmware updated to $FW_CUR_LABEL on the $chan channel" ;;
         esac
         [ "$iss" -gt 0 ] && print_warning "$(grep '^ISSUE|' "$out" | cut -d'|' -f2- | _fw_wrap 84 2 | awk 'NR==1{printf "%s",$0; next}{printf "\\n%s",$0}')"
         [ "$pen" -gt 0 ] && print_info "Not back yet:\n$(grep '^PENDING|' "$out" | cut -d'|' -f2- | _fw_wrap 84 2 | awk 'NR==1{printf "%s",$0; next}{printf "\\n%s",$0}')"
@@ -20551,8 +20685,19 @@ _fw_bin_runs() {   # <binary>
     printf '%s' "$out" | grep -qiE 'error loading shared librar|error relocating|symbol not found' && return 1
     return 0
 }
+# A FAILED that reached the flash and runs its build now was misread (2026-12-11: the label check took GL's
+# "4.11.4 release" file for another build than the router's "release1"): it goes back to the health check, once.
+# The toolkit's start and the page's Firmware Update tab both run it before they read the record.
+_fw_misread_fix() {   # <state-file>
+    [ -n "$1" ] && [ "$(_fw_st "$1" status)" = failed ] && [ -n "$(_fw_st "$1" flashed_at)" ] || return 0
+    _fw_cur
+    _fw_took "$1" || return 0
+    _fw_st_set "$1" status flashing
+    printf 'Checked again %s: the router runs %s, so the FAILED above misread the firmware name\n' "$(_fw_now)" "$FW_CUR_LABEL" >> "${1%.state}.log"
+}
 _fw_post_check() {
     local st; st=$(_fw_hist_latest); [ -n "$st" ] || return 0
+    _fw_misread_fix "$st"
     # at startup it's its own block: a blank line from the update check above (the final step adds the one below)
     case "$(_fw_st "$st" status)" in flashing|pending) printf "\n"; _fw_health "$st" show; FW_HEALTH_SHOWN=1; _STARTUP_GAP=1 ;; esac
 }
@@ -23787,8 +23932,15 @@ ws_args() {   # WS_ARGS (k=v lines from the page) -> the value of <key>
 }
 
 # the spec lines -> one JSON object for the page
+# a fingerprint of GL's menu (each file's name and content) and of this page's own code: the page reloads GL's Admin
+# Panel when it changes (forum #140) - a new screen in the menu, or an update's new page code the open tab still runs.
+# Content, not times: busybox ls shows minutes only, so an update in the minute the page loaded went unseen
+_ws_menu_stamp() {
+    local f
+    for f in "${WEBUI_MENU_DIR:-/usr/share/oui/menu.d}"/*.json "$WEBUI_PAGE"; do [ -f "$f" ] && { echo "${f##*/}"; cat "$f"; }; done 2>/dev/null | md5sum | cut -c1-12
+}
 _ws_json() {   # <screen> <tab>
-    tr -d '\r' | sed "s/$(printf '\033')\\[[0-9;]*[A-Za-z]//g" | awk -F '\t' -v scr="$1" -v tsel="$2" '
+    tr -d '\r' | sed "s/$(printf '\033')\\[[0-9;]*[A-Za-z]//g" | awk -F '\t' -v scr="$1" -v tsel="$2" -v menu="$(_ws_menu_stamp)" '
     function rep(s, ch, w,  n, p, i, o) { n = split(s, p, ch); o = p[1]; for (i = 2; i <= n; i++) o = o w p[i]; return o }
     function e(s) { s = rep(s, "\\", "\\\\"); s = rep(s, "\"", "\\\""); s = rep(s, "\001", "\\n"); gsub(/[\002-\037]/, " ", s); return "\"" s "\"" }
     function cell(s,  t) { if (s ~ /^~[a-z]+~/) { t = s; sub(/^~/, "", t); sub(/~.*/, "", t); sub(/^~[a-z]+~/, "", s); return "{\"text\":" e(s) ",\"tone\":" e(t) "}" } return e(s) }
@@ -23832,7 +23984,8 @@ _ws_json() {   # <screen> <tab>
     END { flushcard(); flushact()
         m = msg == 1 ? "{\"tone\":" e(mt) ",\"text\":" e(mx) ",\"details\":[" md "],\"fix\":" e(mf) (mj != "" ? ",\"job\":" e(mj) : "") "}" : "null"
         printf "{\"ok\":true,\"screen\":%s,\"title\":%s,\"tab\":%s,\"tabs\":[%s],\"message\":%s,\"notices\":[%s],\"actions\":[%s],\"cards\":[%s],\"live\":%d,\"job\":%s,\"reader\":%s%s}\n", \
-            e(scr), e(title), e(tsel), tabs, m, snot, pacts, cards, live, (job == "" ? "null" : job), (reader == "" ? "null" : reader), (glr ? ",\"glreload\":true" : "") }'
+            e(scr), e(title), e(tsel), tabs, m, snot, pacts, cards, live, (job == "" ? "null" : job), (reader == "" ? "null" : reader), \
+            (glr ? ",\"glreload\":true" : "") (menu != "" ? ",\"menu\":" e(menu) : "") }'
 }
 
 # A menu screen's own coloured text -> cards: a heading at column 0 starts a card; a section whose lines are all
@@ -25583,7 +25736,7 @@ _wj_tweaks_toolkit() {
             space_preflight "$(dirname "$SCRIPT_PATH")" 0 "$(( ($(wc -c < "$f") + 1023) / 1024 ))" "the toolkit update" </dev/null || { rm -f "$f"; return 1; }
             if cp "$f" "$SCRIPT_PATH.new" && chmod 755 "$SCRIPT_PATH.new" && mv "$SCRIPT_PATH.new" "$SCRIPT_PATH"; then
                 rm -f "$f"; print_success "Updated to $(grep -m1 '^# Version:' "$SCRIPT_PATH" | awk '{print $3}')"
-                __GL_HEADLESS=1 sh "$SCRIPT_PATH" --webui-refresh && print_info "Admin Panel pages refreshed - reload this page"
+                __GL_HEADLESS=1 sh "$SCRIPT_PATH" --webui-refresh && print_info "Admin Panel pages refreshed"
             else rm -f "$f" "$SCRIPT_PATH.new"; print_warning "Could not write $SCRIPT_PATH (permissions?)"; return 1; fi ;;
     esac
 }
@@ -25621,11 +25774,10 @@ _ws_tweaks_firmware() {
     [ "$ok" = 1 ] && _fw_risk_scan keep >/dev/null 2>&1
     ws_card Status
     need=$(awk -F'|' '$1=="Packages" {n += split($2, a, ", "); next} NF {n++} END {print n+0}' "${FW_TMP:-/tmp/.glfw}/risk.keep" 2>/dev/null); : "${need:=0}"
-    ls=$(_fw_hist_latest)
+    ls=$(_fw_hist_latest); _fw_misread_fix "$ls"
     # the menu's notices and STATUS rows, from the same functions (_fw_status_notices, _fw_status_rows)
     _fw_status_notices "$need" "$ok" web | while IFS= read -r t; do _ws_notice_rec "$t"; done
     _fw_status_rows "$need" "$ls" | while IFS='|' read -r l v t n lv; do ws_row "$l" "$v" "$t" "" "$n" "$lv"; done
-    # back from a flash: the same health re-check the menu runs when it opens
     # back from a flash: the same post-update check the toolkit runs at startup (_fw_post_check), its report shown once
     local hrep=""
     case "$(_fw_st "$ls" status 2>/dev/null)" in flashing|pending) [ -n "$ls" ] && hrep=$(_fw_health "$ls" show 2>&1 </dev/null) ;; esac
@@ -25700,7 +25852,7 @@ _wa_tweaks_firmware() {
 # ---- Network and VPN Tools ------------------------------------------------------------------------------------
 _wt_net() {
     printf '%s\t%s\t%s\n' mtu "MTU Optimizer" show_mtu_help rla "Remote LAN Access" show_rla_help \
-        limiter "Bandwidth Limiter" show_netlimit_help ssh "SSH Keys" show_ssh_help
+        limiter "Bandwidth Limiter" show_netlimit_help ssh "SSH Keys" show_ssh_help mesh "Mesh Guest & IoT" show_mesh_gi_help
 }
 # VPN MTU Optimizer: one card per tunnel (the menu pages them), the same state (_mtu_state) and actions
 _ws_net_mtu() {
@@ -26045,6 +26197,340 @@ NLEOF
             else print_error "The limit couldn't be applied"; tail -5 "$SPIN_LOG" 2>/dev/null; fi ;;
     esac
 }
+
+# -----------------------------
+# Mesh Guest & IoT
+# -----------------------------
+# GL's mesh (4.11: gl-mesh + prplMesh) has a working "traffic separation" that carries the main router's Guest and IoT
+# networks to mesh nodes on their own VLANs (Guest 4002, IoT 4003), and no switch for it in GL's Admin Panel. GL's own
+# default turns it on (/lib/gl-mesh/default/vendor.sh mesh_ts_enabled=1), but only when GL builds the Wi-Fi settings
+# from scratch: a router updated to 4.11 with its settings kept has it off, and a node's Guest and IoT Wi-Fi then lead
+# nowhere (no address, no DHCP). Measured 2026-12-12 (Beryl 7 main router + Flint 2 node; a factory-new mesh hub has
+# it on). This turns GL's own setting on. Safety (maintainer design/MESH_GUEST_IOT_2026-12-12.md):
+#  - ONE setting (gl-mesh ts_enabled) and a gl-mesh restart through its own init script, proven to keep every node.
+#    Never GL's mesh set_config or the gl-mesh ubus "config" calls: they make a new mesh link key and every node drops
+#    off until it is paired again (reproduced 2026-12-12). Reads use only ubus gl-mesh topology / status.
+#  - a check of GL's layout before every read and change: anything unexpected = not supported, nothing touched
+#  - every change is proven (GL's log, the main router's VLANs, no node lost) or put back
+#  - nothing runs in the background
+MGI_MESH_LUA="${MGI_MESH_LUA:-/usr/local/lib/lua/5.4/gl/mesh}"
+MGI_LOG="${MGI_LOG:-/var/log/gl-mesh}"
+MGI_SYS="${MGI_SYS:-/sys/class/net}"
+MGI_WAIT="${MGI_WAIT:-120}"    # seconds a change gets to prove itself (nodes were back ~25 s after a restart)
+_mgiu() { uci -q -c "${MGI_ETC:-/etc/config}" "$@" 2>/dev/null; }
+_mgi_dir() { bk_dir meshgi; }
+mgi_on() { [ "$(_mgiu get gl-mesh.@base[0].ts_enabled)" = 1 ]; }
+mgi_vid() { _mgiu get "gl-mesh.@base[0].ts_${1}_vid"; }   # guest|iot
+_mgi_net_label() { case "$1" in guest) echo Guest ;; iot) echo IoT ;; esac; }
+# why it can't be used here ("" = it can): the parts of GL's layout this depends on, then where it's run
+_mgi_gate_fw() {   # GL's mesh layout this depends on
+    local v; v=$(cat "${FW_ETC:-/etc}/glversion" 2>/dev/null)
+    if [ -z "$v" ] || [ "$(_fw_vercmp "$v" 4.11)" = -1 ]; then echo "GL.iNet firmware 4.11 or newer required"; return; fi
+    if [ ! -f "$MGI_MESH_LUA/traffic_separation.lua" ] || [ ! -f "$MGI_MESH_LUA/ts_controller.lua" ] || [ ! -e "${MGI_INIT:-/etc/init.d/gl-mesh}" ]; then
+        echo "This firmware's mesh can't carry Guest and IoT"; return; fi
+    if [ -z "$(mgi_vid guest)" ] || [ -z "$(mgi_vid iot)" ]; then echo "This firmware's mesh settings aren't in a layout the toolkit knows"; fi
+}
+mgi_gate() {
+    local w; w=$(_mgi_gate_fw); [ -n "$w" ] && { echo "$w"; return; }
+    if [ "$(_mgiu get gl-mesh.@base[0].enabled)" = 1 ] && [ "$(_mgiu get gl-mesh.@base[0].mode)" = agent ]; then
+        echo "This router is a mesh node: set it on the main router"; return; fi
+    if [ "$(nm_mode)" != router ]; then echo "Router mode required: set it on the main router"; return; fi
+    if [ "$(_mgiu get gl-mesh.@base[0].enabled)" != 1 ]; then echo "Mesh is off: set up the mesh in GL's Mesh page first"; return; fi
+    [ "$(_mgiu get gl-mesh.@base[0].mode)" = controller ] || echo "This router isn't the mesh's main router"
+}
+# GL carries a network to the nodes only while it's on AND one of its Wi-Fi networks is on (IoT on with its Wi-Fi off:
+# not carried - measured)
+mgi_wifi_on() {   # <guest|iot>
+    [ "$(_mgiu get "network.$1.disabled")" = 1 ] && return 1
+    [ -n "$(_mgiu get "network.$1")" ] || return 1
+    _mgiu show wireless | tr -d "'" | awk -F'[.=]' -v n="$1" '
+        $3 == "network" { for (i = 4; i <= NF; i++) { split($i, w, " "); for (j in w) if (w[j] == n) s[$2] = 1 } }
+        $3 == "disabled" { d[$2] = $4 }
+        END { for (k in s) if (d[k] != "1") { f = 1 } exit !f }'
+}
+mgi_links() { ls "$MGI_SYS/br-lan/brif" 2>/dev/null | grep '\.sta[0-9][0-9]*$'; }   # the main router's Wi-Fi mesh links
+mgi_link_carried() { [ -e "$MGI_SYS/br-$2/brif/$1.$(mgi_vid "$2")" ]; }          # <link> <guest|iot>
+# every node GL knows (two levels down), "name|connection|online|model" - read-only (ubus gl-mesh topology)
+mgi_nodes() {
+    local t j; t=$(ubus call gl-mesh topology 2>/dev/null) || return 0
+    printf '%s' "$t" | jsonfilter -e '@.son_nodes[*]' -e '@.son_nodes[*].son_nodes[*]' 2>/dev/null | while IFS= read -r j; do
+        printf '%s|%s|%s|%s\n' "$(printf '%s' "$j" | jsonfilter -e '@.node_name' 2>/dev/null)" \
+            "$(printf '%s' "$j" | jsonfilter -e '@.connection' 2>/dev/null)" "$(printf '%s' "$j" | jsonfilter -e '@.online' 2>/dev/null)" \
+            "$(printf '%s' "$j" | jsonfilter -e '@.model' 2>/dev/null)"
+    done
+}
+_mgi_model() { local n; [ -n "$1" ] || return 0; n=$(GL_MODEL_NAMES=${GL_MODEL_NAMES:-/etc/gl-model-names.json} jsonfilter -i "${GL_MODEL_NAMES:-/etc/gl-model-names.json}" -e "@[\"$1\"]" 2>/dev/null)
+    printf '%s' "${n:-GL-$(printf '%s' "$1" | tr 'a-z' 'A-Z')}"; }   # never online: rows draw often
+_mgi_online() { mgi_nodes | awk -F'|' '$3 == "true" { print $1 }' | sort; }
+# a fingerprint of the mesh link's network name, never its key: GL making a new one drops every node (see above)
+_mgi_bh() { _mgiu show wireless | sed -n "s/.*\.multi_ap_backhaul_ssid='\(.*\)'/\1/p" | sort -u | md5sum | cut -c1-12; }
+# Restore Mesh Link. GL replaces the link's name and key whenever its mesh settings are saved again (choosing the main
+# router again, the mesh off and on) and doesn't tell the nodes: they all drop off, and pairing each again needs
+# someone at it. Putting the main router's link settings back as they were + a restart brought the nodes back (a mesh
+# hub with two nodes, 2026-12-12; the key alone without a restart didn't, Beryl 7). So the toolkit keeps those
+# settings while the mesh works (a node online on it) and offers them back only when GL changed the link AND no node
+# is on the new one:
+# restoring then would drop a node someone already paired again. Only the link's own settings come back - Wi-Fi
+# names and passwords changed since stay.
+_mgi_lk() { printf '%s/link' "$(_mgi_dir)"; }
+_mgi_names() { awk 'NF { n[++c] = $0 } END { for (i = 1; i <= c; i++) printf "%s%s", n[i], (i == c ? "" : (i == c - 1 ? " and " : ", ")) }'; }
+_mgi_link_keep() {   # the screen and the page on open, and before a change: the link works = a node is online on it
+    local d on fp n e=${MGI_ETC:-/etc/config}
+    [ -z "$(mgi_gate)" ] || return 0
+    on=$(_mgi_online); [ -n "$on" ] || return 0
+    d=$(_mgi_lk); fp=$(_mgi_bh)
+    if [ -f "$d/fp" ] && [ "$(cat "$d/fp")" != "$fp" ]; then   # GL changed the link: the old copy stays until every
+        while IFS= read -r n; do                                # node it was kept with is online again (paired again)
+            [ -n "$n" ] && ! printf '%s\n' "$on" | grep -qxF "$n" && return 0
+        done < "$d/nodes"
+    fi
+    [ "$(cat "$d/fp" 2>/dev/null)" = "$fp" ] && [ "$(cat "$d/nodes" 2>/dev/null)" = "$on" ] && return 0   # unchanged: no flash write
+    # the nodes online now (a node that's been off for long - sold, unplugged - isn't counted and never blocks this)
+    mkdir -p "$d" && cp "$e/gl-mesh" "$e/wireless" "$d/" && chmod 600 "$d/wireless" "$d/gl-mesh" \
+        && printf '%s\n' "$on" > "$d/nodes" && echo "$fp" > "$d/fp"
+}
+_mgi_link_state() {   # ok | restore|<nodes down> | repair|<nodes down>
+    local d on down n
+    d=$(_mgi_lk); [ -f "$d/fp" ] || { echo ok; return; }
+    if [ "$(cat "$d/fp")" = "$(_mgi_bh)" ] && [ "$(_mgiu get gl-mesh.@base[0].enabled)" = 1 ]; then echo ok; return; fi
+    on=$(_mgi_online)
+    down=$(while IFS= read -r n; do [ -n "$n" ] && ! printf '%s\n' "$on" | grep -qxF "$n" && printf '%s\n' "$n"; done < "$d/nodes" | _mgi_names)
+    if [ -z "$down" ]; then echo ok; elif [ -z "$on" ]; then echo "restore|$down"; else echo "repair|$down"; fi
+}
+mgi_link_restorable() { [ -z "$(_mgi_gate_fw)" ] && [ "$(nm_mode)" = router ] && case "$(_mgi_link_state)" in restore\|*) true ;; *) false ;; esac; }
+mgi_link_restore() {   # Restore Mesh Link: the kept link settings back, then the main router restarts
+    local d ts st b=/tmp/.mgi_lk.$$ e=${MGI_ETC:-/etc/config} sec
+    d=$(_mgi_lk); st=$(_mgi_link_state)
+    mgi_link_restorable || { print_info "No change: the mesh link doesn't need restoring"; return 1; }
+    ts=$(_mgiu get gl-mesh.@base[0].ts_enabled)
+    {   # the link's own sections (multi_ap 1: the hidden link network and its client) whole, the front networks'
+        # link name + key only - never their own names or passwords
+        for sec in $(uci -q -c "$d" show wireless | sed -n "s/^wireless\.\([^.=]*\)\.multi_ap='1'$/\1/p"); do
+            echo "delete wireless.$sec"
+            uci -q -c "$d" show wireless | grep "^wireless\.$sec[.=]" | sed 's/^/set /'
+        done
+        uci -q -c "$d" show wireless | grep -E "^wireless\.[^.]+\.multi_ap_backhaul_(ssid|key)=" | sed 's/^/set /'
+        echo "commit wireless"
+    } > "$b"
+    if ! cp "$d/gl-mesh" "$e/gl-mesh" || ! uci -q -c "$e" batch < "$b"; then
+        rm -f "$b"; print_error "The mesh link couldn't be restored: its saved settings didn't apply"; return 1; fi
+    rm -f "$b"
+    [ -n "$ts" ] && _mgiu set gl-mesh.@base[0].ts_enabled="$ts" && _mgiu commit gl-mesh
+    echo "${st#restore|}" > "$d/restored"
+    print_success "Mesh link restored"
+    print_action "Restarting the main router: ${st#restore|} should rejoin in about two minutes"
+    sync; ( sleep 3; ${MGI_REBOOT:-reboot} ) >/dev/null 2>&1 </dev/null &
+    return 0
+}
+# the STATUS rows, menu and page alike: "Label|VALUE|tone|detail|level"
+mgi_rows() {
+    local why n l on c t links k
+    why=$(mgi_gate)
+    if [ -n "$why" ]; then echo "Mesh Guest & IoT|NOT SUPPORTED|grey||0"; return 0; fi
+    if mgi_on; then
+        if [ -f "$(_mgi_dir)/on" ]; then echo "Mesh Guest & IoT|ENABLED|green||0"; else echo "Mesh Guest & IoT|ENABLED|green|GL default|0"; fi
+    else echo "Mesh Guest & IoT|DISABLED|grey||0"; fi
+    links=$(mgi_links)
+    for n in guest iot; do
+        l=$(_mgi_net_label "$n")
+        if ! mgi_wifi_on "$n"; then echo "$l|NOT CARRIED|grey|$l Wi-Fi off|1"; continue; fi
+        if ! mgi_on; then echo "$l|NOT CARRIED|yellow|nodes get nothing|1"; continue; fi
+        c=0; t=0; for k in $links; do t=$((t + 1)); mgi_link_carried "$k" "$n" && c=$((c + 1)); done
+        if [ "$t" = 0 ] || [ "$c" = "$t" ]; then echo "$l|CARRIED|green|VLAN $(mgi_vid "$n")|1"
+        else echo "$l|NOT CARRIED|yellow|$c/$t links|1"; fi
+    done
+    on=$(mgi_nodes); n=$(printf '%s\n' "$on" | grep -c '|true|')
+    echo "Nodes|$n ONLINE|$([ "$n" = 0 ] && echo grey || echo green)||0"
+    printf '%s\n' "$on" | while IFS='|' read -r l c t k; do   # the model as GL names it (its own name file)
+        [ -n "$l" ] || continue
+        k=$(_mgi_model "$k")
+        if [ "$t" = true ]; then echo "$l|ONLINE|green|$k${k:+, }$c|1"; else echo "$l|OFFLINE|red|$k|1"; fi
+    done
+}
+mgi_notices() {   # the screen's notice: why it can't be used, or what a change needs
+    local why st d; why=$(mgi_gate); d=$(_mgi_lk)
+    if [ -f "$d/restored" ]; then   # once, after Restore Mesh Link's restart: each node it was for, back or not
+        st=$(_mgi_online)
+        st=$(while IFS= read -r n; do [ -n "$n" ] && ! printf '%s\n' "$st" | grep -qxF "$n" && printf '%s\n' "$n"; done < "$d/nodes" | _mgi_names)
+        if [ -z "$st" ]; then printf 'success|%s\n' "Mesh link restored: $(cat "$d/restored") back"
+        else printf 'warning|%s\n' "Mesh link restored, $st still off: pair again from GL's Mesh page"; fi
+        rm -f "$d/restored"
+    fi
+    case "$(_mgi_link_state)" in
+        restore\|*) st=$(_mgi_link_state | cut -d'|' -f2)
+                    case "$st" in *" and "*) d=them ;; *) d=it ;; esac
+                    printf 'error|%s\n' "Mesh link changed by GL.iNet: $st dropped off, Restore Mesh Link brings $d back" ;;
+        repair\|*)  printf 'warning|%s\n' "Mesh link changed by GL.iNet: $(_mgi_link_state | cut -d'|' -f2) dropped off and must be paired again from GL's Mesh page" ;;
+    esac
+    if [ -n "$why" ]; then printf 'warning|%s\n' "Mesh Guest & IoT unavailable: $why"; return 0; fi
+    if ! mgi_wifi_on guest && ! mgi_wifi_on iot; then printf 'info|%s\n' "Guest and IoT Wi-Fi off: turn one on in GL's Wireless page to carry it to the nodes"; fi
+    return 0
+}
+_mgi_wanted() { local n; for n in guest iot; do mgi_wifi_on "$n" && printf '%s ' "$n"; done; }
+# restart gl-mesh and wait for proof: GL's log after the restart says what it did, the nodes that were online are back,
+# and (turning on) every mesh link has each wanted network's VLAN. Prints what's missing; 0 = proven
+_mgi_apply() {   # <0|1> <nodes online before> <wanted networks>
+    local want="$1" before="$2" nets="$3" mark size waited=0 miss n k got
+    mark=$(wc -c < "$MGI_LOG" 2>/dev/null || echo 0)
+    _mgiu set gl-mesh.@base[0].ts_enabled="$want" && _mgiu commit gl-mesh || { echo "the setting couldn't be saved"; return 1; }
+    "${MGI_INIT:-/etc/init.d/gl-mesh}" restart >/dev/null 2>&1
+    while :; do
+        sleep 5; waited=$((waited + 5)); miss=""
+        size=$(wc -c < "$MGI_LOG" 2>/dev/null || echo 0); [ "$size" -lt "$mark" ] && mark=0   # GL rotated its log
+        got=$(tail -c +$((mark + 1)) "$MGI_LOG" 2>/dev/null)
+        if [ "$want" = 1 ]; then
+            for n in $nets; do printf '%s' "$got" | grep -q "sync done bind br-$n vid $(mgi_vid "$n")" || miss="$miss GL's $(_mgi_net_label "$n") VLAN;"; done
+            for n in $nets; do for k in $(mgi_links); do mgi_link_carried "$k" "$n" || miss="$miss $(_mgi_net_label "$n") on $k;"; done; done
+        else printf '%s' "$got" | grep -q "disabling traffic separation" || miss="$miss GL's confirmation;"; fi
+        got=$(_mgi_online)
+        while IFS= read -r n; do   # one name per line: a node can be named "Living Room"
+            [ -n "$n" ] && ! printf '%s\n' "$got" | grep -qxF "$n" && miss="$miss node $n;"
+        done <<MGIEOF
+$before
+MGIEOF
+        [ -z "$miss" ] && return 0
+        [ "$waited" -ge "$MGI_WAIT" ] && { miss=${miss# }; echo "${miss%;}"; return 1; }
+    done
+}
+mgi_set() {   # <1|0>: the menu's and the page's Enable / Disable - proven, or put back
+    local want="$1" why before nets prev bh res
+    why=$(mgi_gate); [ -n "$why" ] && { print_error "Mesh Guest & IoT unavailable: $why"; return 1; }
+    nets=$(_mgi_wanted)
+    if [ "$want" = 1 ] && [ -z "$nets" ]; then print_warning "Turn on Guest or IoT Wi-Fi first: the mesh only carries a network with Wi-Fi on"; return 1; fi
+    prev=$(_mgiu get gl-mesh.@base[0].ts_enabled); [ -n "$prev" ] || prev=0
+    _mgi_link_keep; before=$(_mgi_online); bh=$(_mgi_bh)
+    if [ "$want" = 1 ]; then print_action "Carrying $(for n in $nets; do printf '%s and ' "$(_mgi_net_label "$n")"; done | sed 's/ and $//') to the mesh nodes"
+    else print_action "Stopping Guest and IoT on the mesh nodes"; fi
+    if res=$(_mgi_apply "$want" "$before" "$nets"); then
+        if [ "$want" = 1 ]; then : > "$(_mgi_dir)/on"; else rm -f "$(_mgi_dir)/on"; fi
+        if [ "$want" = 1 ]; then print_success "Mesh Guest & IoT enabled"; else print_success "Mesh Guest & IoT disabled"; fi
+        [ "$(_mgi_bh)" != "$bh" ] && print_error "GL.iNet changed the mesh link: a node that dropped off must be paired again from GL's Mesh page"
+        return 0
+    fi
+    print_error "Mesh Guest & IoT couldn't be confirmed (missing: $res)"
+    print_action "Putting the mesh back as it was"
+    if res=$(_mgi_apply "$prev" "$before" ""); then print_info "No change: the mesh is back as it was"
+    else print_error "The mesh didn't come back as it was (missing: $res)"
+         print_info "A node that stays off must be paired again: GL's Mesh page on the node, then Add on the main router"; fi
+    return 1
+}
+mgi_refresh() {   # Carry Changes to Nodes: GL reads which networks to carry only when gl-mesh starts
+    local why before res; why=$(mgi_gate); [ -n "$why" ] && { print_error "Mesh Guest & IoT unavailable: $why"; return 1; }
+    mgi_on || { print_warning "Enable Mesh Guest & IoT first"; return 1; }
+    before=$(_mgi_online); print_action "Carrying the Guest and IoT changes to the mesh nodes"
+    if res=$(_mgi_apply 1 "$before" "$(_mgi_wanted)"); then print_success "Guest and IoT changes carried to the nodes"
+    else print_error "The change couldn't be confirmed (missing: $res)"
+         print_info "A node that stays off must be paired again: GL's Mesh page on the node, then Add on the main router"; return 1; fi
+}
+_mgi_needs_refresh() {   # a network with Wi-Fi on that isn't carried yet (turned on after gl-mesh started)
+    local n k; mgi_on || return 1
+    for n in $(_mgi_wanted); do for k in $(mgi_links); do mgi_link_carried "$k" "$n" || return 0; done; done
+    return 1
+}
+manage_mesh_guest_iot() {
+    local choice why r n c R_REF R_RST R_TOG
+    while true; do
+        clear
+        print_centered_header "Mesh Guest & IoT"
+        mgi_notices | _cli_notices
+        why=$(mgi_gate)
+        printf " %b\n" "${CYAN}STATUS${RESET}"
+        mgi_rows | while IFS='|' read -r l v t d lv; do
+            if [ "$lv" = 1 ]; then printf "     %-21s%b\n" "$l:" "$(_row_value "$l|$v|$t|$d")"
+            else printf "   %-23s%b\n" "$l:" "$(_row_value "$l|$v|$t|$d")"; fi
+        done
+        printf "\n"
+        n=0; R_REF=""; R_RST=""; R_TOG=""; _mgi_link_keep
+        if mgi_link_restorable; then n=1; R_RST=1; printf "%s%sRestore Mesh Link\n" "$N1" "$NSEP"; fi
+        if [ -z "$why" ]; then
+            n=$((n + 1)); R_TOG=$n
+            if mgi_on; then printf "%s%sDisable Guest and IoT VLANs\n" "$(_lc_num "$n")" "$NSEP"; else printf "%s%sEnable Guest and IoT VLANs\n" "$(_lc_num "$n")" "$NSEP"; fi
+            if _mgi_needs_refresh; then n=$((n + 1)); R_REF=$n; printf "%s%sCarry Changes to Nodes\n" "$(_lc_num "$n")" "$NSEP"; fi
+        fi
+        printf "%s%sBack\n" "$N0" "$NSEP"
+        printf "%s Help\n" "$NQ"
+        case "$n" in 0) printf "\nChoose [0/?]: " ;; 1) printf "\nChoose [1/0/?]: " ;; *) printf "\nChoose [1-%s/0/?]: " "$n" ;; esac
+        read -r choice; printf "\n"
+        case "$choice" in
+            0) return ;;
+            \?|h|H|❓) show_mesh_gi_help; continue ;;
+        esac
+        if [ -n "$R_RST" ] && [ "$choice" = "$R_RST" ]; then
+            print_warning "Restoring puts back the mesh link from $(date -r "$(_mgi_lk)/fp" '+%Y-%m-%d %H:%M' 2>/dev/null) and restarts the main router"
+            printf "Restore the mesh link? [y/N]: "; read -r c; printf "\n"
+            case "$c" in y|Y) mgi_link_restore && { sleep 5; return; } ;; *) print_info "No change" ;; esac
+            press_any_key
+        elif [ -n "$R_TOG" ] && [ "$choice" = "$R_TOG" ]; then if mgi_on; then mgi_set 0; else mgi_set 1; fi; press_any_key
+        elif [ -n "$R_REF" ] && [ "$choice" = "$R_REF" ]; then mgi_refresh; press_any_key
+        else print_error "Invalid option"; sleep 1; fi
+    done
+}
+show_mesh_gi_help() {
+    show_paged "Mesh Guest & IoT - Help" << 'HELPEOF'
+Mesh Guest & IoT – Quick Help
+
+What it does
+────────────
+On a GL.iNet mesh, the nodes show the main router's Guest and IoT Wi-Fi
+names, but by default nothing connects them back: a phone that joins a
+node's Guest Wi-Fi gets no address and no internet. GL.iNet's mesh can
+carry Guest and IoT to every node on their own VLANs (Guest 4002, IoT
+4003), kept apart from the main network - GL turns this on for new
+routers, but a router updated to 4.11 with its settings kept has it off.
+This switch turns GL's own setting on. Set it on the main router.
+
+What gets carried
+─────────────────
+• A network is carried while it is on AND one of its Wi-Fi networks is on
+  at the main router. IoT with its Wi-Fi off isn't carried.
+• Turned on later? Choose Carry Changes to Nodes: GL's mesh reads the
+  networks when it starts.
+• A node's Ethernet ports carry Guest and IoT tagged (VLAN 4002 / 4003),
+  for a switch or access point that understands VLANs. A plain device
+  plugged into a node is on the main network.
+• After the main router restarts, the nodes' Guest and IoT can take a few
+  minutes to come back.
+
+Safety
+──────
+• It changes one GL setting and restarts GL's mesh service, then checks
+  that GL did it and that every node is still there. If not, it puts the
+  mesh back the way it was.
+• It never uses GL's mesh settings call, which makes a new mesh link key.
+• GL makes a new link key when its mesh settings are saved again (choosing
+  the main router again, or turning the mesh off and on), and every node
+  drops off. While the mesh works, this screen keeps a copy of the link
+  settings. If GL changes the key and no node is on the new one,
+  Restore Mesh Link puts the link back and restarts the main router; the
+  nodes rejoin in about two minutes. Wi-Fi names and passwords changed
+  since stay as they are.
+• A node that is already back on the new key isn't touched: Restore isn't
+  offered then, and any node still off is paired again from GL's Mesh page
+  (on the node, then Add on the main router).
+• Nothing runs in the background.
+HELPEOF
+}
+# the page's tab: the menu's notices and rows; Enable / Disable and Carry Changes run as jobs (a minute or two)
+_ws_net_mesh() {
+    local why
+    why=$(mgi_gate)
+    mgi_notices | while IFS= read -r t; do _ws_notice_rec "$t"; done
+    ws_card Status
+    mgi_rows | while IFS='|' read -r l v t d lv; do ws_row "$l" "$v" "$t" "" "$d" "$lv"; done
+    _ws_job_alive net_mesh && return 0
+    _mgi_link_keep
+    mgi_link_restorable && ws_act restore "Restore Mesh Link" danger "Restore the mesh link and restart the main router?" \
+        "Puts back the mesh link from before GL.iNet changed it; the nodes rejoin in about two minutes" job
+    [ -z "$why" ] || return 0
+    if mgi_on; then ws_act off "Disable Guest and IoT VLANs" "" "Stop carrying Guest and IoT to the mesh nodes?" "Guest and IoT Wi-Fi on the nodes stop working" job
+    else ws_act on "Enable Guest and IoT VLANs" primary "" "" job; fi
+    _mgi_needs_refresh && ws_act refresh "Carry Changes to Nodes" "" "" "" job
+    return 0
+}
+_wj_net_mesh() {
+    case "$1" in on) mgi_set 1 ;; off) mgi_set 0 ;; refresh) mgi_refresh ;; restore) mgi_link_restore ;; *) print_error "Unknown action"; return 1 ;; esac
+}
+_wa_net_mesh() { :; }   # every action is a job (_wj_net_mesh): the page needs the screen's action handler to exist
 
 # SSH Key Management
 _ws_net_ssh() {
@@ -27389,8 +27875,9 @@ aps_enabled() { [ -f "$(_aps_dir)/enabled" ]; }
 aps_in_ap() { [ "$(nm_mode)" = ap ]; }
 _aps_mode_words() { [ "$(nm_mode)" = router ] && echo "in Router mode" || _gl_mode_label; }
 # GL's pages, in screen order: "<views, first the firmware has>|<label>" (vlan = 4.9.2+, lanip = 4.3 / 4.9.0).
-# Not Ethernet Port: on 4.10 it sets each port's role (WAN/LAN) and VLAN mode, not its speed - on an access point the
-# WAN port is the uplink, and changing its role there is untested (2026-11-21: only a no-change save was tried)
+# Ethernet Port sets each port's role (WAN/LAN) and VLAN mode. Tested on an access point 2026-12-12 (Flint 4, 4.11.0
+# beta7): GL's AP switch had set the SFP+ to LAN, and the page moved it to WAN and back with the router reachable.
+# GL refuses a role change on the port with the uplink cable in it (2026-11-25)
 _aps_pages() {
     printf '%s\n' "wgserver|WireGuard Server" "ovpnserver|OpenVPN Server" "tailscaleview|Tailscale" "zerotierview|ZeroTier" \
         "adguardhome|AdGuardHome" "dnsview|DNS" "vlan lanip|LAN" "ethernet-port netport|Ethernet Port"

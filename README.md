@@ -55,6 +55,7 @@ Every feature below is in the terminal menus and on the Admin Panel page, unless
   - **Remote LAN Access:** shows which devices can reach which across a tunnel, in both directions, and why. Detects the remote network, adds routes, and applies firewall changes with a 30-second automatic undo, so a wrong setting can't lock you out.
   - **Network Bandwidth Limiter:** download and upload limits on any network the router has (LAN, guest, IoT, a VLAN or a VPN tunnel), with whether each one can reach the router itself. It steps aside where GL.iNet's own client speed limits or QoS are in use.
   - **SSH Key Management:** add, view and remove authorised keys, and keep them across firmware updates.
+  - **Mesh Guest & IoT:** carry the main router's Guest and IoT networks to GL.iNet mesh nodes on their own VLANs, kept apart from the main network, using GL.iNet's own mesh setting.
 - 📋 **System Configuration Viewer:** read-only views of Wi-Fi, network, firewall, VPN, system and GoodCloud settings. Terminal only.
 - 🔄 **Self-updater:** checks GitHub when it starts and updates in place. The Admin Panel page updates with it.
 
@@ -201,6 +202,7 @@ Network and VPN Tools
 2️⃣  Remote LAN Access
 3️⃣  Network Bandwidth Limiter
 4️⃣  SSH Key Management
+5️⃣  Mesh Guest & IoT
 0️⃣  Main Menu
 ❓  Help
 ```

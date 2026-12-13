@@ -4,6 +4,46 @@ All notable changes to the GL.iNet Utilities toolkit. Newest first. Versions
 match the `# Version:` line in the script — `YYYY-MM-DD`, or `YYYY-MM-DD_HH:MM`
 for multiple releases on the same day.
 
+## 2026-12-13
+### What's New
+#### Mesh Guest & IoT
+- A new screen (Network and VPN Tools, option 5, and its tab on the Admin Panel page) that carries the
+  main router's Guest and IoT networks to GL.iNet mesh nodes, kept apart from the main network. A
+  node shows the Guest and IoT Wi-Fi but, on a router updated to 4.11 with its settings kept, they
+  lead nowhere: GL.iNet's mesh can carry them on their own VLANs and turns this on only for new
+  routers. Set it on the main router.
+- It changes that one GL.iNet setting, then checks that the mesh confirmed it and that every node
+  stayed connected. If not, it puts the mesh back as it was.
+- A network turned on later is carried with Carry Changes to Nodes. A node's Ethernet ports carry
+  Guest and IoT tagged, for a switch or access point that understands VLANs.
+- Each node shows its model as GL.iNet names it, and whether it's online.
+- Restore Mesh Link: GL.iNet makes a new mesh link key when its mesh settings are saved again, and
+  every node drops off. The screen keeps a copy of the link settings while the mesh works and, if
+  GL.iNet changes the key and no node is on the new one, puts the link back and restarts the main
+  router. Wi-Fi names and passwords changed since are kept.
+
+### Bug Fixes
+#### Firmware Update
+- An update that worked no longer reads FAILED when GL.iNet's file name labels the build differently
+  from the router (the Flint 2's 4.11.4 file says "release", the router says "release1"). Whether the
+  flash took is now decided by the version and build number. A Last Update wrongly marked FAILED is
+  checked again the next time the toolkit or the Firmware Update tab opens.
+- Which build is newer is decided by its build date when the version is the same, so a nightly or a
+  beta with a lower build number is no longer called older (GL.iNet counts builds per channel). A
+  nightly's Update row shows its release date, since its label is just the version.
+#### Admin Panel Page
+- After a toolkit update, the Admin Panel reloads by itself once, so a new screen such as Router Health
+  shows in the menu without refreshing the page by hand. The same happens when Access Point Support or
+  anything else changes GL.iNet's menu while the page is open.
+- With a newer copy of the toolkit beside an older installed one, the page runs the newer copy. Before,
+  it kept running the installed one, so a new screen such as Router Health showed in GL's menu but
+  opened as "Unknown screen". An older copy now leaves the page to the newer one instead of switching
+  it back each time it starts.
+#### Toolkit Management
+- The question at startup now knows which copy is installed. The same version isn't asked about, an
+  older one is offered for replacement, and replacing a newer one is a downgrade, so it defaults to No.
+- Installing a copy, an older one included, makes the page use the installed copy from then on.
+
 ## 2026-12-11
 ### What's New
 #### Router Health

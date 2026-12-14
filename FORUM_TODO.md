@@ -5,11 +5,18 @@ These are research notes, not a plan: Vincent decides what gets built.
 Code references point at `glinet_utils.sh` on `main` (version 2026-12-13, commit b6ddde9).
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-13 21:55 EST (bedtime readout, plus a forum PM)
-Last post read: #148
+Last updated: 2026-12-14 07:50 EST (morning readout; no new PMs)
+Last post read: #149
 Release baseline: #145 (2026-12-13 release post, Dec 13 ~11:20 AM ET, reply to #129). Only posts after it are open items.
 
 ## Open
+
+## Fixed locally, not released (build session, Dec 14 ~7:29 AM ET)
+
+Both are uncommitted in Vincent's build session, which is waiting on his go-ahead to push them as release 2026-12-14. A short forum note for bakaran and alans12 would follow the release.
+
+- **bakaran PM, /tmp/.glfw.* leftovers:** scheduled health checks (non-interactive runs) now clean up after themselves, and the scheduled check also clears old leftovers. Old leftovers were cleared on the MT3000 and Flint 4. Test: `scratch_cleanup`.
+- **Near #142 alans12, Admin Panel:** clicking a tab while Apply or Send Test was still running was ignored and blanked the status. Fixed. Test: `webui_tab_during_action`. The exact greyed-out view in #142 still couldn't be reproduced.
 
 ## #147 - gfondeur: Celsius or Fahrenheit choice - NEW
 
@@ -22,9 +29,10 @@ Release baseline: #145 (2026-12-13 release post, Dec 13 ~11:20 AM ET, reply to #
   3. Full unit support, including converted setpoint and threshold input; most test work.
 - **Recommendation from the readout:** option 1.
 
-## PM - bakaran: /tmp/.glfw.* folders pile up (Router Health) - NEW
+## PM - bakaran: /tmp/.glfw.* folders pile up (Router Health) - FIXED LOCALLY, NOT RELEASED
 
 - **Source:** PM from bakaran, Dec 13 (also a GitHub issue on the community repo). Flint 4 (GL-BE14000). Vincent already answered the PM; this is for the backlog. bakaran says they found a likely root cause in the source; their analysis hasn't been read here, so compare it with the notes below.
+- **Status (Dec 14):** fixed locally by the build session, not released; see Fixed locally above. Notes below are the original research.
 - **What the code shows (b6ddde9), likely cause:**
   - `FW_TMP` defaults to `/tmp/.glfw.$$` (~line 19832), a folder named after the process id.
   - A scheduled health check runs as `glinet_utils --health-check` (dispatch ~line 30159), which is a headless run. Headless runs set no EXIT trap (~lines 1586-1590), so `_session_cleanup` (~line 1524, which removes `/tmp/.glfw.$$` at ~line 1542) never runs for them.
@@ -55,6 +63,7 @@ Release baseline: #145 (2026-12-13 release post, Dec 13 ~11:20 AM ET, reply to #
 
 ## Done
 
+- **#149 fregatte (Dec 14 1:10 AM ET):** thanked Vincent for #148 and offered to beta test on the Mudi 7. No reply needed since #148 already said he may DM them. A thank-you to like.
 - **#145 release post for 2026-12-13:** posted Dec 13 ~11:20 AM ET as a reply to #129. It announces the fixes for #132 and #133/#140, adds Mesh Guest and IoT, asks Pro4TLZZ for his firmware and asks Bartman for the ttyd error.
 - **#146 Pro4TLZZ:** on 4.11.0 beta7 too and will test soon, which answers the #134 firmware question. No reply needed.
 - **#144 fregatte:** PCIe ASPM policy control (Mudi 7 and others). Vincent answered in #148: it's in the backlog and he may DM fregatte for logs. Next big feature is Lock Down mode.
@@ -72,7 +81,7 @@ Release baseline: #145 (2026-12-13 release post, Dec 13 ~11:20 AM ET, reply to #
 
 ## Ideas and historical context (before #145)
 
-- **#142 / #143 alans12 (MT6000, 4.11.4): test button on Router Health Notification Events.** Kept as an idea. The greyed-out rows in #142 cleared after changing pages (#143). The morning draft was never posted and was closed as superseded by #145. Options if wanted: (1) a Send Test per event on the Notification Events tab (`_ws_health_events` ~line 25051) through `rh_push` (~line 28671), showing sent or held (recommended); (2) one synthetic event through the whole checker path; (3) a note pointing to Send Test Notification.
+- **#142 / #143 alans12 (MT6000, 4.11.4): test button on Router Health Notification Events.** Kept as an idea. The greyed-out rows in #142 cleared after changing pages (#143). A related Admin Panel bug (tab click during Apply or Send Test ignored and status blanked) is fixed locally, not released (Dec 14); the exact greyed-out view wasn't reproduced. The morning draft was never posted and was closed as superseded by #145. Options if wanted: (1) a Send Test per event on the Notification Events tab (`_ws_health_events` ~line 25051) through `rh_push` (~line 28671), showing sent or held (recommended); (2) one synthetic event through the whole checker path; (3) a note pointing to Send Test Notification.
 - **#134 Pro4TLZZ: Ethernet Port page in Access Point mode (Flint 4 SFP+ as LAN).** Tested fine on Vincent's Flint 4 beta7, and Pro4TLZZ is on beta7 too (#146). Possible tidy-up: update the comment above `_aps_pages` (~line 27881) that calls a role change on an access point untested.
 - **#106** cpu-link exclusion hid the WAN port on a Flint 2: likely fixed by the 2026-10-22 release.
 - **#123 / #124** fregatte: firmware update didn't take on Mudi 7; the 2026-12-11 release adds experimental A/B updater support.

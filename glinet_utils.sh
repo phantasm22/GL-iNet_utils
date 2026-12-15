@@ -2,7 +2,7 @@
 # GL.iNet Router Toolkit
 # Author: phantasm22
 # License: GPL-3.0
-# Version: 2026-12-13
+# Version: 2026-12-15
 #
 # ── Versioning (bump the line above before every push to GitHub) ─────────────
 # The self-updater compares this value as a plain string (test's \> operator),
@@ -1521,6 +1521,15 @@ _stale_session_sweep() {
     for _f in /tmp/.fw_keeplist.*.* /tmp/.fw_keepsize.*; do [ -e "$_f" ] || continue; _p=${_f#/tmp/.fw_keep*.}; [ -d "/proc/${_p%%.*}" ] || rm -f "$_f"; done
     return 0
 }
+# The scratch named after this run - the same names _stale_session_sweep removes once their run is gone. A headless run
+# (the page's API, a scheduled health check) had no exit cleanup: every hourly update check left a /tmp/.glfw.<pid>
+# catalogue folder in RAM until a reboot (bakaran, 2026-12-13; measured: 23 folders / 1.2 MB on a Flint 4 in 2 days,
+# 27 / 4.2 MB on an MT3000 in 5)
+_scratch_cleanup() {
+    rm -rf /tmp/.glfw."$$" /tmp/.glinet_pkgsizes."$$" /tmp/.glinet_fwarch."$$" /tmp/.agh_cfgreads."$$" \
+           /tmp/.agh_update_check."$$" /tmp/.glnet-op."$$" /tmp/.fw_keeplist."$$".* /tmp/.fw_keepsize."$$"* 2>/dev/null
+    return 0
+}
 _session_cleanup() {
     _ab_keep_sync 2>/dev/null   # a persistence change this session reaches GL's A/B updater's keep list
     # a firmware update stopped before the flash (Ctrl-C, the page's Stop): its image leaves RAM and its record
@@ -1587,6 +1596,8 @@ if [ -z "${__GL_HEADLESS:-}" ]; then
     trap 'terminal_restore; _session_cleanup' EXIT
     trap 'terminal_restore; _session_cleanup; exit 130' INT
     trap 'terminal_restore; _session_cleanup; exit 143' TERM
+else
+    trap '_scratch_cleanup' EXIT   # its own scratch, nothing else (a firmware job adds its own TERM/INT handling)
 fi
 
 # -----------------------------
@@ -14838,13 +14849,19 @@ const gen = {
       loading(false);
       if (st.ok === false) return banner(st.message);
       const kept = st.message || !embedded ? null : carryTake();   // the result line from before GL's reload
-      if (!opts.quiet || st.message || opts.ended || kept) banner(st.message || (kept && kept.m));   // a finished job's "Running" banner goes
+      if ((!opts.quiet && !opts.keep) || st.message || opts.ended || kept) banner(st.message || (kept && kept.m));   // a finished job's "Running" banner goes
       gen.render(st);
       if (kept && kept.open && kept.m.job) detailsShow(true, kept.m.job);
     } catch (e) { if (my === gen.loadSeq) failed(e); }
     finally { if (!opts.quiet && my === gen.loadSeq) holdHeight(false); }
   },
-  pickTab(id) { banner(null); gen.load(id); },
+  // a tab chosen while an action is still sending (Apply, Send Test) was dropped without a sign and its "working" banner
+  // cleared (Router Health, 2026-12-14): now it shows as chosen at once and opens when the action answers
+  pickTab(id) {
+    if (busy) { gen.wantTab = id; if (gen.st) tabStrip(list(gen.st.tabs), id, gen.pickTab); return; }
+    banner(null); gen.load(id);
+  },
+  afterBusy() { const t = gen.wantTab; gen.wantTab = null; if (t && !busy && t !== gen.tab) gen.load(t, { keep: true }); },   // its result stays up
   render(st) {
     gen.st = st; gen.tab = st.tab || "";
     keepTab(gen.tab);
@@ -15788,6 +15805,8 @@ const gen = {
       busy = false;
       if (isJob && e instanceof Lost) return gen.resume();
       document.querySelectorAll("#content button, #pageActions .gen").forEach((b) => { b.disabled = false; }); failed(e);
+    } finally {
+      if (!busy && !leaving) gen.afterBusy();   // the tab chosen meanwhile (its result's banner stays with it)
     }
   },
   // a job start whose answer was lost: read the tab until the router answers - the read carries the job while it runs
@@ -28362,6 +28381,7 @@ aps_turn_back_on() {   # every item; one that fails is named, the rest still run
 rh_check() {   # a subshell: the loaded config / previous state never leak
   (
     now=${RH_NOW:-$(date +%s)}; r=$(_rh_run); mkdir -p "$RH_DIR" "$r"
+    _stale_session_sweep   # what earlier runs left behind (before _scratch_cleanup, a folder per update check)
     _rh_load config C; _rh_load state P
     # an updated toolkit brings its own tick: replace the installed one when it differs (flash: only on a change)
     if [ -f "$RH_DIR/tick.sh" ]; then _rh_tick_write "$r/tick.new"; cmp -s "$r/tick.new" "$RH_DIR/tick.sh" || _rh_put "$RH_DIR/tick.sh" < "$r/tick.new"; rm -f "$r/tick.new"; fi

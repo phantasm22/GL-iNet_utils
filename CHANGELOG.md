@@ -4,6 +4,16 @@ All notable changes to the GL.iNet Utilities toolkit. Newest first. Versions
 match the `# Version:` line in the script — `YYYY-MM-DD`, or `YYYY-MM-DD_HH:MM`
 for multiple releases on the same day.
 
+## 2026-12-15
+### Bug Fixes
+#### Router Health
+- Scheduled health checks no longer leave a temporary folder in the router's memory each time they
+  check for updates. They piled up until a reboot: about 4 MB over five days on a Beryl AX. Folders
+  already left behind are cleared at the next check.
+#### Admin Panel Page
+- A tab clicked while an Apply or Send Test is still running opens when it finishes, instead of being
+  ignored. The action's result message stays up.
+
 ## 2026-12-13
 ### What's New
 #### Mesh Guest & IoT

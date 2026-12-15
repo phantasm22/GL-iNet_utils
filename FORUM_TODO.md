@@ -2,37 +2,37 @@
 
 Written by the gl-forums readout from the GL.iNet forum thread for this toolkit.
 These are research notes, not a plan: Vincent decides what gets built.
-Code references point at `glinet_utils.sh` on `main` (version 2026-12-13, commit b6ddde9).
+Code references point at `glinet_utils.sh` on `main` (version 2026-12-15, commit b0a724d).
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-14 07:50 EST (morning readout; no new PMs)
+Last updated: 2026-12-15 07:50 EST (morning readout; no new posts since #149, no new PMs)
 Last post read: #149
 Release baseline: #145 (2026-12-13 release post, Dec 13 ~11:20 AM ET, reply to #129). Only posts after it are open items.
 
 ## Open
 
-## Fixed locally, not released (build session, Dec 14 ~7:29 AM ET)
+## Released in 2026-12-15, not announced
 
-Both are uncommitted in Vincent's build session, which is waiting on his go-ahead to push them as release 2026-12-14. A short forum note for bakaran and alans12 would follow the release.
+Pushed to `main` as release 2026-12-15 (commit b0a724d, Dec 14 23:35 EST commit, pushed ~4:11 AM ET Dec 15). No forum post yet, so #145 stays the release baseline. The build session offered to draft a short forum note for bakaran and alans12; Vincent hasn't asked for one yet.
 
-- **bakaran PM, /tmp/.glfw.* leftovers:** scheduled health checks (non-interactive runs) now clean up after themselves, and the scheduled check also clears old leftovers. Old leftovers were cleared on the MT3000 and Flint 4. Test: `scratch_cleanup`.
-- **Near #142 alans12, Admin Panel:** clicking a tab while Apply or Send Test was still running was ignored and blanked the status. Fixed. Test: `webui_tab_during_action`. The exact greyed-out view in #142 still couldn't be reproduced.
+- **bakaran PM, /tmp/.glfw.* leftovers:** released in 2026-12-15, not announced. Headless runs (page API, scheduled health check) now get an EXIT trap that runs a new `_scratch_cleanup` (~line 1528) removing that run's `/tmp/.glfw.$$` and other per-run scratch, and `rh_check` (~line 28382) now calls `_stale_session_sweep` first to clear folders left by earlier runs. Changelog: about 4 MB over five days on a Beryl AX before the fix. Test: `scratch_cleanup`.
+- **Near #142 alans12, Admin Panel tab click:** released in 2026-12-15, not announced. A tab clicked while Apply or Send Test is still running now shows as chosen and opens when the action finishes, and the action's result message stays up (`pickTab` / `afterBusy`, page code ~line 14858). Test: `webui_tab_during_action`. The exact greyed-out view in #142 still wasn't reproduced.
 
 ## #147 - gfondeur: Celsius or Fahrenheit choice - NEW
 
 - **Request (#147, Dec 13 12:39 PM ET):** thanks for the toolkit, and asks for a choice between Celsius and Fahrenheit. Temperatures show in °C only today. It's also a thank-you post to like.
-- **Status:** a reply draft (A) was offered in the Dec 13 bedtime readout and waits on Vincent. #148 (Vincent, 1:01 PM ET) answered #144 but not #147.
-- **Where °C is shown (b6ddde9):** `hw_temp_text` ~line 3304; fan menu ~line 7548 and setpoint prompts ~lines 7629-7686; Admin Panel fan rows and fields ~lines 25155-25183; Router Health threshold label ~line 24830. The CPU stress test's `get_temp` (~line 22296) already shows both °C and °F.
+- **Status:** still open. A reply draft (A) was offered in the Dec 13 bedtime readout; Vincent said "not yet" (Dec 13 9:51 PM ET), so it's on hold. #148 (Vincent, 1:01 PM ET) answered #144 but not #147.
+- **Where °C is shown (b0a724d):** `hw_temp_text` ~line 3315; fan menu ~line 7559 and setpoint prompts ~lines 7640-7697; Admin Panel fan rows and fields ~lines 25174-25202; Router Health threshold label ~line 24849. The CPU stress test's `get_temp` (~line 22316) already shows both °C and °F.
 - **Options:**
   1. A display-only temperature unit setting in the glutils uci config with one shared `fmt_temp` helper; values, setpoints and thresholds stay in °C.
   2. Show both units everywhere with no setting; may break column widths.
   3. Full unit support, including converted setpoint and threshold input; most test work.
 - **Recommendation from the readout:** option 1.
 
-## PM - bakaran: /tmp/.glfw.* folders pile up (Router Health) - FIXED LOCALLY, NOT RELEASED
+## PM - bakaran: /tmp/.glfw.* folders pile up (Router Health) - RELEASED IN 2026-12-15, NOT ANNOUNCED
 
 - **Source:** PM from bakaran, Dec 13 (also a GitHub issue on the community repo). Flint 4 (GL-BE14000). Vincent already answered the PM; this is for the backlog. bakaran says they found a likely root cause in the source; their analysis hasn't been read here, so compare it with the notes below.
-- **Status (Dec 14):** fixed locally by the build session, not released; see Fixed locally above. Notes below are the original research.
+- **Status (Dec 15):** released in 2026-12-15, not announced; see Released above. The release took option 2 plus the sweep from option 3. Notes below are the original research (line numbers from b6ddde9).
 - **What the code shows (b6ddde9), likely cause:**
   - `FW_TMP` defaults to `/tmp/.glfw.$$` (~line 19832), a folder named after the process id.
   - A scheduled health check runs as `glinet_utils --health-check` (dispatch ~line 30159), which is a headless run. Headless runs set no EXIT trap (~lines 1586-1590), so `_session_cleanup` (~line 1524, which removes `/tmp/.glfw.$$` at ~line 1542) never runs for them.
@@ -47,7 +47,7 @@ Both are uncommitted in Vincent's build session, which is waiting on his go-ahea
 ## PM - bakaran: German language support (offers to help translate) - NEW
 
 - **Source:** PM from bakaran, Dec 13 (also a GitHub issue on the community repo). bakaran offers to help with a German translation.
-- **How text is held today (b6ddde9):** there's no string table or translation layer. Every message is English written inline: about 800 `print_info` / `print_success` / `print_warning` / `print_error` calls (helpers ~line 1212), over 2,000 `printf` lines, the Admin Panel's `ws_field` labels and `ws_msg` texts (~line 23901), and the page code embedded as a heredoc (~line 16294; page html `lang="en"` ~line 13391). GL's own pages keep their text in `/www/i18n/*.<lang>.json`, which the script already reads for menu names (~line 27892).
+- **How text is held today (b6ddde9, unchanged in b0a724d):** there's no string table or translation layer. Every message is English written inline: about 800 `print_info` / `print_success` / `print_warning` / `print_error` calls (helpers ~line 1212), over 2,000 `printf` lines, the Admin Panel's `ws_field` labels and `ws_msg` texts (~line 23901), and the page code embedded as a heredoc (~line 16294; page html `lang="en"` ~line 13391). GL's own pages keep their text in `/www/i18n/*.<lang>.json`, which the script already reads for menu names (~line 27892).
 - **What a translation layer would take:** a lookup helper (for example `_t KEY` returning text from a per-language file, falling back to English), a language setting in the glutils uci config (or follow GL's own language, unconfirmed where GL stores it), and moving each string behind a key. Column widths and menu alignment would need checks since German text runs longer.
 - **Options:**
   1. Start with the Admin Panel only (field labels, messages and page text), with language files that translators like bakaran can fill in. Smallest useful step. (Recommended if Vincent wants it.)
@@ -81,8 +81,8 @@ Both are uncommitted in Vincent's build session, which is waiting on his go-ahea
 
 ## Ideas and historical context (before #145)
 
-- **#142 / #143 alans12 (MT6000, 4.11.4): test button on Router Health Notification Events.** Kept as an idea. The greyed-out rows in #142 cleared after changing pages (#143). A related Admin Panel bug (tab click during Apply or Send Test ignored and status blanked) is fixed locally, not released (Dec 14); the exact greyed-out view wasn't reproduced. The morning draft was never posted and was closed as superseded by #145. Options if wanted: (1) a Send Test per event on the Notification Events tab (`_ws_health_events` ~line 25051) through `rh_push` (~line 28671), showing sent or held (recommended); (2) one synthetic event through the whole checker path; (3) a note pointing to Send Test Notification.
-- **#134 Pro4TLZZ: Ethernet Port page in Access Point mode (Flint 4 SFP+ as LAN).** Tested fine on Vincent's Flint 4 beta7, and Pro4TLZZ is on beta7 too (#146). Possible tidy-up: update the comment above `_aps_pages` (~line 27881) that calls a role change on an access point untested.
+- **#142 / #143 alans12 (MT6000, 4.11.4): test button on Router Health Notification Events.** Kept as an idea. The greyed-out rows in #142 cleared after changing pages (#143). A related Admin Panel bug (tab click during Apply or Send Test ignored and status blanked) was released in 2026-12-15, not announced; the exact greyed-out view wasn't reproduced. The morning draft was never posted and was closed as superseded by #145. Options if wanted: (1) a Send Test per event on the Notification Events tab (`_ws_health_events` ~line 25070) through `rh_push` (~line 28691), showing sent or held (recommended); (2) one synthetic event through the whole checker path; (3) a note pointing to Send Test Notification.
+- **#134 Pro4TLZZ: Ethernet Port page in Access Point mode (Flint 4 SFP+ as LAN).** Tested fine on Vincent's Flint 4 beta7, and Pro4TLZZ is on beta7 too (#146). Possible tidy-up: update the comment above `_aps_pages` (~line 27900) that calls a role change on an access point untested.
 - **#106** cpu-link exclusion hid the WAN port on a Flint 2: likely fixed by the 2026-10-22 release.
 - **#123 / #124** fregatte: firmware update didn't take on Mudi 7; the 2026-12-11 release adds experimental A/B updater support.
 - **#127** Tailor: asked for a purge of GL cloud components (GoodCloud, AstroWarp); not started.

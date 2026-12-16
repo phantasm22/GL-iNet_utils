@@ -5,13 +5,24 @@ These are research notes, not a plan: Vincent decides what gets built.
 Code references point at `glinet_utils.sh` on `main` (version 2026-12-15, commit b0a724d).
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-15 21:48 EST (bedtime readout; new posts #152 to #155, no new PMs)
-Last post read: #155
+Last updated: 2026-12-16 07:48 EST (morning readout; new posts #156 to #158, no new PMs)
+Last post read: #158
 Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts after it are open items.
 
 ## Open
 
-## #154 - alans12: SSH shown down when disabled on purpose, plus stale update notice - NEW
+## #157 / #158 - bakaran: Router Health says internet down with multi WAN Load Balancing - NEW
+
+- **Report (#157 and #158, Dec 16 5:25 and 5:48 AM ET):** with multi WAN Load Balancing on, Router Health shows the internet as down. bakaran fixed `_rhc_route_dev` locally for multipath routes.
+- **Cause (b0a724d):** `_rhc_route_dev` (~line 27269) takes the dev from the first line of `ip route show default`. A multipath (ECMP) default route has no dev on its first line; the devs sit on the `nexthop` lines below it, so it returns empty. Then `rhc_via` (~line 27281) is empty and `rh_check` (~line 28401) sets net=down. The awk also never resets its value per line.
+- **Options:**
+  1. Make it multipath aware: take the first `nexthop` that isn't dead or linkdown. (Recommended by the readout.)
+  2. Option 1 plus a fallback to an uplink that is up from `rhc_uplinks`.
+  3. Show all live nexthops, for example "WAN + WAN2 (load balanced)".
+- **Not verified:** GL's exact ECMP route output on a real load balanced router. The fix rests on bakaran's example.
+- **Reply:** draft A was offered in the Dec 16 morning readout and needs Vincent's yes before posting.
+
+## #154 - alans12: SSH shown down when disabled on purpose, plus stale update notice - UPDATED
 
 - **Report (#154, Dec 15 8:25 PM ET):** Router Health shows SSH down in red, but he turned SSH off on purpose (he wondered if Tailscale SSH timing out was involved). System Settings doesn't show which SSH is on. Notifications work. He also saw the same stale update notice as #151.
 - **Build session findings (Dec 15 ~8:40 PM ET, read only):** the SSH check is just `pidof dropbear` and ignores dropbear `enable=0`. Tailscale SSH isn't involved. The stale update cache (see #151) also hits AdGuardHome, and Check Now still waits for the hour.
@@ -21,6 +32,7 @@ Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts 
   - 5C (stale updates, toolkit and AdGuardHome): clear the cache after an update, compare against the live installed version, and make Check Now force a fresh check.
 - **Mocks sent to Vincent (Dec 15 ~8:50 to 8:54 PM ET, nothing built):** a Watched Services card where watching follows GL's own on/off switch and only "don't watch" is stored; Health Checks option 5; Overview "SSH off" note; maybe also watch Tailscale, ZeroTier, Samba, DLNA and UPnP; the System Settings rows above. The stale update fix is agreed.
 - **Plan proposed by the build session:** one bug-fix release covering #151 and #154, with one combined reply for #151, #153 and #154. Waiting on Vincent's pick.
+- **Build session overnight (Dec 16 ~12:10 AM ET):** built and tested on Vincent's routers: Watched Services, SSH off treated as not watched, SSH and Tailscale SSH rows, and the stale update fix. Nothing committed yet. Still open: the Early warning / Thresholds layout and how health checks link to Notification Events. Nothing on load balancing (#157) yet.
 
 ## #151 - Bartman: Router Health still shows a toolkit update after updating - UPDATED
 
@@ -30,14 +42,14 @@ Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts 
   1. Delete the cached updates file after a successful self update.
   2. When drawing the row (and when logging the event), compare `tk_new` with the installed version read live from `$SCRIPT_PATH`, and show up to date if they match.
   3. Both (recommended by the readout). The build session's 5C under #154 extends this to AdGuardHome and makes Check Now force a fresh check.
-- **Reply:** draft A was offered in the Dec 15 midday readout and still needs Vincent's yes. It may be folded into the combined reply for #151, #153 and #154.
+- **Reply:** draft A was offered in the Dec 15 midday readout and still needs Vincent's yes (not re-offered Dec 16 morning). It may be folded into the combined reply for #151, #153 and #154.
 - **Still missing:** Bartman hasn't sent the ttyd error asked for in #145 (see #128).
 
 ## #155 - skywizard: does the toolkit survive a firmware update? - NEW
 
 - **Question (#155, Dec 15 9:23 PM ET):** new user asks whether the toolkit stays installed after a firmware update.
 - **Code (b0a724d):** install asks whether to persist and defaults to yes (~line 12365); Toolkit Management has a Persistence switch (~line 25710); the post-update check flags it (~line 20583).
-- **Reply:** draft A was offered in the Dec 15 bedtime readout; it needs Vincent's yes before posting.
+- **Reply:** draft A was offered in the Dec 15 bedtime readout and still needs Vincent's yes before posting (not re-offered Dec 16 morning).
 
 ## #147 / #153 - gfondeur: Celsius or Fahrenheit choice - OPEN
 
@@ -70,6 +82,7 @@ Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts 
 
 ## Done
 
+- **#156 mainufer (Dec 16 12:55 AM ET):** pointed people to the repo README. No reply needed.
 - **#152 bakaran (Dec 15 2:50 PM ET):** thanks, the /tmp/.glfw.* fix works on his Flint 4. No reply needed; a thank-you to like.
 - **#150 release post for 2026-12-15:** posted Dec 15 8:05 AM ET. Announces bakaran's /tmp cleanup fix and the Admin Panel tab click fix near #142. #147 and #149 liked. New release baseline.
 - **#149 fregatte (Dec 14 1:10 AM ET):** thanked Vincent for #148 and offered to beta test on the Mudi 7. No reply needed since #148 already said he may DM them. A thank-you to like.

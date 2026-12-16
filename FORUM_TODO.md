@@ -5,11 +5,20 @@ These are research notes, not a plan: Vincent decides what gets built.
 Code references point at `glinet_utils.sh` on `main` (version 2026-12-15, commit b0a724d).
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-16 07:48 EST (morning readout; new posts #156 to #158, no new PMs)
+Last updated: 2026-12-16 12:50 EST (midday readout; no new posts since #158, no new PMs)
 Last post read: #158
 Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts after it are open items.
 
 ## Open
+
+## Midday Dec 16 - 2026-12-16 hotfix in progress
+
+- **Forum:** no new posts after #158 and no new PMs through 12:48 PM ET.
+- **Build session (Dec 16 12:39 to 12:48 PM ET):** building hotfix 2026-12-16 as a separate copy of 2026-12-15 with only two fixes (about 53 lines). The Watched Services / SSH build stays out of it.
+  - bakaran load balancing (#157/#158): the Router Health route parser now reads multipath `nexthop` lines and skips dead ones (option 1 below). Checked with the Flint 4's own awk.
+  - Toolkit persistence across a beta to beta firmware update: the check now compares the firmware build too, and restores the Admin Panel page and OpenSpeedTest if a flash removed them.
+  - New e2e tests pass; CHANGELOG and version are set. Still testing on the Flint 4 (suite) and the hub (reboot test). Nothing pushed yet.
+- **Replies:** hold the bakaran reply (#157/#158, draft B) until the hotfix is released. Drafts for #151, #155 and #157/#158 still wait on Vincent's yes.
 
 ## #157 / #158 - bakaran: Router Health says internet down with multi WAN Load Balancing - NEW
 
@@ -20,7 +29,8 @@ Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts 
   2. Option 1 plus a fallback to an uplink that is up from `rhc_uplinks`.
   3. Show all live nexthops, for example "WAN + WAN2 (load balanced)".
 - **Not verified:** GL's exact ECMP route output on a real load balanced router. The fix rests on bakaran's example.
-- **Reply:** draft A was offered in the Dec 16 morning readout and needs Vincent's yes before posting.
+- **Reply:** a draft was offered in the Dec 16 morning readout (relayed as B) and needs Vincent's yes. Hold it until the 2026-12-16 hotfix is released.
+- **Status (Dec 16 midday):** option 1 is built into hotfix 2026-12-16 and being tested; not pushed.
 
 ## #154 - alans12: SSH shown down when disabled on purpose, plus stale update notice - UPDATED
 
@@ -49,7 +59,8 @@ Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts 
 
 - **Question (#155, Dec 15 9:23 PM ET):** new user asks whether the toolkit stays installed after a firmware update.
 - **Code (b0a724d):** install asks whether to persist and defaults to yes (~line 12365); Toolkit Management has a Persistence switch (~line 25710); the post-update check flags it (~line 20583).
-- **Reply:** draft A was offered in the Dec 15 bedtime readout and still needs Vincent's yes before posting (not re-offered Dec 16 morning).
+- **Reply:** draft A was offered in the Dec 15 bedtime readout and still needs Vincent's yes before posting.
+- **Related (Dec 16 midday):** the 2026-12-16 hotfix being tested keeps the toolkit installed across beta to beta firmware updates, which may be worth mentioning in the reply once it ships.
 
 ## #147 / #153 - gfondeur: Celsius or Fahrenheit choice - OPEN
 

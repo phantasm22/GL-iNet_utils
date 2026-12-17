@@ -5,11 +5,17 @@ These are research notes, not a plan: Vincent decides what gets built.
 Code references point at `glinet_utils.sh` on `main` (version 2026-12-15, commit b0a724d).
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-16 12:50 EST (midday readout; no new posts since #158, no new PMs)
+Last updated: 2026-12-16 21:50 EST (bedtime readout; no new posts since #158, no new PMs)
 Last post read: #158
 Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts after it are open items.
 
 ## Open
+
+## Bedtime Dec 16 - 2026-12-16 hotfix tested, ready for Vincent to push
+
+- **Forum:** no new posts after #158 and no new PMs through the bedtime readout (9:48 PM ET).
+- **Build session (Dec 16 ~2:08 PM ET):** hotfix 2026-12-16 finished testing. Full Flint 4 run with no failures and the mesh hub flash tests passed. It has bakaran's load balancing fix (#157/#158) and the beta to beta persistence fix (plus restoring the Admin Panel page and OpenSpeedTest after a flash). Ready for Vincent to push; not on `main` yet (`main` is still b0a724d).
+- **Replies:** hold the bakaran reply (#157/#158, draft B) until the hotfix is released. Drafts for #151, #155 and #157/#158 still wait on Vincent's yes.
 
 ## Midday Dec 16 - 2026-12-16 hotfix in progress
 
@@ -31,6 +37,7 @@ Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts 
 - **Not verified:** GL's exact ECMP route output on a real load balanced router. The fix rests on bakaran's example.
 - **Reply:** a draft was offered in the Dec 16 morning readout (relayed as B) and needs Vincent's yes. Hold it until the 2026-12-16 hotfix is released.
 - **Status (Dec 16 midday):** option 1 is built into hotfix 2026-12-16 and being tested; not pushed.
+- **Status (Dec 16 bedtime):** hotfix 2026-12-16 tested clean on the Flint 4 and mesh hub; ready for Vincent to push. Not on `main` yet.
 
 ## #154 - alans12: SSH shown down when disabled on purpose, plus stale update notice - UPDATED
 
@@ -61,6 +68,7 @@ Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts 
 - **Code (b0a724d):** install asks whether to persist and defaults to yes (~line 12365); Toolkit Management has a Persistence switch (~line 25710); the post-update check flags it (~line 20583).
 - **Reply:** draft A was offered in the Dec 15 bedtime readout and still needs Vincent's yes before posting.
 - **Related (Dec 16 midday):** the 2026-12-16 hotfix being tested keeps the toolkit installed across beta to beta firmware updates, which may be worth mentioning in the reply once it ships.
+- **Related (Dec 16 bedtime):** that persistence fix finished testing and is ready for Vincent to push.
 
 ## #147 / #153 - gfondeur: Celsius or Fahrenheit choice - OPEN
 

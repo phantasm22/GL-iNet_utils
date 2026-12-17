@@ -5,11 +5,17 @@ These are research notes, not a plan: Vincent decides what gets built.
 Code references point at `glinet_utils.sh` on `main` (version 2026-12-15, commit b0a724d).
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-16 21:50 EST (bedtime readout; no new posts since #158, no new PMs)
-Last post read: #158
+Last updated: 2026-12-17 07:50 EST (morning readout; #159 new, no new PMs)
+Last post read: #159
 Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts after it are open items.
 
 ## Open
+
+## Morning Dec 17 - #159 answered #155, hotfix still waiting
+
+- **Forum:** one new post. #159 KryptonKid09 (Dec 17 5:02 AM ET) answered skywizard's #155 himself: the toolkit lets you pick what persists through firmware updates and it works well. No reply needed; the #155 draft (A) is now optional. No new PMs.
+- **Hotfix 2026-12-16:** still waiting on Vincent's push go-ahead. `main` is unchanged (b0a724d).
+- **Replies:** hold the bakaran reply (#157/#158, draft B) until the hotfix is out. Draft A for #151 still waits on Vincent's yes.
 
 ## Bedtime Dec 16 - 2026-12-16 hotfix tested, ready for Vincent to push
 
@@ -69,6 +75,7 @@ Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts 
 - **Reply:** draft A was offered in the Dec 15 bedtime readout and still needs Vincent's yes before posting.
 - **Related (Dec 16 midday):** the 2026-12-16 hotfix being tested keeps the toolkit installed across beta to beta firmware updates, which may be worth mentioning in the reply once it ships.
 - **Related (Dec 16 bedtime):** that persistence fix finished testing and is ready for Vincent to push.
+- **Answered by another user (Dec 17):** #159 KryptonKid09 told skywizard the toolkit lets you pick what persists through firmware updates and it works well. Draft A is now optional.
 
 ## #147 / #153 - gfondeur: Celsius or Fahrenheit choice - OPEN
 
@@ -101,6 +108,7 @@ Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts 
 
 ## Done
 
+- **#159 KryptonKid09 (Dec 17 5:02 AM ET):** answered skywizard's #155 (persistence through firmware updates works). No reply needed.
 - **#156 mainufer (Dec 16 12:55 AM ET):** pointed people to the repo README. No reply needed.
 - **#152 bakaran (Dec 15 2:50 PM ET):** thanks, the /tmp/.glfw.* fix works on his Flint 4. No reply needed; a thank-you to like.
 - **#150 release post for 2026-12-15:** posted Dec 15 8:05 AM ET. Announces bakaran's /tmp cleanup fix and the Admin Panel tab click fix near #142. #147 and #149 liked. New release baseline.

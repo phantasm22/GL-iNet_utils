@@ -2,7 +2,7 @@
 # GL.iNet Router Toolkit
 # Author: phantasm22
 # License: GPL-3.0
-# Version: 2026-12-18
+# Version: 2026-12-18_12:35
 #
 # ── Versioning (bump the line above before every push to GitHub) ─────────────
 # The self-updater compares this value as a plain string (test's \> operator),
@@ -1571,7 +1571,7 @@ terminal_restore() {
 # SKIP the interactive terminal setup, self-installer, self-update and menu - run the
 # requested task from the dispatch block at the very bottom instead.
 case "${1:-}" in
-    --webui-persist-run|--api|--webui-refresh|--health-check) __GL_HEADLESS=1 ;;
+    --webui-persist-run|--persist-retry|--api|--webui-refresh|--health-check) __GL_HEADLESS=1 ;;
 esac
 
 if [ -z "${__GL_HEADLESS:-}" ]; then
@@ -1971,6 +1971,7 @@ apply_update() {
         rm -f "$TMP_NEW_SCRIPT" 2>/dev/null
         return 1
     fi
+    rh_updates_forget                     # Router Health's cached update check would still offer this update (forum #151/#154)
     print_success "Upgrade complete. Restarting"
     stty sane 2>/dev/null </dev/tty   # reset line discipline (a raw-mode keypress triggered us) so the restarted copy can read input
     exec "$SCRIPT_PATH.new" "$@"
@@ -3869,6 +3870,7 @@ agh_update_now() {
     fi
     _agh_update_cleanup "$wd"
     printf '%s %s\n' "$got" "$target" > "$(_agh_upd_file)"
+    rh_updates_forget
     print_success "AdGuardHome updated to v$target"
     [ "$was_running" = 1 ] || print_info "AdGuardHome is disabled - the new version runs once it's enabled"
     _agh_fw_prompt
@@ -10476,6 +10478,7 @@ glpersist_disable() {
         _glpersist_keep_del "$GLWEBUI_DIR"
         _glpersist_keep_del "$GLPERSIST_DIR"
         rm -f "$GLPERSIST_VERFILE"
+        _glpersist_retry_clear
         # INSTALL_PATH is left on the keep list - Toolkit Management persistence owns it.
     fi
     return 0
@@ -10534,67 +10537,93 @@ _glpersist_ost_restore() {
     else r='ost|ok'; fi                                  # kept, and off as it was
     printf '%s\n' "$r" >> "$GLPERSIST_REPORT"
 }
+# The persisted items, one per line: pkg:<name> for each package on the re-install list, then the features
+_glpersist_items() {
+    local p
+    [ -s "$(_lazlist)" ] && for p in $(cat "$(_lazlist)"); do echo "pkg:$p"; done
+    glpersist_is_on ost && echo ost
+    glpersist_is_on webui && echo webui
+    glpersist_is_on switch && echo switch
+    glpersist_is_on ttyd && echo ttyd
+    glpersist_is_on fan && glwebui_is_on fan && echo fan
+    glpersist_is_on fan && [ -n "$(_fan_static_pct)" ] && echo fanstatic
+    glpersist_is_on aps && echo aps
+    return 0
+}
+# _glpersist_restore_one <item> - one try at putting an item back: the boot pass's own step. The switch, the Web
+# Terminal and the fan need glwebui_rebuild after it (the pass does one rebuild for all of them).
+_glpersist_restore_one() {
+    local rmin rmax rcur umin ucur uwrn rep
+    case "$1" in
+        pkg:*) _glpersist_pkg_one "${1#pkg:}" >/dev/null ;;
+        webui) _webui_dep_ok || _glpersist_dep_restore "$WEBUI_DEP"; webui_enable >/dev/null 2>&1 ;;
+        ost)   rep="$GLPERSIST_REPORT"; GLPERSIST_REPORT=/dev/null; _glpersist_ost_restore; GLPERSIST_REPORT="$rep" ;;
+        switch)
+            glwebui_is_on switch || : > "$GLWEBUI_DIR/switch"
+            _switch_write_backend
+            _switch_start_service ;;
+        ttyd)
+            glwebui_is_on ttyd || printf 'http' > "$GLWEBUI_DIR/ttyd"
+            command -v ttyd >/dev/null 2>&1 || install_package ttyd >/dev/null 2>&1
+            _ttyd_service_restore ;;
+        fan)
+            set -- $(cat "$GLWEBUI_DIR/fan" 2>/dev/null); rmin="${1:-70}"; rmax="${2:-90}"; rcur="${3:-75}"
+            umin=$(uci -q get glfan.globals.minimum_temperature); : "${umin:=$rmin}"
+            ucur=$(uci -q get glfan.globals.temperature);         : "${ucur:=$rcur}"
+            uwrn=$(uci -q get glfan.globals.warn_temperature);    : "${uwrn:=$ucur}"
+            _fan_apply "$umin" "$ucur" "$uwrn" "$rmax" ;;
+        fanstatic) _fan_static_set "$(_fan_static_pct)" >/dev/null 2>&1 ;;
+        aps)   aps_sync 30 >/dev/null 2>&1 ;;
+        *)     return 1 ;;
+    esac
+}
+# _glpersist_item_ok <item> - is it back? The checks the report records.
+_glpersist_item_ok() {
+    case "$1" in
+        pkg:*)  _pm_present "${1#pkg:}" ;;
+        webui)  webui_installed && _webui_dep_ok ;;
+        ost)    _ost_installed && _glpersist_nginx_ok && { ! "$OST_STARTUP_SCRIPT" enabled 2>/dev/null || _ost_running; } ;;
+        switch) _switch_service_running && _glwebui_marker_present switch ;;
+        fan)    _glwebui_marker_present fan ;;
+        fanstatic)
+            [ -x "${FAN_STATIC_INIT:-/etc/init.d/glinet_fanstatic}" ] && ! _proc_running gl_fan \
+              && [ "$(cat "$(_fan_pwm)" 2>/dev/null)" = "$(( ($(_fan_static_pct) * 255 + 50) / 100 ))" ] ;;
+        ttyd)   _glwebui_marker_present ttyd ;;
+        aps)    ! aps_in_ap || aps_intact ;;
+        *)      return 1 ;;
+    esac
+}
+_glpersist_item_line() { if _glpersist_item_ok "$1"; then echo "$1|ok"; else echo "$1|fail"; fi; }   # <feature>
+
 _glpersist_reapply_all() {
-    local oldv="$1" newv="$2" rmin rmax rcur umin ucur uwrn
+    local oldv="$1" newv="$2"
     mkdir -p "$GLPERSIST_DIR"
     : > "$GLPERSIST_REPORT"
     printf 'ver|%s|%s\n' "$oldv" "$newv" >> "$GLPERSIST_REPORT"
     _glpersist_pkgs_restore
     glpersist_is_on ost && _glpersist_ost_restore
     if glpersist_is_on webui; then
-        _webui_dep_ok || _glpersist_dep_restore "$WEBUI_DEP"
-        if webui_enable >/dev/null 2>&1; then printf 'webui|ok\n' >> "$GLPERSIST_REPORT"; else printf 'webui|fail\n' >> "$GLPERSIST_REPORT"; fi
+        if _glpersist_restore_one webui; then printf 'webui|ok\n' >> "$GLPERSIST_REPORT"; else printf 'webui|fail\n' >> "$GLPERSIST_REPORT"; fi
     fi
 
     # --- backends first (independent of the shared bundle) ---
-    if glpersist_is_on switch; then
-        glwebui_is_on switch || : > "$GLWEBUI_DIR/switch"
-        _switch_write_backend
-        _switch_start_service
-    fi
-    if glpersist_is_on ttyd; then
-        glwebui_is_on ttyd || printf 'http' > "$GLWEBUI_DIR/ttyd"
-        command -v ttyd >/dev/null 2>&1 || install_package ttyd >/dev/null 2>&1
-        _ttyd_service_restore
-    fi
-    if glpersist_is_on fan && glwebui_is_on fan; then        # setpoints (Web-UI + controller patch)
-        set -- $(cat "$GLWEBUI_DIR/fan" 2>/dev/null); rmin="${1:-70}"; rmax="${2:-90}"; rcur="${3:-75}"
-        umin=$(uci -q get glfan.globals.minimum_temperature); : "${umin:=$rmin}"
-        ucur=$(uci -q get glfan.globals.temperature);         : "${ucur:=$rcur}"
-        uwrn=$(uci -q get glfan.globals.warn_temperature);    : "${uwrn:=$ucur}"
-        _fan_apply "$umin" "$ucur" "$uwrn" "$rmax"
-    fi
+    glpersist_is_on switch && _glpersist_restore_one switch
+    glpersist_is_on ttyd && _glpersist_restore_one ttyd
+    glpersist_is_on fan && glwebui_is_on fan && _glpersist_restore_one fan          # setpoints (Web-UI + controller patch)
     # a static speed rides in /etc/config/glfan (kept) but its boot service doesn't - put it back
-    if glpersist_is_on fan && [ -n "$(_fan_static_pct)" ]; then _fan_static_set "$(_fan_static_pct)" >/dev/null 2>&1; fi
+    glpersist_is_on fan && [ -n "$(_fan_static_pct)" ] && _glpersist_restore_one fanstatic
 
     # --- one rebuild re-applies every active overlay from the new ROM base ---
     glwebui_rebuild
 
     # --- verify + record per feature (fail = left stock) ---
-    if glpersist_is_on switch; then
-        if _switch_service_running && _glwebui_marker_present switch; then
-            printf 'switch|ok\n' >> "$GLPERSIST_REPORT"
-        else
-            printf 'switch|fail\n' >> "$GLPERSIST_REPORT"
-        fi
-    fi
+    glpersist_is_on switch && _glpersist_item_line switch >> "$GLPERSIST_REPORT"
     # fan = the Web-UI setpoint tweak; fanstatic = the static speed really held (a separate fact)
-    if glpersist_is_on fan && glwebui_is_on fan; then
-        if _glwebui_marker_present fan; then printf 'fan|ok\n'; else printf 'fan|fail\n'; fi >> "$GLPERSIST_REPORT"
-    fi
-    if glpersist_is_on fan && [ -n "$(_fan_static_pct)" ]; then
-        if [ -x "${FAN_STATIC_INIT:-/etc/init.d/glinet_fanstatic}" ] && ! _proc_running gl_fan \
-           && [ "$(cat "$(_fan_pwm)" 2>/dev/null)" = "$(( ($(_fan_static_pct) * 255 + 50) / 100 ))" ]
-        then printf 'fanstatic|ok\n'; else printf 'fanstatic|fail\n'; fi >> "$GLPERSIST_REPORT"
-    fi
-    if glpersist_is_on ttyd; then
-        if _glwebui_marker_present ttyd; then printf 'ttyd|ok\n'; else printf 'ttyd|fail\n'; fi >> "$GLPERSIST_REPORT"
-    fi
+    glpersist_is_on fan && glwebui_is_on fan && _glpersist_item_line fan >> "$GLPERSIST_REPORT"
+    glpersist_is_on fan && [ -n "$(_fan_static_pct)" ] && _glpersist_item_line fanstatic >> "$GLPERSIST_REPORT"
+    glpersist_is_on ttyd && _glpersist_item_line ttyd >> "$GLPERSIST_REPORT"
     # Access Point Support: GL's menu files and Tailscale scripts came back stock - put the pages and fixes back
-    if glpersist_is_on aps; then
-        aps_sync 30 >/dev/null 2>&1
-        if ! aps_in_ap || aps_intact; then printf 'aps|ok\n'; else printf 'aps|fail\n'; fi >> "$GLPERSIST_REPORT"
-    fi
+    if glpersist_is_on aps; then _glpersist_restore_one aps; _glpersist_item_line aps >> "$GLPERSIST_REPORT"; fi
 
     _glpersist_reassert_keeplist
     rm -rf /var/lib/nginx/* 2>/dev/null
@@ -10636,9 +10665,179 @@ _glpersist_run() {
     if _glpersist_wiped || { [ -n "$prev" ] && [ -n "$cur" ] && ! glpersist_same "$prev" "$cur"; }; then
         _glpersist_reapply_all "${prev:-$cur}" "$cur"
         : > "$GLPERSIST_UNSEEN"                       # arm the on-launch report
+        [ -n "$cur" ] && printf '%s' "$cur" > "$GLPERSIST_VERFILE"
+        _glpersist_retry_after_pass                   # what failed: one more try now, then the schedule
     fi
     [ -n "$cur" ] && printf '%s' "$cur" > "$GLPERSIST_VERFILE"   # keep the baseline current
     return 0
+}
+
+# ---- retry: what the pass couldn't put back (Vincent 2026-12-18) -------------------------------------------------
+# The Flint 2 lost its Admin Panel page for a week: the page's dependency failed to download once at boot (in the
+# feed, nothing missing - most likely the network wasn't up yet) and nothing tried again. Now a failed item gets one
+# more try a minute after the pass, then +5 min, +15 min, +1 h, then every 6 h - and a try at once when a connection
+# comes up (the hotplug hook). "Not in this firmware's package feed" (or a page this firmware can't take) is tried
+# every 6 h only: GL fills the feeds of new and beta builds late. After 44 tries (the immediate one, three quick ones,
+# forty six-hourly = 10 days of a router that's on) it gives up: a final error, and the report is shown again.
+# Counted in tries, not dates - before NTP a GL router's clock reads its build date, months back.
+# Pending: "<item> <step> <next epoch> <why>" in $GLPERSIST_DIR/retry. The cron line (every 5 minutes, a no-op until
+# a try is due), its script and the hotplug hook exist only while something is pending.
+_glp_retry_file() { printf '%s' "${GLPERSIST_DIR:-/etc/glinet_utils/persist}/retry"; }
+_glp_retry_at()   { printf '%s' "${GLPERSIST_DIR:-/etc/glinet_utils/persist}/retry_at"; }
+_glp_retry_log()  { printf '%s' "${GLPERSIST_DIR:-/etc/glinet_utils/persist}/retry_log"; }   # "<epoch>|restored|final|<item>"
+_glp_retry_sh()   { printf '%s' "${GLPERSIST_DIR:-/etc/glinet_utils/persist}/retry.sh"; }
+_glp_retry_hp()   { printf '%s' "${GLPERSIST_RETRY_HP:-/etc/hotplug.d/iface/95-glinet-persist-retry}"; }
+_glpersist_retry_gap() {   # <step reached> <why> -> seconds until the next try
+    [ "$2" = nofeed ] && { echo 21600; return 0; }
+    case "$1" in 1) echo 300 ;; 2) echo 900 ;; 3) echo 3600 ;; *) echo 21600 ;; esac
+}
+# what the pass couldn't put back, from its report: "<item> <why>" (why: install | nofeed | fail)
+_glpersist_failed_items() {
+    [ -f "$GLPERSIST_REPORT" ] || return 0
+    awk -F'|' '$1 == "pkg" { if ($3 == "fail") print "pkg:" $2, ($4 == "nofeed" ? "nofeed" : "install"); next }
+               $1 != "ver" && $1 != "done" && $2 == "fail" { print $1, "fail" }' "$GLPERSIST_REPORT"
+}
+# the report line of an item that came back (or, for a package, why it still didn't): replaced in place
+_glpersist_report_set() {   # <item> ok | fail <why>
+    local k l t
+    [ -f "$GLPERSIST_REPORT" ] || return 0
+    case "$1" in
+        pkg:*) k="pkg|${1#pkg:}|"; l="pkg|${1#pkg:}|$2${3:+|$3}" ;;
+        *)     [ "$2" = fail ] && return 0; k="$1|"; l="$1|$2" ;;     # a feature's failure line already says why
+    esac
+    t="$GLPERSIST_REPORT.$$"
+    awk -v k="$k" -v l="$l" 'index($0, k) == 1 { if (!d) print l; d = 1; next } { print } END { if (!d) print l }' \
+        "$GLPERSIST_REPORT" > "$t" && mv -f "$t" "$GLPERSIST_REPORT"
+}
+# the package system is in use (the boot pass's installs, a package manager): the retry waits for the next tick
+_glpersist_busy() {
+    [ -f /tmp/.glpersist_pkgs.running ] && return 0
+    [ "${_GLP_IN_PASS:-0}" = 1 ] || { pgrep -f 'webui-persist-run' >/dev/null 2>&1 && return 0; }
+    _proc_running opkg || _proc_running apk                  # by /proc comm: busybox pgrep misses full-path starts by name
+}
+# the cron line, its script and the hotplug hook: there exactly while something is pending, none otherwise
+_glpersist_retry_sync() {
+    local ct line rf sh hp
+    rf=$(_glp_retry_file); sh=$(_glp_retry_sh); hp=$(_glp_retry_hp); ct=$(_rh_crontab)
+    line="*/5 * * * * sh $sh >/dev/null 2>&1"
+    if [ -s "$rf" ]; then
+        _glpersist_retry_write "$sh" "$hp" "$ct"
+        awk 'NF >= 3 && $3 ~ /^[0-9]+$/ { if (m == "" || $3 + 0 < m + 0) m = $3 } END { print m + 0 }' "$rf" > "$(_glp_retry_at)"
+        mkdir -p "$(dirname "$ct")"; [ -f "$ct" ] || : > "$ct" 2>/dev/null
+        # the router's whole crontab: replaced only when the new copy was written whole (every other job kept)
+        grep -qxF "$line" "$ct" 2>/dev/null || { { cat "$ct" 2>/dev/null; printf '%s\n' "$line"; } | _rh_put "$ct" && _rh_cron_kick; }
+    else
+        rm -f "$rf" "$(_glp_retry_at)" "$sh" "$hp"
+        if grep -qF "$sh" "$ct" 2>/dev/null; then grep -vF "$sh" "$ct" | _rh_put "$ct" && _rh_cron_kick; fi
+    fi
+    return 0
+}
+_glpersist_retry_write() {   # <cron script> <hotplug hook> <crontab>
+    cat > "$1" << RETRYEOF
+#!/bin/sh
+# glinet_utils: tries again to put back what persistence couldn't after a firmware update. Cron runs this every
+# 5 minutes while something is pending; it does nothing until the next try is due. Removed when nothing is left.
+f=$(_glp_retry_file)
+[ -s "\$f" ] || exit 0
+if [ ! -f "$INSTALL_PATH" ]; then     # the toolkit was removed: this job goes with it
+    grep -vF "$1" "$3" > "$3.glu.\$\$"; mv -f "$3.glu.\$\$" "$3"; /etc/init.d/cron restart >/dev/null 2>&1; exit 0
+fi
+n=\$(cat "$(_glp_retry_at)" 2>/dev/null)
+[ -n "\$n" ] && [ "\$(date +%s)" -lt "\$n" ] && exit 0
+exec sh "$INSTALL_PATH" --persist-retry
+RETRYEOF
+    mkdir -p "${2%/*}" 2>/dev/null
+    cat > "$2" << RETRYEOF
+#!/bin/sh
+# glinet_utils: a connection came up - try at once to put back what persistence couldn't (only while pending)
+[ "\$ACTION" = ifup ] || exit 0
+case "\$INTERFACE" in wan|wan6|wwan|secondwan|tethering|modem*|wan_*|wwan_*) ;; *) exit 0 ;; esac
+[ -s "$(_glp_retry_file)" ] && [ -f "$INSTALL_PATH" ] || exit 0
+( sleep 30; sh "$INSTALL_PATH" --persist-retry wan ) </dev/null >/dev/null 2>&1 &
+RETRYEOF
+}
+_glpersist_retry_clear() { rm -f "$(_glp_retry_file)"; _glpersist_retry_sync; }   # toolkit removed / nothing persisted
+# right after the boot pass: what failed gets its immediate retry, then the schedule
+_glpersist_retry_after_pass() {
+    local f rf item why
+    rf=$(_glp_retry_file); f=$(_glpersist_failed_items); rm -f "$rf"
+    [ -n "$f" ] || { _glpersist_retry_sync; return 0; }
+    printf '%s\n' "$f" | while read -r item why; do
+        [ "$item" = webui ] && ! webui_supported && why=nofeed     # this firmware can't take the page: the slow cadence
+        printf '%s 0 0 %s\n' "$item" "$why"
+    done > "$rf"
+    sleep "${GLPERSIST_RETRY_FIRST:-60}"
+    _GLP_IN_PASS=1; _glpersist_retry_run; _GLP_IN_PASS=0
+}
+# _glpersist_retry_run [wan] - one round: every item that's due (or all of them, "wan": a connection came up - a
+# bonus try that leaves the schedule as it was)
+_glpersist_retry_run() {
+    local mode="$1" rf lock="${GLPERSIST_RETRY_LOCK:-/tmp/.glpersist_retry.lock}" now t item step next why due="" bundle=0
+    rf=$(_glp_retry_file)
+    [ -s "$rf" ] || { _glpersist_retry_sync; return 0; }
+    if ! mkdir "$lock" 2>/dev/null; then                  # one round at a time
+        kill -0 "$(cat "$lock/pid" 2>/dev/null)" 2>/dev/null && return 0
+        rm -rf "$lock"; mkdir "$lock" 2>/dev/null || return 0       # a dead round's lock
+    fi
+    echo $$ > "$lock/pid"
+    now=$(date +%s)
+    if _glpersist_busy; then echo $((now + 300)) > "$(_glp_retry_at)"; rm -rf "$lock"; return 0; fi
+    t="$rf.round.$$"; : > "$t"
+    while read -r item step next why; do
+        case "$item" in pkg:?*|webui|ost|switch|ttyd|fan|fanstatic|aps) ;; *) continue ;; esac   # not ours: dropped
+        case "$step$next" in ''|*[!0-9]*) continue ;; esac                                       # a broken line: dropped
+        if ! _glpersist_items | grep -qxF "$item"; then          # turned off since: nothing to put back
+            logger -t glinet_persist "stopped retrying $item - no longer set to persist"; continue
+        fi
+        # due: its time came - or the clock went back (a date more than one step ahead can't be right)
+        if [ "$mode" = wan ] || [ "$now" -ge "$next" ] || [ $((next - now)) -gt 21600 ]; then due="$due $item"; fi
+        printf '%s %s %s %s\n' "$item" "$step" "$next" "$why" >> "$t"
+    done < "$rf"
+    if [ -n "$due" ]; then
+        pkg_update >/dev/null 2>&1
+        for item in $due; do
+            _glpersist_item_ok "$item" && continue               # back already (put back by hand, or by the pass)
+            case "$item" in switch|ttyd|fan|fanstatic) bundle=1 ;; esac
+            _glpersist_restore_one "$item"
+        done
+        [ "$bundle" = 1 ] && glwebui_rebuild
+    fi
+    : > "$rf"
+    while read -r item step next why; do
+        case " $due " in *" $item "*) ;; *) echo "$item $step $next $why" >> "$rf"; continue ;; esac
+        if _glpersist_item_ok "$item"; then
+            _glpersist_report_set "$item" ok
+            logger -t glinet_persist "put back $item (a retry)"
+            [ "$step" -ge 4 ] && printf '%s|restored|%s\n' "$now" "$item" >> "$(_glp_retry_log)"   # it had been reported lost
+            continue
+        fi
+        case "$item" in pkg:*) if _pkg_in_feed "${item#pkg:}"; then why=install; else why=nofeed; fi
+                               _glpersist_report_set "$item" fail "$why" ;; esac
+        if [ "$mode" = wan ]; then echo "$item $step $next $why" >> "$rf"; continue; fi
+        step=$((step + 1))
+        if [ "$step" -ge "${GLPERSIST_RETRY_MAX:-44}" ]; then
+            logger -t glinet_persist "gave up on $item after 10 days of tries"
+            printf '%s|final|%s\n' "$now" "$item" >> "$(_glp_retry_log)"
+            : > "$GLPERSIST_UNSEEN"                         # the report again, now with the final error
+            continue
+        fi
+        echo "$item $step $((now + $(_glpersist_retry_gap "$step" "$why"))) $why" >> "$rf"
+    done < "$t"
+    rm -f "$t"
+    [ -f "$(_glp_retry_log)" ] && { tail -n 50 "$(_glp_retry_log)" > "$t"; mv -f "$t" "$(_glp_retry_log)"; }
+    _glpersist_retry_sync
+    rm -rf "$lock"
+    return 0
+}
+# "<seconds>" -> "5 minutes" / "6 hours" (the report's "next try in")
+_glpersist_in() {
+    local s="$1" n
+    [ "${s:-0}" -lt 300 ] && s=300                            # due or overdue: the next cron tick
+    if [ "$s" -lt 3600 ]; then n=$(( (s + 59) / 60 )); echo "$n minute$([ "$n" = 1 ] || echo s)"
+    else n=$(( (s + 1800) / 3600 )); echo "$n hour$([ "$n" = 1 ] || echo s)"; fi
+}
+_glpersist_retry_next() {   # <item> -> seconds until its next try (nothing when it isn't pending)
+    awk -v i="$1" -v now="$(date +%s)" '$1 == i && $3 ~ /^[0-9]+$/ { print $3 - now; exit }' "$(_glp_retry_file)" 2>/dev/null
 }
 
 # _glpersist_show_report - shown once on toolkit launch after a persist re-apply. Pure info (no actions): the firmware
@@ -10648,27 +10847,34 @@ _glpersist_run() {
 _glpersist_show_report() {
     [ -f "$GLPERSIST_UNSEEN" ] || return 0
     if [ ! -f "$GLPERSIST_REPORT" ]; then rm -f "$GLPERSIST_UNSEEN"; return 0; fi
-    local tag a b c oldv newv o n w ok=0 bad="" nb=0
+    local tag a b c oldv newv o n w r ok=0 bad="" nb=0
     while IFS='|' read -r tag a b c; do
         case "$tag|$a|$b" in
             ver\|*) oldv="$a"; newv="$b"; continue ;;
             done\|*) continue ;;
             pkg\|*\|ok|*\|ok\|*) ok=$((ok + 1)); continue ;;
         esac
-        # a failure: what it is, then how to put it back (feature screens own the retry)
+        # a failure: what it is, then how to put it back (feature screens own the retry) - or, while it's still being
+        # retried, when the next try is
         case "$tag" in
-            webui)     w="Admin Panel page - enable it again in System Tweaks → Toolkit Management" ;;
-            switch)    w="Switch Position Indicator - enable it again in System Tweaks → Switch Position Indicator" ;;
-            fan)       w="Fan control - set it again in System Tweaks → Device Fan Settings" ;;
-            fanstatic) w="Static fan speed - set it again in System Tweaks → Device Fan Settings" ;;
-            ttyd)      w="Web Terminal - enable it again in System Tweaks → Web-UI Terminal Interface" ;;
-            aps)       w="Access Point Support - enable it again in System Tweaks → Access Point Support" ;;
-            ost)       if [ "$b" = nginx ]; then w="OpenSpeedTest - nginx could not be re-installed"
-                       else w="OpenSpeedTest - install it again in System Benchmarks → OpenSpeedTest Server"; fi ;;
-            pkg)       if [ "$c" = nofeed ]; then w="Package $a - this firmware's package feed doesn't offer it"
-                       else w="Package $a - install it again in System Tweaks → Package and Persistence Manager"; fi ;;
+            webui)     n="Admin Panel page";          w="enable it again in System Tweaks → Toolkit Management" ;;
+            switch)    n="Switch Position Indicator"; w="enable it again in System Tweaks → Switch Position Indicator" ;;
+            fan)       n="Fan control";               w="set it again in System Tweaks → Device Fan Settings" ;;
+            fanstatic) n="Static fan speed";          w="set it again in System Tweaks → Device Fan Settings" ;;
+            ttyd)      n="Web Terminal";              w="enable it again in System Tweaks → Web-UI Terminal Interface" ;;
+            aps)       n="Access Point Support";      w="enable it again in System Tweaks → Access Point Support" ;;
+            ost)       n="OpenSpeedTest"
+                       if [ "$b" = nginx ]; then w="nginx could not be re-installed"
+                       else w="install it again in System Benchmarks → OpenSpeedTest Server"; fi ;;
+            pkg)       n="Package $a"
+                       if [ "$c" = nofeed ]; then w="this firmware's package feed doesn't offer it"
+                       else w="install it again in System Tweaks → Package and Persistence Manager"; fi ;;
             *)         continue ;;
         esac
+        r=$(_glpersist_retry_next "$( [ "$tag" = pkg ] && echo "pkg:$a" || echo "$tag")")
+        if [ -n "$r" ] && [ "$tag$c" = pkgnofeed ]; then w="not in this firmware's package feed yet (next check in $(_glpersist_in "$r"))"
+        elif [ -n "$r" ]; then w="retrying (next try in $(_glpersist_in "$r"))"; fi
+        w="$n - $w"
         nb=$((nb + 1)); bad="$bad\n$nb. $w"
     done < "$GLPERSIST_REPORT"
     # an update made from Firmware Update was just reported by its own health check - don't repeat it
@@ -11036,6 +11242,29 @@ _pkg_feeds_complete() {
         [ -e "$d/$f" ] || return 1
     done
 }
+# _glpersist_pkg_one <package> - put one package on the re-install list back; prints its report line
+_glpersist_pkg_one() {
+    local p="$1"
+    _pm_present "$p" && { printf 'pkg|%s|ok\n' "$p"; return 0; }
+    if [ "$p" = stress ]; then
+        # the backend for THIS kernel - crossing 6.6 flips stress <-> stress-ng
+        _stress_link; pkg_install "$(_stress_backend)" >/dev/null 2>&1; _stress_link
+    else pkg_install "$p" >/dev/null 2>&1; fi
+    if _pm_present "$p"; then
+        # its services back the way they were: on (running) - or off, if you'd switched one off (the install
+        # script turns them on; a service with no record, e.g. first persisted on an older version, stays on)
+        { if [ "$(pkg_mgr)" = apk ]; then apk info -L "$p" 2>/dev/null | sed 's|^|/|'; else opkg files "$p" 2>/dev/null; fi; } \
+          | grep '^/etc/init.d/' | while read -r svc; do
+                [ -x "$svc" ] || continue
+                if grep -qxF "$p|$svc|off" "${GLPERSIST_DIR:-/etc/glinet_utils/persist}/pkg_services" 2>/dev/null
+                then { "$svc" stop; "$svc" disable; } >/dev/null 2>&1
+                else { "$svc" enable; "$svc" start; } >/dev/null 2>&1; fi
+            done
+        printf 'pkg|%s|ok\n' "$p"; logger -t glinet_persist "re-installed $p"
+    # say WHY: the new firmware's feed doesn't offer it (dropped / renamed), or it's there but won't install
+    elif _pkg_in_feed "$( [ "$p" = stress ] && _stress_backend || echo "$p")"; then printf 'pkg|%s|fail|install\n' "$p"; logger -t glinet_persist "could not re-install $p"
+    else printf 'pkg|%s|fail|nofeed\n' "$p"; logger -t glinet_persist "could not re-install $p - not in this firmware's package feed"; fi
+}
 _glpersist_pkgs_restore() {
     local p n=0 flag=/tmp/.glpersist_pkgs.running
     [ -s "$(_lazlist)" ] || return 0
@@ -11044,27 +11273,7 @@ _glpersist_pkgs_restore() {
     until pkg_update >/dev/null 2>&1 && _pkg_feeds_complete; do
         n=$((n + 1)); [ "$n" -ge "${GLPERSIST_NET_TRIES:-45}" ] && break; sleep "${GLPERSIST_NET_WAIT:-20}"
     done
-    for p in $(cat "$(_lazlist)"); do
-        _pm_present "$p" && { printf 'pkg|%s|ok\n' "$p" >> "$GLPERSIST_REPORT"; continue; }
-        if [ "$p" = stress ]; then
-            # the backend for THIS kernel - crossing 6.6 flips stress <-> stress-ng
-            _stress_link; pkg_install "$(_stress_backend)" >/dev/null 2>&1; _stress_link
-        else pkg_install "$p" >/dev/null 2>&1; fi
-        if _pm_present "$p"; then
-            # its services back the way they were: on (running) - or off, if you'd switched one off (the install
-            # script turns them on; a service with no record, e.g. first persisted on an older version, stays on)
-            { if [ "$(pkg_mgr)" = apk ]; then apk info -L "$p" 2>/dev/null | sed 's|^|/|'; else opkg files "$p" 2>/dev/null; fi; } \
-              | grep '^/etc/init.d/' | while read -r svc; do
-                    [ -x "$svc" ] || continue
-                    if grep -qxF "$p|$svc|off" "${GLPERSIST_DIR:-/etc/glinet_utils/persist}/pkg_services" 2>/dev/null
-                    then { "$svc" stop; "$svc" disable; } >/dev/null 2>&1
-                    else { "$svc" enable; "$svc" start; } >/dev/null 2>&1; fi
-                done
-            printf 'pkg|%s|ok\n' "$p"; logger -t glinet_persist "re-installed $p"
-        # say WHY: the new firmware's feed doesn't offer it (dropped / renamed), or it's there but won't install
-        elif _pkg_in_feed "$( [ "$p" = stress ] && _stress_backend || echo "$p")"; then printf 'pkg|%s|fail|install\n' "$p"; logger -t glinet_persist "could not re-install $p"
-        else printf 'pkg|%s|fail|nofeed\n' "$p"; logger -t glinet_persist "could not re-install $p - not in this firmware's package feed"; fi >> "$GLPERSIST_REPORT"
-    done
+    for p in $(cat "$(_lazlist)"); do _glpersist_pkg_one "$p" >> "$GLPERSIST_REPORT"; done
     rm -f "$flag"
 }
 
@@ -12919,7 +13128,7 @@ manage_toolkit() {
                     case "$c" in
                         y|Y)
                             rm -f "$INSTALL_PATH"
-                            set_toolkit_persistence 0
+                            set_toolkit_persistence 0; _glpersist_retry_clear
                             print_success "Uninstalled"
                             press_any_key
                             ;;
@@ -24942,7 +25151,8 @@ _wa_health_remote() {
         beat_off) _ws_run_msg rh_beat_disable ;;
     esac
 }
-_rh_web_check() { rh_check >/dev/null 2>&1; print_success "Router health checked"; }
+rh_check_now() { ( RH_FORCE_UPD=1; rh_check ); }   # Check Router Health Now: the update checks too, not the hourly cache
+_rh_web_check() { rh_check_now >/dev/null 2>&1; print_success "Router health checked"; }
 # Set Up Remote Monitoring, the slide-out panel (the gear; while it's off, the card's button too): the menu's questions
 # as one form - each field shows only for the service (and setup method) it belongs to, on the saved values; the same
 # rh_beat_setup saves it. A saved API key isn't shown: left empty, it's kept.
@@ -25774,7 +25984,7 @@ Earlier releases: https://github.com/phantasm22/GL-iNet_utils/blob/main/CHANGELO
 _wj_tweaks_toolkit() {
     local f
     case "$1" in
-        uninstall) rm -f "$INSTALL_PATH"; set_toolkit_persistence 0; print_success "Uninstalled" ;;
+        uninstall) rm -f "$INSTALL_PATH"; set_toolkit_persistence 0; _glpersist_retry_clear; print_success "Uninstalled" ;;
         install)   do_install_to_sbin ;;
         update)
             f=/tmp/glutils/glinet_utils.new
@@ -27343,6 +27553,8 @@ rhc_services() {
         # GL's Access Point mode (4.10+) switches the router's DNS off on purpose (the main router answers): not a service
         # this router should run then (Vincent 2026-11-20)
         [ "${s%|*}" = dnsmasq ] && [ "$(uci -q get dhcp.@dnsmasq[0].disabled 2>/dev/null)" = 1 ] && continue
+        # SSH switched off in GL's Admin Access is off on purpose, not down (forum #154)
+        [ "${s%|*}" = dropbear ] && [ "$(uci -q get dropbear.@dropbear[0].enable 2>/dev/null)" = 0 ] && continue
         if pidof "${s%|*}" >/dev/null 2>&1; then _rhs_one run; else _rhs_one down "${s#*|}"; fi
     done
     printf '%s|%s\n' "$n" "$down"
@@ -27384,14 +27596,26 @@ rh_ack_reboots() { awk -F'|' '$2 == "unexpected" { l = $1 } END { print l + 0 }'
 # once (the key carries when it finished), named the way the Services row names things.
 rh_persist_lost() {   # <boot epoch> -> "epoch|plost:epoch|Persistence lost (a, b)"
     [ -f "$GLPERSIST_REPORT" ] || return 0
-    awk -F'|' -v cur="$(glpersist_curver 2>/dev/null)" -v boot="${1:-0}" '
+    awk -F'|' -v cur="$(glpersist_curver 2>/dev/null)" -v boot="${1:-0}" -v R="$(_glp_retry_file)" '
         function add(n) { if (l != "") l = l ", "; l = l n }   # not l (x ? ..): older busybox awk reads "l (" as a call
+        # still in its quick retries (the first 80 minutes): not lost yet
+        BEGIN { while ((getline x < R) > 0) { split(x, f, " "); if (f[2] + 0 < 4) quick[f[1]] = 1 } }
         $1 == "ver" { v = $3; next } $1 == "done" { d = $2; next }
-        $1 == "pkg" { if ($3 == "fail") add($2); next }
+        $1 == "pkg" { if ($3 == "fail" && !(("pkg:" $2) in quick)) add($2); next }
+        ($1 in quick) { next }
         $2 == "fail" { add($1 == "switch" ? "Switch Indicator" : $1 == "fan" ? "Fan control" : $1 == "fanstatic" ? "Fan speed" : \
                            $1 == "ttyd" ? "Web Terminal" : $1 == "ost" ? "OpenSpeedTest" : $1 == "webui" ? "Admin Panel page" : \
                            $1 == "aps" ? "Access Point Support" : $1) }
         END { if (d != "" && v != "" && v == cur && d + 0 >= boot + 0 && l != "") print d "|plost:" d "|Persistence lost (" l ")" }' "$GLPERSIST_REPORT"
+    # what a retry put back after it was reported lost, and what it gave up on (two days back: logged once by key)
+    [ -s "$(_glp_retry_log)" ] && awk -F'|' -v since="$(( $(date +%s) - 172800 ))" '
+        $1 + 0 >= since + 0 { n = $3; sub(/^pkg:/, "", n)
+            if (n == "switch") n = "Switch Indicator"; else if (n == "fan") n = "Fan control"; else if (n == "fanstatic") n = "Fan speed"
+            else if (n == "ttyd") n = "Web Terminal"; else if (n == "ost") n = "OpenSpeedTest"; else if (n == "webui") n = "Admin Panel page"
+            else if (n == "aps") n = "Access Point Support"
+            if ($2 == "restored") print $1 "|prest:" $1 ":" $3 "|Persistence restored (" n ")"
+            else if ($2 == "final") print $1 "|pfinal:" $1 ":" $3 "|Persistence not restored after 10 days (" n ")" }' "$(_glp_retry_log)"
+    return 0
 }
 rh_evidence() {   # <now> -> "epoch|key|text" lines
     local up bid md m
@@ -27589,7 +27813,7 @@ _rh_upd_row() {   # <label> <state> <current> <new> - AdGuardHome / Toolkit
 rh_persisted() { grep -qxF "$RH_DIR" "${GLPERSIST_KEEPCONF:-/etc/sysupgrade.conf}" 2>/dev/null; }
 rh_rows() {   # a subshell: one render's loaded values never leak into the next
   (
-    _rh_load config C; _rh_load state S; _rh_load updates U
+    _rh_load config C; _rh_load state S; _rh_load updates U; _rh_upd_live
     now=${RH_NOW:-$(date +%s)}
     # System
     # Memory = the worse of available and (with swap) headroom; a trend reaching Critical within the warning time is LOW,
@@ -27676,6 +27900,17 @@ rh_rows() {   # a subshell: one render's loaded values never leak into the next
 }
 
 # ---- the hourly part: the SAME checks the other screens use -> $(_rh_run)/updates ----
+rh_updates_forget() { [ -n "${RH_DIR:-}" ] && rm -f "$(_rh_file updates)" 2>/dev/null; return 0; }   # the next check (or Check Now) fetches again
+# the cached results against what's installed NOW (forum #151/#154): an update this router already has reads UP TO DATE,
+# even before the hourly check runs again - an update from the menu, the page or by hand
+_rh_upd_live() {
+    local v
+    if [ "$RHU_tk" = update ]; then v=$(grep -m1 '^# Version:' "$SCRIPT_PATH" 2>/dev/null | awk '{ print $3 }' | tr -d '\r')
+        [ -n "$v" ] && ! [ "$RHU_tk_new" \> "$v" ] && { RHU_tk=current; RHU_tk_cur=$v; }; fi
+    if [ "$RHU_agh" = update ]; then v=$(_agh_cur_ver 2>/dev/null)
+        [ -n "$v" ] && ! _agh_ver_newer "$v" "$RHU_agh_new" && { RHU_agh=current; RHU_agh_cur=v${v#v}; }; fi
+    return 0
+}
 rh_tk_latest() {   # the released toolkit's version line - curl fetches only the first 4 KB (the whole script is ~1 MB); GL's
     # wget (uclient-fetch) has no Range header, so it's only the fallback for a router without curl
     { if command -v curl >/dev/null 2>&1; then curl -s -m 10 -r 0-4095 "$SCRIPT_URL" 2>/dev/null
@@ -28432,7 +28667,8 @@ rh_check() {   # a subshell: the loaded config / previous state never leak
     ( rhc_uplinks > "$t/up"; v=$(rhc_via); [ -n "$v" ] && rhc_ping_ms > "$t/ms"
       [ "$v" = "$(_rhc_lan_via)" ] && [ ! -s "$t/ms" ] && v=""      # an AP / node: UP only when the internet answers
       printf '%s' "$v" > "$t/via" ) &
-    [ "$(_rh_age "$(_rh_file updates)" "$now")" -ge 3600 ] && ( rh_updates ) &
+    # hourly, or now for Check Router Health Now (RH_FORCE_UPD=1: what you ask for is checked, not an hour-old answer)
+    { [ "$(_rh_age "$(_rh_file updates)" "$now")" -ge 3600 ] || [ -n "${RH_FORCE_UPD:-}" ]; } && ( rh_updates ) &
     mem=$(rhc_mem); swp=$(rhc_swap); swt=$(rhc_swaptotal); mtot=$(rhc_memtotal); sto=$(rhc_storage); stot=$(rhc_storage_size); dsk=$(rhc_disks); tmp=$(rhc_temp)
     wait
     svc=$(cat "$t/svc" 2>/dev/null); up=$(cat "$t/up" 2>/dev/null); via=$(cat "$t/via" 2>/dev/null); ms=$(cat "$t/ms" 2>/dev/null); rm -rf "$t"
@@ -28500,7 +28736,7 @@ rh_check() {   # a subshell: the loaded config / previous state never leak
           if (c >= 3) print k "|" t "|" s0 "|" rk > C; else { print k "|" s0 "|" c "|" l "|" t > NP; if (!cf || gap < cf) cf = gap } }
         END { if (cf) print cf > CF }' "$r/active"
     mv "$r/pending.new" "$r/pending"
-    _rh_load updates U
+    _rh_load updates U; _rh_upd_live
     {   rh_evidence "$now"
         [ "$RHC_BOOT_KIND" = unexpected ] && echo "$bat|reboot:$bat|Unexpected reboot"
         [ "$RHU_fw" = update ] && echo "$now|fw:$RHU_fw_new|Firmware update ($RHU_fw_new)"
@@ -28520,7 +28756,7 @@ rh_check() {   # a subshell: the loaded config / previous state never leak
         BEGIN { while ((getline l < A) > 0) { split(l, f, "|"); act[f[1]] = f[2]; ast[f[1]] = f[3]; ark[f[1]] = f[4] }
                 while ((getline l < O) > 0) { n++; ok[n] = l } }
         { seen[$2] = 1; rk = ($6 == "" ? 1 : $6)
-          if ($4 == "" && $2 !~ /^(reboot|fw|plost|agh|tk|oom|nospace|nmode):/) {
+          if ($4 == "" && $2 !~ /^(reboot|fw|plost|prest|pfinal|agh|tk|oom|nospace|nmode):/) {
               # worse (Low -> Critical): the row shows it, and it is due to go out once more (decision 5b, Vincent
               # 2026-11-11) - unless it has not gone out yet (HELD: it will, with the new wording)
               if ($2 in act) { open[$2] = 1; if (ark[$2] + 0 > rk + 0 && act[$2] != "-") { $3 = act[$2]; rk = ark[$2]; if ($5 != "HELD") $5 = res } }
@@ -28678,7 +28914,7 @@ rh_event_rows() {
     [ -s "$(_rh_ev)" ] || return 0
     awk -F'|' -v a="$(cat "$RH_DIR/ack" 2>/dev/null)" '{
         if ($2 ~ /^reboot:/) s = ($1 + 0 <= a + 0) ? "ACKNOWLEDGED" : "NEEDS ACK"
-        else if ($2 ~ /^(fw|plost|agh|tk|oom|nospace|nmode):/ || $2 == "test" || $2 == "summary") s = "-"
+        else if ($2 ~ /^(fw|plost|prest|pfinal|agh|tk|oom|nospace|nmode):/ || $2 == "test" || $2 == "summary") s = "-"
         else s = ($4 == "") ? "ONGOING" : "RECOVERED"
         print $1 "|" $3 "|" s "|" ($5 == "" ? "-" : $5) }' "$(_rh_ev)" | sort -rn
 }
@@ -28686,7 +28922,7 @@ rh_event_rows() {
 # ---- phase 2: notifications (decision 1 + the v3 events list) ----
 rh_ev_kind() {   # an event's key -> its Notification Events setting
     case "$1" in internet) echo net ;; failover) echo fail ;; svc:*) echo svc ;; storage|disk:*|nospace:*) echo sto ;; memory) echo mem ;;
-        temp) echo tmp ;; reboot:*) echo boot ;; oom:*) echo oom ;; fw:*) echo fw ;; plost:*) echo plost ;; agh:*) echo agh ;; tk:*) echo tk ;; nmode:*) echo nmode ;; *) echo other ;; esac
+        temp) echo tmp ;; reboot:*) echo boot ;; oom:*) echo oom ;; fw:*) echo fw ;; plost:*|prest:*|pfinal:*) echo plost ;; agh:*) echo agh ;; tk:*) echo tk ;; nmode:*) echo nmode ;; *) echo other ;; esac
 }
 rh_ev_setting() {   # <kind> -> off | on | bypass (defaults, 2026-11-12: all on - Memory too, its floors measured;
                     # services and temperature bypass; Internet Notify)
@@ -28765,7 +29001,7 @@ _rh_sent() { echo "${RH_NOW:-$(date +%s)}" | _rh_put "$RH_DIR/last_sent"; }
 # the date only when it wasn't today ("Since Nov 9 10:00 EST") - the app already shows when the message arrived
 _rh_when() {   # <event key> <start epoch> <now epoch>
     local w=Since d
-    case "$1" in reboot:*|oom:*|nospace:*|fw:*|plost:*|agh:*|tk:*|nmode:*) w=At ;; esac
+    case "$1" in reboot:*|oom:*|nospace:*|fw:*|plost:*|prest:*|pfinal:*|agh:*|tk:*|nmode:*) w=At ;; esac
     if [ "$(_rh_date "$2" %Y%m%d)" = "$(_rh_date "$3" %Y%m%d)" ]; then echo "$w $(_rh_date "$2" '%H:%M %Z')"
     else d=$(_rh_date "$2" %d); echo "$w $(_rh_date "$2" %b) ${d#0} $(_rh_date "$2" '%H:%M %Z')"; fi
 }
@@ -29516,7 +29752,7 @@ rh_health_checks() {
         printf "%s Help\n" "$NQ"
         printf "\nChoose [1-4/0/?]: "; read -r c || return 0; printf "\n"
         case "$c" in
-            1) spin_run "Checking router health" rh_check ;;
+            1) spin_run "Checking router health" rh_check_now ;;
             2) rh_sched_toggle; press_any_key ;;
             3) rh_set_thresholds ;;
             4) rh_sched_interval; pause_unless_cancelled $? ;;
@@ -29789,7 +30025,7 @@ The STATUS lines
 Actions
 ───────
 • Check Router Health Now - takes every reading again (a few seconds), whether or
-  not health checks are on.
+  not health checks are on, and checks for updates again.
 • Enable / Disable Health Checks - turning them off stops the notifications too
   (they come back on with the checks), and a later restart can't be judged planned
   or unexpected. Remote monitoring keeps running on its own.
@@ -29812,7 +30048,8 @@ Settings
 • Last check - when the readings were taken. STALE (yellow) when it's older than
   two intervals while health checks are on: they've stopped.
 • The circular arrow at the card's top right - Check Router Health Now: takes every
-  reading again (a few seconds), whether or not health checks are on.
+  reading again (a few seconds), whether or not health checks are on, and checks for
+  updates again.
 
 The Thresholds table
 ────────────────────
@@ -30209,6 +30446,9 @@ _ab_keep_sync 2>/dev/null   # GL's A/B updater keeps only keep.d: mirror the kee
 if [ -n "${__GL_HEADLESS:-}" ]; then
     case "$1" in
         --webui-persist-run) PKG_WAIT=600; _glpersist_run; exit $? ;;   # unattended at boot: wait out GL's first-boot installs
+        # cron (every 5 minutes while something is pending) / the hotplug hook ("wan"): short network waits - the next
+        # try is never far off
+        --persist-retry) PKG_WAIT=120; GLPERSIST_NET_TRIES=2; GLPERSIST_NET_WAIT=15; _glpersist_retry_run "$2"; exit 0 ;;
         --api) shift; glu_api "$@"; _r=$?; _ab_keep_sync 2>/dev/null; exit $_r ;;
         # the Admin Panel page AND the add-ons in GL's own pages, as at an interactive start (an update from the page
         # runs this: without the second, the add-ons kept the old code until the toolkit was next started)
@@ -30273,6 +30513,13 @@ fi
 #    wasn't set to persist) - drop the orphan line
 if [ ! -x "${NETLIMIT_INIT:-/etc/init.d/netlimit}" ] && grep -qF '/etc/init.d/netlimit verify' /etc/crontabs/root 2>/dev/null; then
     netlimit_cron_sync >/dev/null 2>&1
+fi
+#  - persistence retries: the cron line, its script and the hotplug hook only while something is pending (an orphan
+#    line goes, a missing one comes back); with no cron daemon running, a due try runs now, in the background
+_glpersist_retry_sync >/dev/null 2>&1
+if [ -s "$(_glp_retry_file)" ] && [ -f "$INSTALL_PATH" ] && ! _proc_running crond \
+   && [ "$(date +%s)" -ge "$(cat "$(_glp_retry_at)" 2>/dev/null || echo 0)" ]; then
+    ( sh "$INSTALL_PATH" --persist-retry >/dev/null 2>&1 & )
 fi
 #  - the persistence service missed a firmware change (it didn't run at boot): refresh it and run it now
 if glpersist_any 2>/dev/null && [ -f "$GLPERSIST_VERFILE" ] && ! glpersist_same "$(cat "$GLPERSIST_VERFILE" 2>/dev/null)" "$(glpersist_curver)" \

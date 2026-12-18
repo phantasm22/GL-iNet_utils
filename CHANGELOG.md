@@ -4,6 +4,27 @@ All notable changes to the GL.iNet Utilities toolkit. Newest first. Versions
 match the `# Version:` line in the script — `YYYY-MM-DD`, or `YYYY-MM-DD_HH:MM`
 for multiple releases on the same day.
 
+## 2026-12-18_12:35
+### What's New
+#### Persistence
+- What a firmware update removed and the toolkit couldn't put back at the first start (often because
+  the internet wasn't up yet) is tried again: a minute later, then after 5 minutes, 15 minutes and an
+  hour, then every 6 hours. A try also runs as soon as an internet connection comes up. After 10 days
+  it stops, and the After the Firmware Update screen lists what wasn't restored.
+- A package this firmware's package feed doesn't offer is checked every 6 hours, in case it's added.
+- The After the Firmware Update screen shows what is still being tried and when the next try is.
+- Router Health's Event History notes when a retried feature comes back, or when it's given up after
+  10 days.
+- Turning a feature's persistence off, or uninstalling the toolkit, stops its retries and removes the
+  scheduled job.
+
+### Bug Fixes
+#### Router Health
+- SSH switched off in GL's Admin Access no longer reads as a service that's down.
+- An update already installed (the toolkit's or AdGuardHome's, from the menu, the Admin Panel page or
+  by hand) no longer shows as available until the next hourly check. Check Router Health Now checks
+  for updates again instead of using the last hour's answer.
+
 ## 2026-12-18
 ### Bug Fixes
 #### Persistence

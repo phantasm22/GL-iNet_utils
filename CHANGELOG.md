@@ -4,6 +4,22 @@ All notable changes to the GL.iNet Utilities toolkit. Newest first. Versions
 match the `# Version:` line in the script — `YYYY-MM-DD`, or `YYYY-MM-DD_HH:MM`
 for multiple releases on the same day.
 
+## 2026-12-18
+### Bug Fixes
+#### Persistence
+- An update to another build of the same firmware version (4.11.0 beta2 to beta4, for example) no
+  longer looks like a reboot. Only the version number was compared, so nothing set to persist was
+  put back and the Admin Panel page disappeared. The build is now compared too.
+- The Admin Panel page and OpenSpeedTest are put back after any flash that removed them, even one
+  that kept the same firmware version.
+- The After the Firmware Update screen says what was flashed (4.11.0 beta2 → 4.11.0 beta4) and gives
+  one result: all persisted features restored, or the ones that weren't, numbered, each with where to
+  turn it back on. It listed nothing when the Admin Panel page was the only thing put back.
+#### Router Health
+- With Multi-WAN load balancing on, the internet no longer reads DOWN while the connections work.
+  A load-balanced route lists each connection on its own line, and Router Health only read the
+  first line.
+
 ## 2026-12-15
 ### Bug Fixes
 #### Router Health

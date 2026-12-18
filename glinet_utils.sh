@@ -2,7 +2,7 @@
 # GL.iNet Router Toolkit
 # Author: phantasm22
 # License: GPL-3.0
-# Version: 2026-12-15
+# Version: 2026-12-18
 #
 # ── Versioning (bump the line above before every push to GitHub) ─────────────
 # The self-updater compares this value as a plain string (test's \> operator),
@@ -9839,7 +9839,7 @@ glwebui_rebuild() {
     gzip -f "$js"
     glwebui_cachebust "$gz"          # rename to a content hash so the browser loads it fresh (no hard-refresh)
     rm -rf /var/lib/nginx/* 2>/dev/null
-    _glwebui_build_id > "$GLWEBUI_DIR/.build" 2>/dev/null
+    [ -d "$GLWEBUI_DIR" ] && _glwebui_build_id > "$GLWEBUI_DIR/.build" 2>/dev/null   # no folder = no add-on is on
     return 0
 }
 # What the overlays are built from: the provider functions' own text in the running toolkit. A toolkit update that
@@ -10327,7 +10327,23 @@ GLPERSIST_UNSEEN="$GLPERSIST_DIR/.unseen"
 
 glpersist_is_on() { [ -f "${GLPERSIST_DIR:-/etc/glinet_utils/persist}/$1" ]; }               # $1 = fan|ttyd|switch
 glpersist_any()   { [ -f "$GLPERSIST_DIR/fan" ] || [ -f "$GLPERSIST_DIR/ttyd" ] || [ -f "$GLPERSIST_DIR/switch" ] || [ -f "$GLPERSIST_DIR/ost" ] || [ -f "$GLPERSIST_DIR/webui" ] || [ -f "$GLPERSIST_DIR/aps" ] || [ -s "$(_lazlist)" ]; }
-glpersist_curver(){ cat "${GLPERSIST_VERSRC:-/etc/glversion}" 2>/dev/null; }
+# The firmware build, as "<version> <type> build <n>" ("4.11.0 beta4 build 1140"). The version alone isn't enough:
+# every beta of a release reads the same ("4.11.0"), so an update from one beta to the next looked like a plain
+# reboot and nothing was put back (a mesh hub, beta2 -> beta4, 2026-12-16: the Admin Panel page stayed gone).
+# GL's version.type / version.build sit beside glversion; missing ones are left out.
+glpersist_curver() {
+    local s="${GLPERSIST_VERSRC:-/etc/glversion}" v t b
+    v=$(cat "$s" 2>/dev/null | tr -d ' \n'); [ -n "$v" ] || return 0
+    t=$(cat "${s%/*}/version.type" 2>/dev/null | tr -d ' \n'); b=$(cat "${s%/*}/version.build" 2>/dev/null | tr -dc '0-9')
+    printf '%s%s%s' "$v" "${t:+ $t}" "${b:+ build $b}"
+}
+# <recorded> <current> -> 0 when they are the same firmware build. A record from before the build was recorded holds
+# the version alone: it matches on the version (the next boot or launch rewrites it in full).
+glpersist_same() {
+    [ "$1" = "$2" ] && return 0
+    case "$1" in ""|*" "*) return 1 ;; esac
+    [ "$1" = "${2%% *}" ]
+}
 
 _glpersist_label() {
     case "$1" in
@@ -10591,6 +10607,7 @@ _glpersist_reapply_all() {
 # was reset" signal - it catches a same-version factory reset / reflash that a glversion check
 # would miss. Safe because of the invariant that removing an overlay also disables its
 # persistence, so "persisted but missing" always means the firmware wiped it (never the user).
+_glpersist_nginx_ok() { command -v nginx >/dev/null 2>&1; }
 _glpersist_wiped() {
     if glpersist_is_on switch; then
         _glwebui_marker_present switch || return 0
@@ -10600,6 +10617,10 @@ _glpersist_wiped() {
     if glpersist_is_on fan && glwebui_is_on fan; then _glwebui_marker_present fan || return 0; fi
     if glpersist_is_on ttyd; then _glwebui_marker_present ttyd || return 0; fi
     if glpersist_is_on aps && aps_enabled && aps_in_ap; then aps_intact || return 0; fi
+    # the Admin Panel page: its files live outside the keep list, so a flash removes them
+    if glpersist_is_on webui && webui_supported; then webui_installed || return 0; fi
+    # OpenSpeedTest is kept as files; it needs the firmware's nginx
+    if glpersist_is_on ost; then _glpersist_nginx_ok || return 0; fi
     return 1
 }
 
@@ -10612,7 +10633,7 @@ _glpersist_run() {
     local cur prev
     cur=$(glpersist_curver)
     prev=$(cat "$GLPERSIST_VERFILE" 2>/dev/null)
-    if _glpersist_wiped || { [ -n "$prev" ] && [ -n "$cur" ] && [ "$cur" != "$prev" ]; }; then
+    if _glpersist_wiped || { [ -n "$prev" ] && [ -n "$cur" ] && ! glpersist_same "$prev" "$cur"; }; then
         _glpersist_reapply_all "${prev:-$cur}" "$cur"
         : > "$GLPERSIST_UNSEEN"                       # arm the on-launch report
     fi
@@ -10620,39 +10641,48 @@ _glpersist_run() {
     return 0
 }
 
-# _glpersist_show_report - shown once on toolkit launch after a persist re-apply. Pure info
-# (no actions): success is a quiet confirmation, failure is an honest error. The retry path
-# lives in each feature's own manage screen.
+# _glpersist_show_report - shown once on toolkit launch after a persist re-apply. Pure info (no actions): the firmware
+# line says what was flashed, then ONE result - success when everything came back, else a warning (some failed) or an
+# error (none came back) with the failures numbered under it, each with where to put it back (Vincent 2026-12-17:
+# only failures are worth listing). The retry lives in each feature's own screen.
 _glpersist_show_report() {
     [ -f "$GLPERSIST_UNSEEN" ] || return 0
     if [ ! -f "$GLPERSIST_REPORT" ]; then rm -f "$GLPERSIST_UNSEEN"; return 0; fi
-    local tag a b oldv newv
-    while IFS='|' read -r tag a b; do
-        [ "$tag" = ver ] && { oldv="$a"; newv="$b"; }
+    local tag a b c oldv newv o n w ok=0 bad="" nb=0
+    while IFS='|' read -r tag a b c; do
+        case "$tag|$a|$b" in
+            ver\|*) oldv="$a"; newv="$b"; continue ;;
+            done\|*) continue ;;
+            pkg\|*\|ok|*\|ok\|*) ok=$((ok + 1)); continue ;;
+        esac
+        # a failure: what it is, then how to put it back (feature screens own the retry)
+        case "$tag" in
+            webui)     w="Admin Panel page - enable it again in System Tweaks → Toolkit Management" ;;
+            switch)    w="Switch Position Indicator - enable it again in System Tweaks → Switch Position Indicator" ;;
+            fan)       w="Fan control - set it again in System Tweaks → Device Fan Settings" ;;
+            fanstatic) w="Static fan speed - set it again in System Tweaks → Device Fan Settings" ;;
+            ttyd)      w="Web Terminal - enable it again in System Tweaks → Web-UI Terminal Interface" ;;
+            aps)       w="Access Point Support - enable it again in System Tweaks → Access Point Support" ;;
+            ost)       if [ "$b" = nginx ]; then w="OpenSpeedTest - nginx could not be re-installed"
+                       else w="OpenSpeedTest - install it again in System Benchmarks → OpenSpeedTest Server"; fi ;;
+            pkg)       if [ "$c" = nofeed ]; then w="Package $a - this firmware's package feed doesn't offer it"
+                       else w="Package $a - install it again in System Tweaks → Package and Persistence Manager"; fi ;;
+            *)         continue ;;
+        esac
+        nb=$((nb + 1)); bad="$bad\n$nb. $w"
     done < "$GLPERSIST_REPORT"
     # an update made from Firmware Update was just reported by its own health check - don't repeat it
     [ "${FW_HEALTH_SHOWN:-0}" = 1 ] && { rm -f "$GLPERSIST_UNSEEN"; return 0; }
+    o="${oldv% build *}"; n="${newv% build *}"
     clear
     print_centered_header "After the Firmware Update"
-    print_info "Firmware changed (${oldv:-?} → ${newv:-?}) - restoring what was set to persist:"
-    printf "\n"
-    while IFS='|' read -r tag a b; do
-        case "$tag|$a" in
-            switch\|ok)   print_success "Switch position indicator restored" ;;
-            switch\|fail) print_error   "Switch Position Indicator not restored - re-enable it\n(System Tweaks → Switch Position Indicator)" ;;
-            fan\|ok)      print_success "Fan control restored" ;;
-            fan\|fail)    print_error   "Fan control not restored - set it again in System Tweaks → Device Fan Settings" ;;
-            fanstatic\|ok)   print_success "Static fan speed restored" ;;
-            fanstatic\|fail) print_error "Static fan speed not restored - set it again in System Tweaks → Device Fan Settings" ;;
-            ttyd\|ok)     print_success "Web Terminal restored" ;;
-            ost\|ok)      print_success "OpenSpeedTest restored" ;;
-            ost\|fail)    print_error   "OpenSpeedTest not restored$( [ "$b" = nginx ] && echo ' - nginx could not be re-installed')" ;;
-            ttyd\|fail)   print_error   "Web Terminal not restored - re-enable it (System Tweaks → Web-UI Terminal Interface)" ;;
-            pkg\|*)       if [ "$b" = ok ]; then print_success "Package re-installed: $a"
-                          elif grep -qx "pkg|$a|fail|nofeed" "$GLPERSIST_REPORT"; then print_error "Package not re-installed: $a - this firmware's package feed doesn't offer it"
-                          else print_error "Package not re-installed: $a - install it again in\nSystem Tweaks → Package and Persistence Manager"; fi ;;
-        esac
-    done < "$GLPERSIST_REPORT"
+    if [ -z "$oldv" ] || [ "$oldv" = reinstall ]; then print_info "Firmware flashed (${n:-?})"
+    elif [ "$oldv" = "$newv" ]; then print_info "Firmware flashed ($o → $n, same firmware)"
+    elif [ "$o" = "$n" ]; then print_info "Firmware flashed ($o → $n, different build)"
+    else print_info "Firmware flashed ($o → $n)"; fi
+    if [ "$nb" -gt 0 ] && [ "$ok" -gt 0 ]; then print_warning "Some persisted features were not restored:$bad"
+    elif [ "$nb" -gt 0 ]; then print_error "No persisted features were restored:$bad"
+    elif [ "$ok" -gt 0 ]; then print_success "All persisted features restored"; fi
     press_any_key
     rm -f "$GLPERSIST_UNSEEN"
 }
@@ -20584,7 +20614,7 @@ _fw_health() {   # <state-file> [show]
         # the persistence service marks each firmware it has handled; still the old one = it never ran
         if { [ -n "$(_fw_st "$st" lazarus)" ] || [ -n "$(_fw_st "$st" tweaks)" ] || [ -n "$(_fw_st "$st" fan_static)" ]; } \
            && [ -f "${GLPERSIST_VERFILE:-/etc/glinet_utils/persist/glversion}" ] \
-           && [ "$(cat "${GLPERSIST_VERFILE:-/etc/glinet_utils/persist/glversion}" 2>/dev/null)" != "$(glpersist_curver 2>/dev/null)" ]; then
+           && ! glpersist_same "$(cat "${GLPERSIST_VERFILE:-/etc/glinet_utils/persist/glversion}" 2>/dev/null)" "$(glpersist_curver 2>/dev/null)"; then
             if [ "${GLPERSIST_KICKED:-0}" = 1 ]; then _r PENDING "Persistence service: didn't run at boot - running it now"
             elif [ -f /tmp/.glpersist_pkgs.running ]; then :                       # running right now
             elif [ "$up" -lt 300 ]; then _r PENDING "Persistence service: hasn't run yet"
@@ -27266,9 +27296,16 @@ rhc_uplinks() {
         done
     done
 }
-_rhc_route_dev() {   # the lowest-metric default route's device
-    ip route show default 2>/dev/null | awk '{ m = 0; for (i = 1; i < NF; i++) { if ($i == "dev") v = $(i+1); if ($i == "metric") m = $(i+1) }
-        if (b == "" || m + 0 < b + 0) { b = m; o = v } } END { print o }'
+# The lowest-metric default route's device. GL's Multi-WAN load balancing (gen_weight_route) writes ONE route with a
+# nexthop per connection - "default proto static" with each "nexthop via .. dev .. weight .." on its own line below -
+# so that route's device is its first live nexthop's (forum #157/#158: the bare first line has no device, and the
+# internet read DOWN while both connections worked). A route with no device at all is passed over.
+_rhc_route_dev() {
+    ip route show default 2>/dev/null | awk '
+        function take() { if (r && v != "" && (b == "" || m + 0 < b + 0)) { b = m; o = v } }
+        $1 == "nexthop" { if (v == "" && $0 !~ / (dead|linkdown)( |$)/) for (i = 1; i < NF; i++) if ($i == "dev") v = $(i+1); next }
+        { take(); r = 1; v = ""; m = 0; for (i = 1; i < NF; i++) { if ($i == "dev") v = $(i+1); if ($i == "metric") m = $(i+1) } }
+        END { take(); print o }'
 }
 # An access point or mesh node (GL's Access Point mode, a Mesh node): no uplink of its own - its LAN gets an address from
 # the main router and carries the default route. It has no WAN / Repeater / Tethering to list; the internet is UP when
@@ -30238,11 +30275,16 @@ if [ ! -x "${NETLIMIT_INIT:-/etc/init.d/netlimit}" ] && grep -qF '/etc/init.d/ne
     netlimit_cron_sync >/dev/null 2>&1
 fi
 #  - the persistence service missed a firmware change (it didn't run at boot): refresh it and run it now
-if glpersist_any 2>/dev/null && [ -f "$GLPERSIST_VERFILE" ] && [ "$(cat "$GLPERSIST_VERFILE" 2>/dev/null)" != "$(glpersist_curver)" ] \
+if glpersist_any 2>/dev/null && [ -f "$GLPERSIST_VERFILE" ] && ! glpersist_same "$(cat "$GLPERSIST_VERFILE" 2>/dev/null)" "$(glpersist_curver)" \
    && [ "$(_fw_uptime)" -ge 300 ] && ! pgrep -f 'webui-persist-run' >/dev/null 2>&1; then
     _glpersist_install_service >/dev/null 2>&1
     ( sh "$INSTALL_PATH" --webui-persist-run >/dev/null 2>&1 & ); GLPERSIST_KICKED=1
 fi
+#  - a firmware record from before builds were recorded (the version alone): write it in full, so an update to the
+#    next beta of the same version is seen as one
+_gpv=$(cat "$GLPERSIST_VERFILE" 2>/dev/null)
+case "$_gpv" in ""|*" "*|reinstall) ;; *) [ "$GLPERSIST_KICKED" = 1 ] || ! glpersist_same "$_gpv" "$(glpersist_curver)" \
+    || glpersist_curver > "$GLPERSIST_VERFILE" 2>/dev/null ;; esac
 
 # Persistence moved to RE-INSTALL (2026-09-29): a package an older version kept as its program file becomes a
 # re-install entry with its config kept; the old program/init lines are dropped (they broke across firmware).
@@ -30264,7 +30306,7 @@ if [ -f "$OST_STARTUP_SCRIPT" ] && ! grep -q 'wait for it to exit' "$OST_STARTUP
 if _ost_persisted 2>/dev/null && ! glpersist_is_on ost 2>/dev/null; then glpersist_enable ost >/dev/null 2>&1; fi
 # the services' on/off record, refreshed once this firmware's re-install pass has finished
 if [ -s /etc/lazarus.list ] && [ ! -f /tmp/.glpersist_pkgs.running ] \
-   && [ "$(cat "$GLPERSIST_VERFILE" 2>/dev/null)" = "$(glpersist_curver 2>/dev/null)" ]; then
+   && glpersist_same "$(cat "$GLPERSIST_VERFILE" 2>/dev/null)" "$(glpersist_curver 2>/dev/null)"; then
     _glpersist_svc_snapshot >/dev/null 2>&1
 fi
 # stress is ONE tool now (backend by kernel, re-installed after updates). Older versions persisted stress-ng

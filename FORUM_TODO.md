@@ -2,14 +2,22 @@
 
 Written by the gl-forums readout from the GL.iNet forum thread for this toolkit.
 These are research notes, not a plan: Vincent decides what gets built.
-Code references point at `glinet_utils.sh` on `main` (version 2026-12-15, commit b0a724d).
+Code references point at `glinet_utils.sh` version 2026-12-15 (commit b0a724d) unless noted. `main` is now release 2026-12-18 (commit 0ed7104), so line numbers may have moved.
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-17 07:50 EST (morning readout; #159 new, no new PMs)
+Last updated: 2026-12-18 07:50 EST (morning readout; no new posts or PMs, release 2026-12-18 on `main`)
 Last post read: #159
-Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts after it are open items.
+Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts after it are open items. The 2026-12-18 release post becomes the new baseline once it's posted.
 
 ## Open
+
+## Morning Dec 18 - release 2026-12-18 is out, release post waiting on Vincent
+
+- **Forum:** no new posts after #159 and no new PMs.
+- **Release 2026-12-18 on `main` (0ed7104, pushed about 3:10 AM ET Dec 18):** beta to beta persistence, the Admin Panel page and OpenSpeedTest restored after any flash, a new After the Firmware Update result screen, and the Multi WAN load balancing fix for bakaran (#157/#158). It replaces the 2026-12-16 hotfix, which was never pushed on its own.
+- **Not in it, still open:** the stale update notice fix (#151 Bartman, #154 point 5) and the SSH fixes (#154 alans12). Those stay in the uncommitted Watched Services / SSH build.
+- **Replies:** the release post (draft A) is drafted and waits on Vincent's yes. It includes an @bakaran line that replaces the old bakaran draft B. Draft A for #151 still waits on Vincent's yes; the #155 draft stays optional.
+- **Build session, not in the repo:** a persistence Retry feature, planned for the next release.
 
 ## Morning Dec 17 - #159 answered #155, hotfix still waiting
 
@@ -32,7 +40,7 @@ Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts 
   - New e2e tests pass; CHANGELOG and version are set. Still testing on the Flint 4 (suite) and the hub (reboot test). Nothing pushed yet.
 - **Replies:** hold the bakaran reply (#157/#158, draft B) until the hotfix is released. Drafts for #151, #155 and #157/#158 still wait on Vincent's yes.
 
-## #157 / #158 - bakaran: Router Health says internet down with multi WAN Load Balancing - NEW
+## #157 / #158 - bakaran: Router Health says internet down with multi WAN Load Balancing - SHIPPED in 2026-12-18
 
 - **Report (#157 and #158, Dec 16 5:25 and 5:48 AM ET):** with multi WAN Load Balancing on, Router Health shows the internet as down. bakaran fixed `_rhc_route_dev` locally for multipath routes.
 - **Cause (b0a724d):** `_rhc_route_dev` (~line 27269) takes the dev from the first line of `ip route show default`. A multipath (ECMP) default route has no dev on its first line; the devs sit on the `nexthop` lines below it, so it returns empty. Then `rhc_via` (~line 27281) is empty and `rh_check` (~line 28401) sets net=down. The awk also never resets its value per line.
@@ -44,8 +52,9 @@ Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts 
 - **Reply:** a draft was offered in the Dec 16 morning readout (relayed as B) and needs Vincent's yes. Hold it until the 2026-12-16 hotfix is released.
 - **Status (Dec 16 midday):** option 1 is built into hotfix 2026-12-16 and being tested; not pushed.
 - **Status (Dec 16 bedtime):** hotfix 2026-12-16 tested clean on the Flint 4 and mesh hub; ready for Vincent to push. Not on `main` yet.
+- **Status (Dec 18 morning):** shipped in release 2026-12-18 (0ed7104). The release post draft tells bakaran (replaces draft B). Close once that post is up.
 
-## #154 - alans12: SSH shown down when disabled on purpose, plus stale update notice - UPDATED
+## #154 - alans12: SSH shown down when disabled on purpose, plus stale update notice - OPEN
 
 - **Report (#154, Dec 15 8:25 PM ET):** Router Health shows SSH down in red, but he turned SSH off on purpose (he wondered if Tailscale SSH timing out was involved). System Settings doesn't show which SSH is on. Notifications work. He also saw the same stale update notice as #151.
 - **Build session findings (Dec 15 ~8:40 PM ET, read only):** the SSH check is just `pidof dropbear` and ignores dropbear `enable=0`. Tailscale SSH isn't involved. The stale update cache (see #151) also hits AdGuardHome, and Check Now still waits for the hour.
@@ -56,8 +65,9 @@ Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts 
 - **Mocks sent to Vincent (Dec 15 ~8:50 to 8:54 PM ET, nothing built):** a Watched Services card where watching follows GL's own on/off switch and only "don't watch" is stored; Health Checks option 5; Overview "SSH off" note; maybe also watch Tailscale, ZeroTier, Samba, DLNA and UPnP; the System Settings rows above. The stale update fix is agreed.
 - **Plan proposed by the build session:** one bug-fix release covering #151 and #154, with one combined reply for #151, #153 and #154. Waiting on Vincent's pick.
 - **Build session overnight (Dec 16 ~12:10 AM ET):** built and tested on Vincent's routers: Watched Services, SSH off treated as not watched, SSH and Tailscale SSH rows, and the stale update fix. Nothing committed yet. Still open: the Early warning / Thresholds layout and how health checks link to Notification Events. Nothing on load balancing (#157) yet.
+- **Status (Dec 18 morning):** not in release 2026-12-18. The SSH fixes and the stale update fix are still uncommitted and still waiting on Vincent's pick.
 
-## #151 - Bartman: Router Health still shows a toolkit update after updating - UPDATED
+## #151 - Bartman: Router Health still shows a toolkit update after updating - OPEN
 
 - **Report (#151, Dec 15 12:38 PM ET):** the update to 2026-12-15 worked, but Router Health still shows the toolkit as update available.
 - **Cause (b0a724d):** the hourly update check `rh_updates` (~line 27648) writes its result to the cache file `/tmp/glinet_health/updates` (`_rh_file updates`, ~line 27448), including `tk=update` and `tk_new`. `rh_check` refreshes that file only once it is an hour old (~line 28398). The Updates rows (`_rh_upd_row Toolkit`, ~line 27617) draw from the cached values, and nothing clears or rewrites the cache after a toolkit self update. The event line (~line 28471) can also log a Toolkit update from the same stale value. #154 shows the same thing, and the build session found AdGuardHome is affected too.
@@ -66,9 +76,10 @@ Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts 
   2. When drawing the row (and when logging the event), compare `tk_new` with the installed version read live from `$SCRIPT_PATH`, and show up to date if they match.
   3. Both (recommended by the readout). The build session's 5C under #154 extends this to AdGuardHome and makes Check Now force a fresh check.
 - **Reply:** draft A was offered in the Dec 15 midday readout and still needs Vincent's yes (not re-offered Dec 16 morning). It may be folded into the combined reply for #151, #153 and #154.
+- **Status (Dec 18 morning):** not in release 2026-12-18; the fix (5C) is still in the uncommitted build.
 - **Still missing:** Bartman hasn't sent the ttyd error asked for in #145 (see #128).
 
-## #155 - skywizard: does the toolkit survive a firmware update? - NEW
+## #155 - skywizard: does the toolkit survive a firmware update? - OPTIONAL REPLY
 
 - **Question (#155, Dec 15 9:23 PM ET):** new user asks whether the toolkit stays installed after a firmware update.
 - **Code (b0a724d):** install asks whether to persist and defaults to yes (~line 12365); Toolkit Management has a Persistence switch (~line 25710); the post-update check flags it (~line 20583).
@@ -76,6 +87,7 @@ Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts 
 - **Related (Dec 16 midday):** the 2026-12-16 hotfix being tested keeps the toolkit installed across beta to beta firmware updates, which may be worth mentioning in the reply once it ships.
 - **Related (Dec 16 bedtime):** that persistence fix finished testing and is ready for Vincent to push.
 - **Answered by another user (Dec 17):** #159 KryptonKid09 told skywizard the toolkit lets you pick what persists through firmware updates and it works well. Draft A is now optional.
+- **Related (Dec 18):** the beta to beta persistence fix shipped in release 2026-12-18.
 
 ## #147 / #153 - gfondeur: Celsius or Fahrenheit choice - OPEN
 
@@ -116,6 +128,13 @@ Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts 
 - **#145 release post for 2026-12-13:** posted Dec 13 ~11:20 AM ET as a reply to #129. It announces the fixes for #132 and #133/#140, adds Mesh Guest and IoT, asks Pro4TLZZ for his firmware and asks Bartman for the ttyd error.
 - **#146 Pro4TLZZ:** on 4.11.0 beta7 too and will test soon, which answers the #134 firmware question. No reply needed.
 - **#144 fregatte:** PCIe ASPM policy control (Mudi 7 and others). Vincent answered in #148: it's in the backlog and he may DM fregatte for logs. Next big feature is Lock Down mode.
+
+## Shipped in 2026-12-18 (release post drafted, not posted yet)
+
+- **Beta to beta persistence:** the toolkit is restored after an update to another build of the same firmware version.
+- **Admin Panel page and OpenSpeedTest:** restored after any flash that removed them.
+- **After the Firmware Update screen:** says what was flashed and lists only what wasn't restored.
+- **#157 / #158 bakaran, Multi WAN load balancing:** Router Health now reads internet up with load balancing on.
 
 ## Shipped in 2026-12-15 (announced in #150)
 

@@ -5,11 +5,27 @@ These are research notes, not a plan: Vincent decides what gets built.
 Code references point at `glinet_utils.sh` release 2026-12-18 (commit 0ed7104, `main`) unless noted. Older notes below cite 2026-12-15 (b0a724d) line numbers, which may have moved.
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-18 bedtime readout (EST)
-Last post read: #162
+Last updated: 2026-12-19 morning readout (EST)
+Last post read: #163
 Release baseline: #160 (2026-12-18 release post, Dec 18 8:45 AM ET). Only posts after it are open items. Older items below are carried backlog for the next release.
 
 ## Open
+
+## Morning Dec 19 - #163 asks for Wi-Fi transmit power control
+
+- **Forum:** one new post. #163 Galenjohn thanks Vincent and asks for Wi-Fi radio output (Tx) power control in a later release (see below). It's also a thank-you to like. No new PMs.
+- **Replies:** draft B for #163 was offered in the morning readout and waits on Vincent's yes. Draft A for #162 (brewie, GPS) still waits on his yes too.
+- **Build session:** no change since Dec 18 8:07 PM ET. Release still held, GitHub still on 0ed7104, waiting on Vincent's go-ahead and two README screenshots.
+
+## #163 - Galenjohn: Wi-Fi radio output (Tx) power control - OPEN
+
+- **Request (#163, Dec 19):** Galenjohn asks for a way to set the Wi-Fi radios' output (transmit) power in a later release. Also a thank-you post to like.
+- **Code (0ed7104):** no txpower code in `glinet_utils.sh`. The radio rows (~line 3385) read band, htmode, MIMO and channel from UCI only. Persistence helpers: `_glpersist_keep_add` (~line 10379) and `_glpersist_reapply_all` (~line 10537). Network and VPN Tools menu header ~line 19362.
+- **Options:**
+  1. A: read only. Show each radio's Tx power on the radio rows (from `iwinfo <iface> info`, UCI `wireless.<radio>.txpower` as fallback).
+  2. B: a Wi-Fi Transmit Power item under Network and VPN Tools that lists allowed levels with `iwinfo <iface> txpowerlist`, writes `wireless.<radio>.txpower`, reloads Wi-Fi and adds the setting to the keep list via `_glpersist_keep_add`.
+  3. C: ask Galenjohn which router first. How the MediaTek driver honors txpower and how this overlaps GL's own Wi-Fi power setting are unconfirmed.
+- **Reply:** draft B offered in the Dec 19 morning readout, waits on Vincent's yes.
 
 ## Bedtime Dec 18 - #162 asks for GPS that survives firmware updates
 
@@ -29,7 +45,7 @@ Release baseline: #160 (2026-12-18 release post, Dec 18 8:45 AM ET). Only posts 
   1. A: a new GPS item under Network and VPN Tools that turns on the modem's GPS and adds its config to the keep list via `_glpersist_keep_add`.
   2. B: a reapply hook in `_glpersist_reapply_all` so GPS comes back after a flash.
   3. C: ask brewie how they enabled it first. The method on the X3000 modem is unconfirmed and there's no hardware here to test.
-- **Reply:** draft A offered in the Dec 18 bedtime readout, waits on Vincent's yes.
+- **Reply:** draft A offered in the Dec 18 bedtime readout, still waits on Vincent's yes (Dec 19 morning).
 
 ## #154 - alans12: SSH shown down when disabled on purpose, plus stale update notice - CARRIED BACKLOG
 

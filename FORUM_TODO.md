@@ -5,11 +5,24 @@ These are research notes, not a plan: Vincent decides what gets built.
 Code references point at `glinet_utils.sh` release 2026-12-18 (commit 0ed7104, `main`) unless noted. Older notes below cite 2026-12-15 (b0a724d) line numbers, which may have moved.
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-19 morning readout (EST)
-Last post read: #163
+Last updated: 2026-12-19 midday readout (EST)
+Last post read: #167
 Release baseline: #160 (2026-12-18 release post, Dec 18 8:45 AM ET). Only posts after it are open items. Older items below are carried backlog for the next release.
 
 ## Open
+
+## Midday Dec 19 - #165 shares the X3000 GPS method, #166 asks for °F again
+
+- **Forum:** four posts after the morning readout. #164 is Vincent's reply to #162 asking how brewie enabled GPS (Dec 19 9:45 AM ET). #165 brewie answers with the X3000 GPS how-to (see #162 / #165 below). #166 gfondeur asks for the Celsius/Fahrenheit choice again and felt ignored (see #166 below). #167 is Vincent's reply to #166 (Dec 19 11:49 AM ET), folding it into the localization request. No new PMs.
+- **Replies:** draft A for #165 offered in the midday readout, waits on Vincent's yes. The #163 reply is held until the Wi-Fi country test (see #163).
+- **Build session (Dec 19 10:16 AM ET):** Set Thresholds on a phone now puts the unit after each box like GL's own UI (no brackets); 141 page-flow tests pass on the MT3000. Release still held, GitHub still on 0ed7104, waiting on Vincent's go-ahead to push and two README screenshots.
+
+## #166 - gfondeur: Celsius or Fahrenheit choice (asked a third time) - OPEN
+
+- **Request (#166, Dec 19):** gfondeur asks again for a choice between Celsius and Fahrenheit and felt the earlier asks (#147, #153) were ignored.
+- **Reply:** Vincent answered in #167 (Dec 19 11:49 AM ET): it's part of the localization request.
+- **Code (0ed7104):** no `fmt_temp` helper and no unit setting yet; temperatures show in °C only. See #147 / #153 below for where °C is printed (b0a724d line numbers).
+- **Recommendation:** a display only temperature unit setting in the glutils uci config with one shared `fmt_temp` helper; values, setpoints and thresholds stay in °C. Fits the locale settings planned after Lock Down, next to the German translation (bakaran PM).
 
 ## Morning Dec 19 - #163 asks for Wi-Fi transmit power control
 
@@ -17,7 +30,7 @@ Release baseline: #160 (2026-12-18 release post, Dec 18 8:45 AM ET). Only posts 
 - **Replies:** draft B for #163 was offered in the morning readout and waits on Vincent's yes. Draft A for #162 (brewie, GPS) still waits on his yes too.
 - **Build session:** no change since Dec 18 8:07 PM ET. Release still held, GitHub still on 0ed7104, waiting on Vincent's go-ahead and two README screenshots.
 
-## #163 - Galenjohn: Wi-Fi radio output (Tx) power control - OPEN
+## #163 - Galenjohn: Wi-Fi radio output (Tx) power control - ON HOLD (feasibility test)
 
 - **Request (#163, Dec 19):** Galenjohn asks for a way to set the Wi-Fi radios' output (transmit) power in a later release. Also a thank-you post to like.
 - **Code (0ed7104):** no txpower code in `glinet_utils.sh`. The radio rows (~line 3385) read band, htmode, MIMO and channel from UCI only. Persistence helpers: `_glpersist_keep_add` (~line 10379) and `_glpersist_reapply_all` (~line 10537). Network and VPN Tools menu header ~line 19362.
@@ -25,7 +38,15 @@ Release baseline: #160 (2026-12-18 release post, Dec 18 8:45 AM ET). Only posts 
   1. A: read only. Show each radio's Tx power on the radio rows (from `iwinfo <iface> info`, UCI `wireless.<radio>.txpower` as fallback).
   2. B: a Wi-Fi Transmit Power item under Network and VPN Tools that lists allowed levels with `iwinfo <iface> txpowerlist`, writes `wireless.<radio>.txpower`, reloads Wi-Fi and adds the setting to the keep list via `_glpersist_keep_add`.
   3. C: ask Galenjohn which router first. How the MediaTek driver honors txpower and how this overlaps GL's own Wi-Fi power setting are unconfirmed.
-- **Reply:** draft B offered in the Dec 19 morning readout, waits on Vincent's yes.
+- **Reply:** draft B offered in the Dec 19 morning readout. Vincent is holding it until the feasibility test below (Dec 19 9:52 AM ET). Liked.
+- **Vincent's goal (Dec 19):** let users set the Wi-Fi country manually, since travel routers can get stuck on EU power limits (he thinks Galenjohn is in the EU). The feature should also allow lowering power, which Vincent does himself for roaming.
+- **Feasibility test (on a MediaTek GL router, not run yet):**
+  1. Read `uci show wireless | grep -E 'country|txpower'` and `iwinfo <iface> txpowerlist` for each radio.
+  2. Set `wireless.<radio>.country=DE`, commit, `wifi reload`, read `txpowerlist` again.
+  3. Set `country=US`, commit, `wifi reload`, read `txpowerlist` again.
+  4. Compare the max power, then restore the original country and reload.
+- **Reading the result:** if the US max is higher than DE, a country plus power feature is viable. If both stop at 20 dBm, GL's power tables cap it and the country setting won't raise power (lowering may still work).
+- **Who runs it:** not decided yet (build session or Vincent).
 
 ## Bedtime Dec 18 - #162 asks for GPS that survives firmware updates
 
@@ -37,15 +58,20 @@ Release baseline: #160 (2026-12-18 release post, Dec 18 8:45 AM ET). Only posts 
 
 - **#160 (Dec 18 8:45 AM ET):** release post for 2026-12-18, including the @bakaran load balancing line. New release baseline; #157/#158 are answered by it.
 
-## #162 - brewie: GPS enablement on X3000 Spitz that survives firmware updates - OPEN
+## #162 / #165 - brewie: GPS enablement on X3000 Spitz that survives firmware updates - OPEN
 
 - **Request (#162, Dec 18):** brewie wants the toolkit to turn on GPS on the X3000 (Spitz) and keep it on after a firmware update.
-- **Code (0ed7104):** no GPS code in `glinet_utils.sh` yet. The persistence helpers exist: `_glpersist_keep_add` (~line 10379) adds a path to the keep list, and `_glpersist_reapply_all` (~line 10537) reapplies settings after a flash. Network and VPN Tools menu header ~line 19362.
+- **Method from brewie (#165, Dec 19):**
+  - Modem: `AT+QGPSCFG="autogps",1` then `AT+QGPS=1`. The setting is stored in the modem's NVRAM, so it survives a reboot; whether it survives a firmware flash is unconfirmed.
+  - gpsd package with UCI `gpsd.core`: `device=/dev/mhi_LOOPBACK`, `listen_globally=1`, `enabled=1`.
+  - brewie also linked a GPS streamer project of their own.
+- **Code (0ed7104):** no GPS code and no modem AT command helper in `glinet_utils.sh`. Persistence helpers: `_glpersist_keep_add` (~line 10379) adds a path to the keep list, `_glpersist_pkgs_sync` (~line 10963) reinstalls packages listed in `/etc/lazarus.list`, and `_glpersist_reapply_all` (~line 10537) reapplies settings after a flash. Network and VPN Tools menu header ~line 19362.
 - **Options:**
-  1. A: a new GPS item under Network and VPN Tools that turns on the modem's GPS and adds its config to the keep list via `_glpersist_keep_add`.
-  2. B: a reapply hook in `_glpersist_reapply_all` so GPS comes back after a flash.
-  3. C: ask brewie how they enabled it first. The method on the X3000 modem is unconfirmed and there's no hardware here to test.
-- **Reply:** draft A offered in the Dec 18 bedtime readout, still waits on Vincent's yes (Dec 19 morning).
+  1. A (recommended): a GPS item under Network and VPN Tools that sends the two AT commands, installs gpsd, sets the UCI above, adds gpsd to `/etc/lazarus.list` (so `_glpersist_pkgs_sync` reinstalls it) and keeps `/etc/config/gpsd` via `_glpersist_keep_add`.
+  2. B: persistence only. Add gpsd to the lazarus list and keep `/etc/config/gpsd` for users who set GPS up by hand.
+  3. C: A plus a reapply step in `_glpersist_reapply_all` that reruns `AT+QGPS=1` if the modem setting is lost after a flash.
+- **Needs:** a Spitz tester (no X3000 here).
+- **Reply:** Vincent answered #162 in #164 (Dec 19 9:45 AM ET) asking how brewie enabled it. Draft A for #165 offered in the Dec 19 midday readout, waits on Vincent's yes.
 
 ## #154 - alans12: SSH shown down when disabled on purpose, plus stale update notice - CARRIED BACKLOG
 
@@ -87,6 +113,7 @@ Release baseline: #160 (2026-12-18 release post, Dec 18 8:45 AM ET). Only posts 
   3. Full unit support, including converted setpoint and threshold input; most test work.
 - **Recommendation from the readout:** option 1.
 - **Status (Dec 18):** held drafts superseded by the #160 baseline. Planned in locale settings after Lock Down.
+- **Asked again (#166, Dec 19):** see #166 under Open; Vincent answered in #167.
 
 ## PM - bakaran: German language support (offers to help translate) - BACKLOG
 
@@ -113,6 +140,8 @@ Release baseline: #160 (2026-12-18 release post, Dec 18 8:45 AM ET). Only posts 
 
 ## Done
 
+- **#167 Vincent (Dec 19 11:49 AM ET):** replied to #166; Celsius/Fahrenheit is part of the localization request.
+- **#164 Vincent (Dec 19 9:45 AM ET):** replied to #162 asking how brewie enabled GPS. Answered by #165.
 - **#161 bakaran (Dec 18):** load balancing fix works on his Flint 4. No reply needed; a thank-you to like.
 - **#160 release post for 2026-12-18:** posted Dec 18 8:45 AM ET with the @bakaran load balancing line. Answers #157/#158. New release baseline.
 - **#157 / #158 bakaran, Multi WAN load balancing:** fixed in 2026-12-18 and announced in #160.

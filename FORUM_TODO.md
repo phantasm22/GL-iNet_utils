@@ -2,59 +2,36 @@
 
 Written by the gl-forums readout from the GL.iNet forum thread for this toolkit.
 These are research notes, not a plan: Vincent decides what gets built.
-Code references point at `glinet_utils.sh` version 2026-12-15 (commit b0a724d) unless noted. `main` is now release 2026-12-18 (commit 0ed7104), so line numbers may have moved.
+Code references point at `glinet_utils.sh` release 2026-12-18 (commit 0ed7104, `main`) unless noted. Older notes below cite 2026-12-15 (b0a724d) line numbers, which may have moved.
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-18 07:50 EST (morning readout; no new posts or PMs, release 2026-12-18 on `main`)
-Last post read: #159
-Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts after it are open items. The 2026-12-18 release post becomes the new baseline once it's posted.
+Last updated: 2026-12-18 bedtime readout (EST)
+Last post read: #162
+Release baseline: #160 (2026-12-18 release post, Dec 18 8:45 AM ET). Only posts after it are open items. Older items below are carried backlog for the next release.
 
 ## Open
 
-## Morning Dec 18 - release 2026-12-18 is out, release post waiting on Vincent
+## Bedtime Dec 18 - #162 asks for GPS that survives firmware updates
 
-- **Forum:** no new posts after #159 and no new PMs.
-- **Release 2026-12-18 on `main` (0ed7104, pushed about 3:10 AM ET Dec 18):** beta to beta persistence, the Admin Panel page and OpenSpeedTest restored after any flash, a new After the Firmware Update result screen, and the Multi WAN load balancing fix for bakaran (#157/#158). It replaces the 2026-12-16 hotfix, which was never pushed on its own.
-- **Not in it, still open:** the stale update notice fix (#151 Bartman, #154 point 5) and the SSH fixes (#154 alans12). Those stay in the uncommitted Watched Services / SSH build.
-- **Replies:** the release post (draft A) is drafted and waits on Vincent's yes. It includes an @bakaran line that replaces the old bakaran draft B. Draft A for #151 still waits on Vincent's yes; the #155 draft stays optional.
-- **Build session, not in the repo:** a persistence Retry feature, planned for the next release.
+- **Forum:** two posts after the #160 baseline. #161 bakaran says the load balancing fix works on his Flint 4 (thank-you to like, no reply needed). #162 brewie asks for GPS enablement on the X3000 Spitz that persists across firmware updates (see below). No new PMs.
+- **Replies:** draft A for #162 was offered in the bedtime readout and waits on Vincent's yes. Older drafts for #151 and #155 and the held #147/#153 drafts are superseded by the new baseline.
+- **Build session (Dec 18 8:07 PM ET):** release still held, GitHub still on 0ed7104. Built and tested: Monitor switches per check (Choose Monitored Checks), Set Thresholds with a per check Forecast, Notification Events regrouped (Bypass renamed Ignore Schedule), and Admin Panel read only cards with gear slide-outs. It folds in the persistence Retry, the SSH fixes (#154) and the stale update fix (#151/#154). Waiting on Vincent's go-ahead to push and two README screenshots.
 
-## Morning Dec 17 - #159 answered #155, hotfix still waiting
+## Midday Dec 18 - release post #160 is up
 
-- **Forum:** one new post. #159 KryptonKid09 (Dec 17 5:02 AM ET) answered skywizard's #155 himself: the toolkit lets you pick what persists through firmware updates and it works well. No reply needed; the #155 draft (A) is now optional. No new PMs.
-- **Hotfix 2026-12-16:** still waiting on Vincent's push go-ahead. `main` is unchanged (b0a724d).
-- **Replies:** hold the bakaran reply (#157/#158, draft B) until the hotfix is out. Draft A for #151 still waits on Vincent's yes.
+- **#160 (Dec 18 8:45 AM ET):** release post for 2026-12-18, including the @bakaran load balancing line. New release baseline; #157/#158 are answered by it.
 
-## Bedtime Dec 16 - 2026-12-16 hotfix tested, ready for Vincent to push
+## #162 - brewie: GPS enablement on X3000 Spitz that survives firmware updates - OPEN
 
-- **Forum:** no new posts after #158 and no new PMs through the bedtime readout (9:48 PM ET).
-- **Build session (Dec 16 ~2:08 PM ET):** hotfix 2026-12-16 finished testing. Full Flint 4 run with no failures and the mesh hub flash tests passed. It has bakaran's load balancing fix (#157/#158) and the beta to beta persistence fix (plus restoring the Admin Panel page and OpenSpeedTest after a flash). Ready for Vincent to push; not on `main` yet (`main` is still b0a724d).
-- **Replies:** hold the bakaran reply (#157/#158, draft B) until the hotfix is released. Drafts for #151, #155 and #157/#158 still wait on Vincent's yes.
-
-## Midday Dec 16 - 2026-12-16 hotfix in progress
-
-- **Forum:** no new posts after #158 and no new PMs through 12:48 PM ET.
-- **Build session (Dec 16 12:39 to 12:48 PM ET):** building hotfix 2026-12-16 as a separate copy of 2026-12-15 with only two fixes (about 53 lines). The Watched Services / SSH build stays out of it.
-  - bakaran load balancing (#157/#158): the Router Health route parser now reads multipath `nexthop` lines and skips dead ones (option 1 below). Checked with the Flint 4's own awk.
-  - Toolkit persistence across a beta to beta firmware update: the check now compares the firmware build too, and restores the Admin Panel page and OpenSpeedTest if a flash removed them.
-  - New e2e tests pass; CHANGELOG and version are set. Still testing on the Flint 4 (suite) and the hub (reboot test). Nothing pushed yet.
-- **Replies:** hold the bakaran reply (#157/#158, draft B) until the hotfix is released. Drafts for #151, #155 and #157/#158 still wait on Vincent's yes.
-
-## #157 / #158 - bakaran: Router Health says internet down with multi WAN Load Balancing - SHIPPED in 2026-12-18
-
-- **Report (#157 and #158, Dec 16 5:25 and 5:48 AM ET):** with multi WAN Load Balancing on, Router Health shows the internet as down. bakaran fixed `_rhc_route_dev` locally for multipath routes.
-- **Cause (b0a724d):** `_rhc_route_dev` (~line 27269) takes the dev from the first line of `ip route show default`. A multipath (ECMP) default route has no dev on its first line; the devs sit on the `nexthop` lines below it, so it returns empty. Then `rhc_via` (~line 27281) is empty and `rh_check` (~line 28401) sets net=down. The awk also never resets its value per line.
+- **Request (#162, Dec 18):** brewie wants the toolkit to turn on GPS on the X3000 (Spitz) and keep it on after a firmware update.
+- **Code (0ed7104):** no GPS code in `glinet_utils.sh` yet. The persistence helpers exist: `_glpersist_keep_add` (~line 10379) adds a path to the keep list, and `_glpersist_reapply_all` (~line 10537) reapplies settings after a flash. Network and VPN Tools menu header ~line 19362.
 - **Options:**
-  1. Make it multipath aware: take the first `nexthop` that isn't dead or linkdown. (Recommended by the readout.)
-  2. Option 1 plus a fallback to an uplink that is up from `rhc_uplinks`.
-  3. Show all live nexthops, for example "WAN + WAN2 (load balanced)".
-- **Not verified:** GL's exact ECMP route output on a real load balanced router. The fix rests on bakaran's example.
-- **Reply:** a draft was offered in the Dec 16 morning readout (relayed as B) and needs Vincent's yes. Hold it until the 2026-12-16 hotfix is released.
-- **Status (Dec 16 midday):** option 1 is built into hotfix 2026-12-16 and being tested; not pushed.
-- **Status (Dec 16 bedtime):** hotfix 2026-12-16 tested clean on the Flint 4 and mesh hub; ready for Vincent to push. Not on `main` yet.
-- **Status (Dec 18 morning):** shipped in release 2026-12-18 (0ed7104). The release post draft tells bakaran (replaces draft B). Close once that post is up.
+  1. A: a new GPS item under Network and VPN Tools that turns on the modem's GPS and adds its config to the keep list via `_glpersist_keep_add`.
+  2. B: a reapply hook in `_glpersist_reapply_all` so GPS comes back after a flash.
+  3. C: ask brewie how they enabled it first. The method on the X3000 modem is unconfirmed and there's no hardware here to test.
+- **Reply:** draft A offered in the Dec 18 bedtime readout, waits on Vincent's yes.
 
-## #154 - alans12: SSH shown down when disabled on purpose, plus stale update notice - OPEN
+## #154 - alans12: SSH shown down when disabled on purpose, plus stale update notice - CARRIED BACKLOG
 
 - **Report (#154, Dec 15 8:25 PM ET):** Router Health shows SSH down in red, but he turned SSH off on purpose (he wondered if Tailscale SSH timing out was involved). System Settings doesn't show which SSH is on. Notifications work. He also saw the same stale update notice as #151.
 - **Build session findings (Dec 15 ~8:40 PM ET, read only):** the SSH check is just `pidof dropbear` and ignores dropbear `enable=0`. Tailscale SSH isn't involved. The stale update cache (see #151) also hits AdGuardHome, and Check Now still waits for the hour.
@@ -67,7 +44,9 @@ Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts 
 - **Build session overnight (Dec 16 ~12:10 AM ET):** built and tested on Vincent's routers: Watched Services, SSH off treated as not watched, SSH and Tailscale SSH rows, and the stale update fix. Nothing committed yet. Still open: the Early warning / Thresholds layout and how health checks link to Notification Events. Nothing on load balancing (#157) yet.
 - **Status (Dec 18 morning):** not in release 2026-12-18. The SSH fixes and the stale update fix are still uncommitted and still waiting on Vincent's pick.
 
-## #151 - Bartman: Router Health still shows a toolkit update after updating - OPEN
+- **Status (Dec 18 bedtime):** built into the held release in the build session (SSH fixes plus stale update fix 5C). Not on `main` yet.
+
+## #151 - Bartman: Router Health still shows a toolkit update after updating - CARRIED BACKLOG
 
 - **Report (#151, Dec 15 12:38 PM ET):** the update to 2026-12-15 worked, but Router Health still shows the toolkit as update available.
 - **Cause (b0a724d):** the hourly update check `rh_updates` (~line 27648) writes its result to the cache file `/tmp/glinet_health/updates` (`_rh_file updates`, ~line 27448), including `tk=update` and `tk_new`. `rh_check` refreshes that file only once it is an hour old (~line 28398). The Updates rows (`_rh_upd_row Toolkit`, ~line 27617) draw from the cached values, and nothing clears or rewrites the cache after a toolkit self update. The event line (~line 28471) can also log a Toolkit update from the same stale value. #154 shows the same thing, and the build session found AdGuardHome is affected too.
@@ -77,19 +56,10 @@ Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts 
   3. Both (recommended by the readout). The build session's 5C under #154 extends this to AdGuardHome and makes Check Now force a fresh check.
 - **Reply:** draft A was offered in the Dec 15 midday readout and still needs Vincent's yes (not re-offered Dec 16 morning). It may be folded into the combined reply for #151, #153 and #154.
 - **Status (Dec 18 morning):** not in release 2026-12-18; the fix (5C) is still in the uncommitted build.
+- **Status (Dec 18 bedtime):** draft A superseded by the #160 baseline. Fix 5C is built into the held release, likely in the next one.
 - **Still missing:** Bartman hasn't sent the ttyd error asked for in #145 (see #128).
 
-## #155 - skywizard: does the toolkit survive a firmware update? - OPTIONAL REPLY
-
-- **Question (#155, Dec 15 9:23 PM ET):** new user asks whether the toolkit stays installed after a firmware update.
-- **Code (b0a724d):** install asks whether to persist and defaults to yes (~line 12365); Toolkit Management has a Persistence switch (~line 25710); the post-update check flags it (~line 20583).
-- **Reply:** draft A was offered in the Dec 15 bedtime readout and still needs Vincent's yes before posting.
-- **Related (Dec 16 midday):** the 2026-12-16 hotfix being tested keeps the toolkit installed across beta to beta firmware updates, which may be worth mentioning in the reply once it ships.
-- **Related (Dec 16 bedtime):** that persistence fix finished testing and is ready for Vincent to push.
-- **Answered by another user (Dec 17):** #159 KryptonKid09 told skywizard the toolkit lets you pick what persists through firmware updates and it works well. Draft A is now optional.
-- **Related (Dec 18):** the beta to beta persistence fix shipped in release 2026-12-18.
-
-## #147 / #153 - gfondeur: Celsius or Fahrenheit choice - OPEN
+## #147 / #153 - gfondeur: Celsius or Fahrenheit choice - CARRIED BACKLOG
 
 - **Request (#147, Dec 13 12:39 PM ET):** thanks for the toolkit, and asks for a choice between Celsius and Fahrenheit. Temperatures show in °C only today. It's also a thank-you post to like.
 - **Asked again (#153, Dec 15 4:40 PM ET):** gfondeur asked again about the temperature switch. Held with #147, waiting on Vincent.
@@ -100,6 +70,7 @@ Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts 
   2. Show both units everywhere with no setting; may break column widths.
   3. Full unit support, including converted setpoint and threshold input; most test work.
 - **Recommendation from the readout:** option 1.
+- **Status (Dec 18):** held drafts superseded by the #160 baseline. Planned in locale settings after Lock Down.
 
 ## PM - bakaran: German language support (offers to help translate) - BACKLOG
 
@@ -116,10 +87,20 @@ Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts 
 - **Problem (before the baseline, still open):** ttyd wouldn't install because of firmware package conflicts.
 - **Status:** Couldn't reproduce here. The release post (#145) asked Bartman for the exact error and his `apk info` output. His #151 didn't include it, so still no answer.
 
+## Other carried backlog (before #160)
+
+- **#142 / #143 alans12:** test button on Notification Events (see Ideas below).
+- **#144 fregatte:** PCIe ASPM policy control for Mudi 7.
+- **#145 / #128 Bartman:** ttyd error never supplied.
+
 ---
 
 ## Done
 
+- **#161 bakaran (Dec 18):** load balancing fix works on his Flint 4. No reply needed; a thank-you to like.
+- **#160 release post for 2026-12-18:** posted Dec 18 8:45 AM ET with the @bakaran load balancing line. Answers #157/#158. New release baseline.
+- **#157 / #158 bakaran, Multi WAN load balancing:** fixed in 2026-12-18 and announced in #160.
+- **#155 skywizard (persistence question):** answered by #159 KryptonKid09; draft A superseded by the #160 baseline.
 - **#159 KryptonKid09 (Dec 17 5:02 AM ET):** answered skywizard's #155 (persistence through firmware updates works). No reply needed.
 - **#156 mainufer (Dec 16 12:55 AM ET):** pointed people to the repo README. No reply needed.
 - **#152 bakaran (Dec 15 2:50 PM ET):** thanks, the /tmp/.glfw.* fix works on his Flint 4. No reply needed; a thank-you to like.
@@ -129,7 +110,7 @@ Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts 
 - **#146 Pro4TLZZ:** on 4.11.0 beta7 too and will test soon, which answers the #134 firmware question. No reply needed.
 - **#144 fregatte:** PCIe ASPM policy control (Mudi 7 and others). Vincent answered in #148: it's in the backlog and he may DM fregatte for logs. Next big feature is Lock Down mode.
 
-## Shipped in 2026-12-18 (release post drafted, not posted yet)
+## Shipped in 2026-12-18 (announced in #160)
 
 - **Beta to beta persistence:** the toolkit is restored after an update to another build of the same firmware version.
 - **Admin Panel page and OpenSpeedTest:** restored after any flash that removed them.
@@ -152,7 +133,7 @@ Release baseline: #150 (2026-12-15 release post, Dec 15 8:05 AM ET). Only posts 
 
 ---
 
-## Ideas and historical context (before #150)
+## Ideas and historical context (before #160)
 
 - **#142 / #143 alans12 (MT6000, 4.11.4): test button on Router Health Notification Events.** Kept as an idea. The greyed-out rows in #142 cleared after changing pages (#143). A related Admin Panel bug (tab click during Apply or Send Test ignored and status blanked) shipped in 2026-12-15 and was announced in #150; the exact greyed-out view wasn't reproduced. The morning draft was never posted and was closed as superseded by #145. Options if wanted: (1) a Send Test per event on the Notification Events tab (`_ws_health_events` ~line 25070) through `rh_push` (~line 28691), showing sent or held (recommended); (2) one synthetic event through the whole checker path; (3) a note pointing to Send Test Notification.
 - **#134 Pro4TLZZ: Ethernet Port page in Access Point mode (Flint 4 SFP+ as LAN).** Tested fine on Vincent's Flint 4 beta7, and Pro4TLZZ is on beta7 too (#146). Possible tidy-up: update the comment above `_aps_pages` (~line 27900) that calls a role change on an access point untested.

@@ -2,7 +2,7 @@
 # GL.iNet Router Toolkit
 # Author: phantasm22
 # License: GPL-3.0
-# Version: 2026-12-18_12:35
+# Version: 2026-12-19
 #
 # ── Versioning (bump the line above before every push to GitHub) ─────────────
 # The self-updater compares this value as a plain string (test's \> operator),
@@ -13926,6 +13926,39 @@ button:disabled { opacity: .55; cursor: default; }
 .tbl.sched .tocell { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
 .tbl.sched .nextday { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .tbl.sched .nextday[hidden] { display: none; }
+/* Router Health's Thresholds (the slide-out grid): number boxes - greyed while Monitor is off (the row) or Auto is on (its
+   boxes show the toolkit's own limits): a table greys, never hides */
+.tbl.thr input.num { font: inherit; width: 76px; height: 34px; padding: 0 8px; border: 1px solid var(--line); border-radius: 4px;
+  background: var(--surface); color: var(--text); box-sizing: border-box; font-variant-numeric: tabular-nums; }
+.tbl.thr input.num:disabled { opacity: .45; cursor: not-allowed; }
+.tbl.thrgrid td .fld { display: inline-flex; align-items: center; }
+.tbl.thrgrid td .unit { display: none; min-width: 40px; margin-left: 8px; color: var(--muted); font-size: 13px; white-space: nowrap; }   /* phone: GL's [ box ] unit */
+.tbl.thr .switch.dis { opacity: .4; }
+.tbl.thr tr.off td:first-child, .tbl.thr tr.off td.now { color: var(--muted); }
+.tbl.thr th:last-child { min-width: 150px; }
+/* Thresholds' read-only tables (2026-12-18): a group heading over each; a check that isn't monitored greys, OFF */
+.gcard h3.tgrp { font-size: 14px; font-weight: 700; margin: 14px 0 0; color: var(--text); }
+.gcard h3.tgrp:first-child { margin-top: 0; }
+.tbl.ro { table-layout: fixed; }
+.tbl.ro th:last-child { min-width: 0; }
+.tbl.ro td:first-child, .tbl.ro td.now { white-space: normal; }
+.tbl.ro tr.off td { color: var(--muted); }
+.tbl.ro .ph-only { display: none; }
+/* Set Thresholds' grid (the slide-out): units under the column names, what it reads now under the check's name */
+.tbl.thrgrid { table-layout: fixed; }
+.tbl.thrgrid th:last-child { min-width: 0; }
+.tbl.thrgrid th .unit-h { display: block; font-weight: 400; font-size: 12px; color: var(--muted); }
+.tbl.thrgrid td .hint { display: block; font-size: 12px; color: var(--muted); white-space: normal; }
+.tbl.thrgrid input.num { width: 64px; }
+.tbl.thrgrid th .ph { display: none; }
+.tbl.thrgrid .switch.dis { opacity: .4; }
+.tbl.thrgrid tr.off td:first-child { color: var(--muted); }
+.tbl td.wrap { white-space: normal; }
+.tbl td.wrap .badge { white-space: nowrap; }
+.tbl.editor tr.group.sub td { font-weight: 600; font-size: 13px; color: var(--muted); padding-top: 10px; }
+/* a row something else switched off (Choose Monitored Checks: a service off in GL): its name greys, its switch is locked */
+.tbl.editor tr.blocked td:first-child { color: var(--muted); }
+.tbl.editor .why { margin-left: 6px; color: var(--muted); font-size: 13px; }
 /* GL's time box (gl-time-pick): a clock + HH:MM, an hour and a minute column under it - always 24-hour */
 .tpick { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 160px; min-width: 100px; height: 36px; padding: 0 12px;
   box-sizing: border-box; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); cursor: pointer; }
@@ -13991,6 +14024,29 @@ button.rowgear:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .rows dd input.fval:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* a phone: the switches stay in view - Type and Planned Action step aside (a changed row is still tinted) */
 @media (max-width: 600px) {
+  /* Thresholds' card: Now goes under the name, Forecast waits for the gear */
+  .tbl.ro { table-layout: auto; font-size: 13px; } .tbl.ro col { width: auto !important; }
+  .tbl.ro .ph-hide { display: none; } .tbl.ro .ph-only { display: block; font-size: 12px; color: var(--muted); }
+  .tbl.ro th, .tbl.ro td { padding-right: 10px; }
+  /* Set Thresholds on a phone: each check a block of label / control rows, the header only its all switches */
+  .tbl.thrgrid, .tbl.thrgrid thead, .tbl.thrgrid tbody, .tbl.thrgrid tr { display: block; width: 100%; }
+  .tbl.thrgrid colgroup { display: none; }
+  .tbl.thrgrid thead tr { display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 8px 0 12px; border-bottom: 2px solid var(--line); }
+  .tbl.thrgrid thead th { display: none; }
+  .tbl.thrgrid thead th.all { display: flex; align-items: center; gap: 10px; padding: 0; border: 0; font-weight: 400; }
+  .tbl.thrgrid thead th.all .switch { margin: 0; }
+  .tbl.thrgrid th .dk { display: none; } .tbl.thrgrid th .ph { display: inline; }
+  .tbl.thrgrid tbody tr { padding: 12px 0 8px; border-bottom: 1px solid var(--rule); }
+  .tbl.thrgrid tbody tr:last-child { border-bottom: 0; }
+  .tbl.thrgrid td { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; padding: 2px 0 !important; border: 0; white-space: normal; }
+  .tbl.thrgrid td[data-label]::before { content: attr(data-label); }
+  .tbl.thrgrid td:first-child { display: block; min-height: 0; padding-bottom: 6px !important; font-weight: 600; }
+  .tbl.thrgrid td:first-child .hint { font-weight: 400; }
+  .tbl.thrgrid td.blank { display: none; }
+  .tbl.thrgrid td .unit { display: inline; }
+  .tbl.thr.thrgrid input.num { width: 72px; padding: 0 6px; }
+  .tbl-wrap.thrwrap { margin: 0; }
+  .tbl.editor th { white-space: normal; }
   .tbl.editor .ph-hide { display: none; }
   .tbl.editor td:first-child { white-space: normal; min-width: 0; }
   .tbl.editor th, .tbl.editor td { padding-right: 10px; }
@@ -14310,6 +14366,15 @@ const OV_TOKENS = ["--bg", "--surface", "--text", "--muted", "--line", "--accent
   "--switch-on", "--pick-bg", "--red-bg", "--green-bg", "--grey", "--grey-bg",
   "--yellow-bg", "--red", "--danger", "--danger-text", "--rule", "--title-bg", "--title-text", "--info", "--info-bg", "--mono", "--sans"];
 const OV_CSS = `
+.glu-ov h3.tgrp { font-size: 14px; font-weight: 700; margin: 22px 0 0; color: var(--text); }
+.glu-ov h3.tgrp:first-child { margin-top: 0; }
+.glu-ov .thr-err { color: var(--red); font-size: 13px; margin: 10px 0 0; }
+.glu-ov .slidebody .note { margin: 14px 0 0; color: var(--muted); font-size: 13px; white-space: pre-line; }
+.glu-ov .slidebody .tbl-wrap { margin-top: 6px; }
+@media (min-width: 601px) { .glu-ov .slidebody .tbl.sched .tpick { width: 100px; } }   /* the 760 px drawer: room for Planned Action */
+.glu-ov .slidebody .tbl .plan { white-space: normal; }
+.glu-ov .tbl th, .glu-ov .tbl td { word-break: normal; overflow-wrap: normal; }   /* GL's own table rules break words anywhere */
+.glu-ov .tbl { table-layout: auto; }   /* ...and fix every table's layout: columns split evenly, a status badge clipped */
 .glu-ov { position: fixed; inset: 0; z-index: 2001; display: flex; align-items: center; justify-content: center; padding: 16px;
   box-sizing: border-box; font: 14px/1.5 var(--sans); color: var(--text); text-align: left; }
 .glu-ov *, .glu-ov *::before, .glu-ov *::after { box-sizing: border-box; }
@@ -14441,7 +14506,7 @@ const OV_CSS = `
 .glu-ov button.glu-ov-x:hover { color: var(--accent); }
 @media (prefers-reduced-motion: no-preference) { .glu-ov.panel .glu-ov-dlg { animation: glu-ov-slide .3s ease-out; } }
 @keyframes glu-ov-slide { from { transform: translateX(100%); } to { transform: none; } }
-@media (max-width: 480px) { .glu-ov.panel .glu-ov-body { padding: 24px; } }
+@media (max-width: 480px) { .glu-ov.panel .glu-ov-body { padding: 24px 16px; } }   /* a phone: the dialog's 16 px at the sides - room for a table */
 @media (max-width: 600px) {   /* a phone: narrower Warn / Critical boxes leave the metric its name */
   .glu-ov .pairs th:nth-child(2) { width: 52px; } .glu-ov .pairs th:nth-child(3), .glu-ov .pairs th:nth-child(4) { width: 72px; }
   .glu-ov .form .pairs input[type=text] { min-width: 0; padding: 0 6px; } }
@@ -14472,7 +14537,8 @@ function overlay(o) {
   // drew the new panel as the old dialog (2026-11-16), so the styles are put back whenever they differ
   let st = doc.getElementById("glu-ov-css");
   if (!st) { st = doc.createElement("style"); st.id = "glu-ov-css"; doc.head.append(st); }
-  if (st.textContent !== OV_CSS) st.textContent = OV_CSS;
+  const css = OV_CSS + ovTableCss();
+  if (st.textContent !== css) st.textContent = css;
   const root = doc.createElement("div"); root.className = "glu-ov" + (o.wide ? " wide" : "") + (o.panel ? " panel" : "") + (lastInput === "pointer" ? " ptr" : "");
   const cs = getComputedStyle(document.documentElement);
   OV_TOKENS.forEach((t) => root.style.setProperty(t, cs.getPropertyValue(t).trim()));
@@ -14526,6 +14592,20 @@ function overlay(o) {
   else if (lastInput === "key") { const b = foot.querySelector("button.primary,button.danger") || foot.querySelector("button"); if (b) b.focus(); }
   else { dlg.tabIndex = -1; dlg.style.outline = "none"; dlg.focus({ preventScroll: true }); }
   return ov;
+}
+// the page's own table, switch and time-box rules, scoped to the dialog: a slide-out holds the editors (2026-12-18) and it
+// lives in GL's page, outside this frame's styles - copied from the frame's sheet, so the two can never drift apart
+let OV_TBL_CSS = null;
+function ovTableCss() {
+  if (OV_TBL_CSS !== null) return OV_TBL_CSS;
+  const want = /\.(tbl|switch|plan|schedform|tpick|tpop|qual|why|nextday|copybox|t-on|t-off|ph-only)\b/;
+  const scope = (sel) => sel.split(",").map((x) => { x = x.trim(); return /^\.tpop\b/.test(x) ? x : ".glu-ov " + x; }).join(", ");
+  const walk = (rules) => [...rules].map((r) => {
+    if (r.type === 1) return want.test(r.selectorText) ? scope(r.selectorText) + " { " + r.style.cssText + " }" : "";
+    if (r.type === 4) { const inner = walk(r.cssRules); return inner ? "@media " + r.conditionText + " { " + inner + " }" : ""; }
+    return ""; }).filter(Boolean).join("\n");
+  try { OV_TBL_CSS = "\n" + [...document.styleSheets].map((s) => { try { return walk(s.cssRules); } catch (e) { return ""; } }).join("\n"); } catch (e) { OV_TBL_CSS = ""; }
+  return OV_TBL_CSS;
 }
 // something to read in the overlay (Help, release notes, the change log)
 function readOverlay(title, nodes) {
@@ -14813,11 +14893,14 @@ function timePick(label, value, onPick) {
   };
   const commit = (t) => { if (!t) { inp.value = v; return; } inp.value = t; if (t !== v) { v = t; onPick(t); } };
   const away = (e) => { if (pop && !w.contains(e.target) && !pop.contains(e.target)) { inp.blur(); close(); } };   // a click anywhere else
+  // the box's own page: the frame's, or GL's when it sits in a slide-out (2026-12-18) - the columns open beside it there
+  let pdoc = document;
   const close = () => { if (!pop) return; pop.remove(); pop = null; cols = null; w.classList.remove("open"); if (TPOP === close) TPOP = null;
-    document.removeEventListener("mousedown", away, true); };
+    pdoc.removeEventListener("mousedown", away, true); };
   const open = () => {
     if (pop || dis) return;
     if (TPOP) TPOP();
+    pdoc = w.ownerDocument || document; const pw = pdoc.defaultView || window;
     pop = el("div", "tpop"); pop.addEventListener("mousedown", (e) => e.preventDefault());   // the box keeps the focus
     cols = [24, 60].map((n, c) => {
       const ul = el("ul"); ul.setAttribute("aria-label", c ? "Minute" : "Hour");
@@ -14831,19 +14914,19 @@ function timePick(label, value, onPick) {
       }
       pop.append(ul); return ul;
     });
-    document.body.append(pop);
-    const r = w.getBoundingClientRect(), hgt = pop.offsetHeight, below = window.innerHeight - r.bottom >= hgt + 8 || r.top < hgt + 8;
-    pop.style.left = Math.max(8, Math.min(window.innerWidth - pop.offsetWidth - 8, r.left)) + window.scrollX + "px";
-    pop.style.top = (below ? r.bottom + 4 : r.top - hgt - 4) + window.scrollY + "px";
+    pdoc.body.append(pop);
+    const r = w.getBoundingClientRect(), hgt = pop.offsetHeight, below = pw.innerHeight - r.bottom >= hgt + 8 || r.top < hgt + 8;
+    pop.style.left = Math.max(8, Math.min(pw.innerWidth - pop.offsetWidth - 8, r.left)) + pw.scrollX + "px";
+    pop.style.top = (below ? r.bottom + 4 : r.top - hgt - 4) + pw.scrollY + "px";
     w.classList.add("open"); TPOP = close; mark(read(inp.value) || v);
-    document.addEventListener("mousedown", away, true);
+    pdoc.addEventListener("mousedown", away, true);
   };
   w.addEventListener("mousedown", (e) => { if (dis) return; if (e.target !== inp) { e.preventDefault(); inp.focus(); } open(); });
   inp.addEventListener("focus", open);
   inp.addEventListener("input", () => { open(); mark(read(inp.value)); });
   inp.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); inp.blur(); } });
   inp.addEventListener("blur", () => { commit(read(inp.value)); close(); });
-  Object.defineProperty(w, "value", { get: () => v, set: (x) => { v = x; if (document.activeElement !== inp) inp.value = x; } });
+  Object.defineProperty(w, "value", { get: () => v, set: (x) => { v = x; if ((w.ownerDocument || document).activeElement !== inp) inp.value = x; } });
   Object.defineProperty(w, "disabled", { get: () => dis, set: (x) => { dis = !!x; inp.disabled = dis; w.classList.toggle("dis", dis); if (dis) close(); } });
   return w;
 }
@@ -15144,8 +15227,10 @@ const gen = {
     if (st.live > 0 && !quiet) gen.startLive(st.live);
   },
   card(c) {
+    if (c.slide) return gen.slideCard(c);
     if (c.editor) return gen.editorCard(c);
     if (c.sched) return gen.schedCard(c);
+    if (c.thr) return gen.thrCard(c);
     const acts0 = list(c.actions), form = acts0.find((a) => FORMS.includes(a.mode));
     // GL's per-row gear (Multi-WAN's Interface Status): a row's own setting opens in the centred dialog - those acts
     // leave the footer; a table row's gear is a cell ("~gear~<act>=<row>")
@@ -15153,7 +15238,7 @@ const gen = {
     list(c.table).forEach((r) => list(r).forEach((x) => { if (x && x.tone === "gear") rowActs.add(String(x.text).split("=")[0]); }));
     // at the card header's right, GL's icons: the circular arrow that checks again (Disk Management), then the gear that
     // opens a setting's slide-out panel (Internet, Clients, OpenVPN Server)
-    const gears = acts0.filter((a) => a.mode === "refresh").concat(acts0.filter((a) => a.mode === "panel" || a.mode === "panel+"));
+    const gears = acts0.filter((a) => a.mode === "refresh").concat(acts0.filter((a) => a.mode === "panel" || a.mode === "panel+" || a.mode === "slide"));
     let head = null;
     if (gears.length) { head = el("span", "gears"); gears.forEach((a) => head.append(gen.gear(a))); }
     const k = card(c.title || "", { half: c.half, aside: c.aside, action: head });
@@ -15182,7 +15267,7 @@ const gen = {
     if (fr) k.body.append(fr.bar);
     if (!k.body.childNodes.length) k.body.remove();
     // the footer: the card's buttons - a panel's own button only while it's the way in (panel+: nothing set up yet)
-    const acts = acts0.filter((a) => !FORMS.includes(a.mode) && a.mode !== "panel" && a.mode !== "refresh" && !rowActs.has(a.id));
+    const acts = acts0.filter((a) => !FORMS.includes(a.mode) && a.mode !== "panel" && a.mode !== "refresh" && a.mode !== "slide" && !rowActs.has(a.id));
     if (acts.length) {
       const f = el("footer");
       acts.forEach((a) => f.append(a.mode === "terminal" ? el("p", "terminal-note", a.label + " - " + a.ask) : gen.button(a)));
@@ -15390,21 +15475,37 @@ const gen = {
            sort: { 1: ["name", "asc"], 2: ["size", "desc"] } },
     feat: { cols: ["Feature", "Persist", "Planned Action"], sw: [null, "kept across firmware updates"], hide: [], all: true,
             cells: (r) => [r.name] },
-    // Router Health's Notification Events: Notify / Bypass (Bypass needs Notify - the same link as Install / Enable), the
-    // CLI's groups and words, and an all / none switch per column (its [A] / [N])
-    ev: { cols: ["Event", "Notify", "Bypass", "Planned Action"], sw: ["notify", "bypass"], hide: [], all: true, cells: (r) => [r.name] },
+    // Router Health's Notification Events: Notify / Ignore Schedule (it needs Notify - the same link as Install / Enable),
+    // the CLI's groups and words, and an all / none switch per column (its [A] / [N]). A phone drops Planned Action
+    ev: { cols: ["Event", "Notify", "Ignore Schedule", "Planned Action"], sw: ["notify", "ignore schedule"], hide: [4], all: true,
+          // an event whose checks aren't monitored can't happen: its switches locked, says why; type = a qualifier
+          // (Service down / back: how many services are monitored)
+          cells: (r) => [r.est === 1 ? gen.whyCell(r.name, "not monitored") : r.type ? gen.qualCell(r.name, r.type) : r.name], fixedRow: (r) => r.est === 1 },
+    // Router Health's Choose Monitored Checks: Monitor, then what it reads now; a check that can't be monitored (a service
+    // switched off in GL, Access Point mode, a disabled feature) greys with why, its switch locked. type = "<WORD>|<tone>|<why>"
+    mon: { cols: ["Check", "Monitor", "Current", "Planned Action"], sw: [null, "monitor"], hide: [4], all: true, nafter: 1,
+           cells: (r) => [r.name], fixedRow: (r) => r.est === 1,
+           after: (r) => { const [w, t, why] = String(r.type || "").split("|"), d = el("span");
+             d.append(t === "fact" ? (w || "-") : el("span", "badge t-" + (t || "grey"), w || "-"));
+             if (why) d.append(el("span", r.est === 1 ? "why" : "qual", "(" + why + ")")); return [d]; } },
   },
+  whyCell(name, why) { const d = el("span"); d.append(name, el("span", "why", "(" + why + ")")); return d; },
+  qualCell(name, q) { const d = el("span"); d.append(name, el("span", "qual", "(" + q + ")")); return d; },
   // every Planned Action word an editor can show (gen.plan) - the column is sized to the longest, so it never moves
   planWords: { agh: ["No Change", "> Install + Enable", "> Install", "> Enable", "> Disable", "> Remove"],
                pkg: ["No Change", "> Install + Persist", "> Install Package", "> Enable Persistence", "> Disable Persistence",
                      "> Remove + Unpersist", "> Remove Package"],
-               ev: ["No Change", "> Add Notify", "> Add Notify + Bypass", "> Add Bypass", "> Remove Bypass", "> Remove Notify", "> Remove Notify + Bypass"] },
+               ev: ["No Change", "> Add Notify", "> Add Notify + Ignore Schedule", "> Add Ignore Schedule", "> Remove Ignore Schedule", "> Remove Notify",
+                    "> Remove Notify + Ignore Schedule"],
+               mon: ["No Change", "> Start Monitoring", "> Stop Monitoring"] },
   plan(r, kind) {   // the menu's get_agh_action_text / get_action_text
     if (r.ti === r.oi && r.te === r.oe) return "No Change";
+    if (kind === "mon") return r.te === 1 ? "> Start Monitoring" : "> Stop Monitoring";   // the CLI's _rh_plan_mon
     if (kind === "ev") {   // rh_choose_events' words
       const st = (i, e) => (i !== 1 ? "off" : e === 1 ? "bypass" : "on"), o = st(r.oi, r.oe), t = st(r.ti, r.te);
       if (o === t) return "No Change";
-      return { "off>on": "> Add Notify", "off>bypass": "> Add Notify + Bypass", "on>bypass": "> Add Bypass", "bypass>on": "> Remove Bypass", "on>off": "> Remove Notify" }[o + ">" + t] || "> Remove Notify + Bypass";
+      return { "off>on": "> Add Notify", "off>bypass": "> Add Notify + Ignore Schedule", "on>bypass": "> Add Ignore Schedule", "bypass>on": "> Remove Ignore Schedule",
+               "on>off": "> Remove Notify" }[o + ">" + t] || "> Remove Notify + Ignore Schedule";
     }
     const pk = kind === "pkg" || kind === "feat";
     if (r.oi === 0 && r.ti === 1) return pk ? (r.te === 1 ? "> Install + Persist" : "> Install Package") : (r.te === 1 ? "> Install + Enable" : "> Install");
@@ -15419,10 +15520,11 @@ const gen = {
   },
   fmtRules(n) { return n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1000 ? (n / 1000).toFixed(1) + "K" : String(n); },
   fmtKB(k) { return k <= 0 ? "-" : k >= 1048576 ? (k / 1048576).toFixed(1) + "G" : k >= 1024 ? (k / 1024).toFixed(1) + "M" : k + "K"; },
-  editorCard(c) {
+  // host: a slide-out's body and its Apply (gen.slideOpen) - the editor is drawn there instead of in a card of its own
+  editorCard(c, host) {
     const kind = gen.edKinds[c.kind] ? c.kind : "agh", K = gen.edKinds[kind];
     const rows = list(c.erows).map((r) => Object.assign({}, r));
-    const k = card(c.title || "", {});
+    const k = host ? { body: host.body } : card(c.title || "", {});
     const act = list(c.actions).find((a) => a.id === c.editor);
     // the meter: AdGuardHome's Memory Impact (rules that will load against RAM + zram), or the Package Manager's
     // Storage line (the free space you'll have after Apply)
@@ -15430,7 +15532,7 @@ const gen = {
     const bar = el("div", "meterbar"), mtext = el("span", "metertext");
     if (kind === "agh") { for (let i = 0; i < 20; i++) bar.append(el("span")); meter.append(el("span", "meterlabel", "Memory Impact"), bar, mtext); }
     else meter.append(el("span", "meterlabel", "Storage"), mtext);
-    if (list(c.notices).length) k.body.append(noticeList(c.notices));
+    if (!host && list(c.notices).length) k.body.append(noticeList(c.notices));
     if (c.meter) k.body.append(meter);
     const ed = { rows, kind, bar, mtext, m: c.meter, bars: [] };
     const upd = () => gen.edUpdate(ed);
@@ -15479,15 +15581,22 @@ const gen = {
         planTh.style.minWidth = Math.ceil(w + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + 2) + "px";
       } catch (e) {}
     });
-    list(c.notes).forEach((n) => k.body.append(el("p", "note", n)));
+    if (!host) list(c.notes).forEach((n) => k.body.append(el("p", "note", n)));
     const sw = (on, label, fn) => {
       const l = el("label", "switch"), i = el("input"); i.type = "checkbox"; i.checked = on; i.setAttribute("role", "switch");
       i.setAttribute("aria-label", label); i.addEventListener("change", () => fn(i.checked)); l.append(i, el("span", "slider")); return l;
     };
     const td = (x, i) => { const d = el("td", K.hide.includes(i) ? "ph-hide" : ""); if (x instanceof Node) d.append(x); else d.textContent = x; return d; };
-    let lastSec = null;
+    let lastSec = null, lastSub = null;
     rows.forEach((r) => {
-      if (r.sec && r.sec !== lastSec) { const g = el("tr", "group"), d = el("td", "", r.sec); d.colSpan = K.cols.length; g.append(d); tb.append(g); lastSec = r.sec; }
+      // a section heading row, and "<section>|<sub-section>" a second level under it (the services: Router, GL Applications, Toolkit)
+      const [sec, sub] = String(r.sec || "").split("|");
+      // a heading row spans the columns a phone keeps; the ones it hides get their own (hidden) cells - spanning them left
+      // an empty column at the right on a phone (2026-12-18)
+      const head = (cls, txt) => { const g = el("tr", cls), d = el("td", "", txt); d.colSpan = K.cols.length - K.hide.length; g.append(d);
+        K.hide.forEach(() => g.append(el("td", "ph-hide"))); tb.append(g); };
+      if (sec && sec !== lastSec) { head("group", sec); lastSec = sec; lastSub = null; }
+      if (sub && sub !== lastSub) { head("group sub", sub); lastSub = sub; }
       const tr = el("tr"); r.tr = tr;
       const cells = K.cells(r);
       cells.forEach((x, i) => tr.append(td(x, i + 1)));
@@ -15499,21 +15608,30 @@ const gen = {
         tr.append(td(r.inst, ++col));
       }
       r.ena = sw(r.te === 1, r.name + " " + K.sw[1], (on) => { r.te = on ? 1 : 0; if (on) r.ti = 1; upd(); });
+      // a row something else blocks (K.fixedRow): its switches locked, its name greyed - blocked = grey with why
+      if (K.fixedRow && K.fixedRow(r)) { r.locked = true; [r.inst, r.ena].forEach((x) => { if (x) { x.querySelector("input").disabled = true; x.classList.add("locked"); } }); tr.classList.add("blocked"); }
       tr.append(td(r.ena, ++col));
+      if (K.after) K.after(r).forEach((x) => { const d = td(x, ++col); d.classList.add("wrap"); tr.append(d); });   // a status with its why wraps
       r.planTd = td("", ++col); tr.append(r.planTd);
       tb.append(tr);
     });
     if (K.all) {   // a column's all / none switch in its header: on = every row on, off = every row off (the links hold)
-      const ths = hr.children, first = K.cols.length - 1 - (K.sw[0] ? 2 : 1);
+      const ths = hr.children, first = K.cols.length - 1 - (K.sw[0] ? 2 : 1) - (K.nafter || 0);
       ed.hs = [];
-      if (K.sw[0]) { const h = sw(false, "All: " + K.sw[0], (on) => { rows.forEach((r) => { if (r.fixed) return; r.ti = on ? 1 : 0; if (!on) r.te = 0; }); upd(); }); ths[first].append(h); ed.hs[0] = h; }
-      const h2 = sw(false, "All: " + K.sw[1], (on) => { rows.forEach((r) => { r.te = on ? 1 : 0; if (on) r.ti = 1; }); upd(); });
+      if (K.sw[0]) { const h = sw(false, "All: " + K.sw[0], (on) => { rows.forEach((r) => { if (r.fixed || r.locked) return; r.ti = on ? 1 : 0; if (!on) r.te = 0; }); upd(); }); ths[first].append(h); ed.hs[0] = h; }
+      const h2 = sw(false, "All: " + K.sw[1], (on) => { rows.forEach((r) => { if (r.locked) return; r.te = on ? 1 : 0; if (on) r.ti = 1; }); upd(); });
       ths[first + (K.sw[0] ? 1 : 0)].append(h2); ed.hs[1] = h2;
     }
     reorder();
-    if (act) k.body.append(mkBar());
+    if (host) { ed.bars.push({ ap: host.ap }); host.args = () => gen.edArgs(ed); }
+    else if (act) k.body.append(mkBar());
     upd();
     return k;
+  },
+  edArgs(ed) {   // what Apply sends: the changed rows only
+    const args = {};
+    ed.rows.forEach((r) => { if (gen.plan(r, ed.kind) !== "No Change") args[r.id] = ed.kind === "feat" || ed.kind === "mon" ? String(r.te) : r.ti + ":" + (r.ti === 1 ? r.te : 0); });
+    return args;
   },
   edUpdate(ed) {
     const { rows, kind, bar, mtext, m, bars } = ed;
@@ -15525,7 +15643,7 @@ const gen = {
       if (r.ti !== r.oi) delta += r.ti === 1 ? -r.rules : r.rules;
       const p = gen.plan(r, kind), changed = p !== "No Change"; if (changed) n++;
       r.tr.classList.toggle("staged", changed);
-      r.planTd.replaceChildren(el("span", "plan " + (!changed ? "t-none" : /Remove|Disable/.test(p) ? "t-off" : "t-on"), p));
+      r.planTd.replaceChildren(el("span", "plan " + (!changed ? "t-none" : /Remove|Disable|Stop/.test(p) ? "t-off" : "t-on"), p));
     });
     if (m && kind === "agh") {   // agh_mem_fill: the ceiling is (capacity - 128 MB) x 1000 rules
       const ceil = Math.max(1000, (m.cap - 128) * 1000), fill = Math.max(0, Math.min(20, Math.floor(active * 20 / ceil)));
@@ -15539,17 +15657,18 @@ const gen = {
       mtext.className = "metertext" + (low ? " t-y" : "");
     }
     if (ed.hs) {   // the header switches show on only while EVERY row is on
-      if (ed.hs[0]) ed.hs[0].querySelector("input").checked = rows.every((r) => r.ti === 1);
-      ed.hs[1].querySelector("input").checked = rows.every((r) => r.te === 1);
+      const open = rows.filter((r) => !r.locked);   // a locked row (switched off elsewhere) doesn't hold the header off
+      if (ed.hs[0]) ed.hs[0].querySelector("input").checked = open.length > 0 && open.every((r) => r.ti === 1);
+      ed.hs[1].querySelector("input").checked = open.length > 0 && open.every((r) => r.te === 1);
     }
     bars.forEach((b) => { b.ap.disabled = n === 0; });
   },
   // ---- Router Health's Notification Schedule (the CLI's Set Notification Schedule): Delivery + summary time, a row
   // per day (Send / All Day / From / To) with the CLI's Planned Action words, its "Use these hours on the other days
   // that send?" as a prompt under the day just edited, an all / none switch on Send; Apply Changes sends every value ----
-  schedCard(c) {
+  schedCard(c, host) {   // host: drawn in a slide-out (gen.slideOpen), its Apply the slide-out's
     const S = c.sched, act = list(c.actions)[0];
-    const k = card(c.title || "", { aside: c.aside });
+    const k = host ? { body: host.body } : card(c.title || "", { aside: c.aside });
     const DLW = { immediate: "Immediate", summary: "Daily Summary", both: "Immediate + Summary" };
     const DLC = { immediate: "IMMEDIATE", summary: "DAILY SUMMARY", both: "IMMEDIATE + SUMMARY" };
     const parse = (v) => (v === "off" ? { send: 0, all: 1, f: "08:00", t: "22:00" } : v === "all" || !/^\d\d:\d\d-\d\d:\d\d$/.test(v)
@@ -15560,7 +15679,7 @@ const gen = {
     const word = (d) => (!d.send ? "off" : d.all ? "all" : d.f + "-" + d.t);
     const valid = (d) => !d.send || d.all || (/^\d\d:\d\d$/.test(d.f) && /^\d\d:\d\d$/.test(d.t) && d.f !== d.t);
     const dlword = (dl, at) => (dl === "immediate" ? DLC.immediate : DLC[dl] + " (" + at + ")");
-    if (list(c.notices).length) k.body.append(noticeList(c.notices));
+    if (!host && list(c.notices).length) k.body.append(noticeList(c.notices));
     // Delivery + Summary at
     const form = el("div", "schedform");
     const dl = el("select"); Object.entries(DLW).forEach(([v, w]) => { const o = el("option", "", w); o.value = v; dl.append(o); }); dl.value = cur.dl;
@@ -15593,8 +15712,8 @@ const gen = {
       r.cp = el("tr", "copyrow"); r.cc = el("td"); r.cc.colSpan = 6; r.cp.append(r.cc); r.cp.hidden = true; tb.append(r.cp);
       return r;
     });
-    if (act) k.body.append(mkBar());
-    list(c.notes).forEach((n) => k.body.append(el("p", "note", n)));
+    if (host) { bars.push({ ap: host.ap }); host.args = () => { const args = { dl: cur.dl, at: cur.at }; rows.forEach((r) => { args[r.d.id] = word(r.d); }); return args; }; }
+    else { if (act) k.body.append(mkBar()); list(c.notes).forEach((n) => k.body.append(el("p", "note", n))); }
     function copyRow(r, i) {   // the CLI's "Use HH:MM-HH:MM on the other days that send?", after a day's hours change
       const d = r.d, h = d.f + "-" + d.t;
       const others = cur.days.some((x, j) => j !== i && x.send && (x.all || x.f + "-" + x.t !== h));
@@ -15655,24 +15774,165 @@ const gen = {
     upd();
     return k;
   },
+  // ---- Router Health's Thresholds (2026-12-18 mock): the card is READ ONLY - a table per group (Free space, Temperature)
+  // built from the same rows the slide-out edits; its gear opens Set Thresholds (gen.thrGrid) ----
+  thrRO(T) {
+    const box = el("div");
+    gen.thrGroups.forEach(([dir, title, lowName, hasFc]) => {
+      const rs = list(T.rows).filter((r) => r.dir === dir); if (!rs.length) return;
+      box.append(el("h3", "tgrp", title));
+      const wrap = el("div", "tbl-wrap"), t = el("table", "tbl thr ro"), cg = el("colgroup"), hd = el("thead"), hr = el("tr"), tb = el("tbody");
+      ["24%", "14%", "14%", "14%", "14%", "20%"].forEach((w) => { const c = el("col"); c.style.width = w; cg.append(c); });
+      [["Check"], ["Mode"], [lowName], ["Critical at"], [hasFc ? "Forecast" : "", "ph-hide"], ["Now", "ph-hide"]].forEach(([x, cls]) => hr.append(el("th", cls || "", x)));
+      hd.append(hr); t.append(cg, hd, tb);
+      rs.forEach((r) => {
+        const own = r.cw !== "" || r.cc !== "" || r.cf !== "", u = r.unit === "MB" ? "M" : r.unit, tr = el("tr", r.mon ? "" : "off");
+        const nm = el("td"); nm.append(r.name, el("span", "ph-only", "Now " + r.now));   // a phone: Now goes under the name
+        const md = el("td"); if (r.mon) md.textContent = own ? "CUSTOM" : "AUTO"; else md.append(el("span", "badge t-grey", "OFF"));
+        const fc = hasFc ? (r.cf !== "" ? r.cf : r.af) : "";
+        tr.append(nm, md, el("td", "", (r.cw !== "" ? r.cw : r.aw) + u), el("td", "", (r.cc !== "" ? r.cc : r.ac) + u),
+          el("td", "ph-hide", fc === "" ? "" : fc + (Number(fc) === 1 ? " hour" : " hours")), el("td", "now ph-hide", r.now));
+        tb.append(tr);
+      });
+      wrap.append(t); box.append(wrap);
+    });
+    return box;
+  },
+  thrGroups: [["low", "Free space", "Low at", true], ["high", "Temperature", "High at", false]],
+  // Set Thresholds, the slide-out: a grid per group - Check (what it reads now) | Monitor | Auto | Low at (High at) |
+  // Critical at | Forecast | Planned Action, units under the column names (a phone: after the box, as GL does), an all switch under Monitor and Auto. Monitor
+  // off greys its row and locks Auto; Auto on greys the boxes on the toolkit's own values. A phone stacks each check as
+  // label / control rows. Every value is checked as it's typed: the first problem shows under the grids, Apply waits
+  thrGrid(c, host) {
+    const T = c.thr, body = host.body, num = (x) => (/^\d+$/.test(String(x)) ? parseInt(x, 10) : NaN);
+    const sw = (label, fn) => { const l = el("label", "switch"), i = el("input"); i.type = "checkbox"; i.setAttribute("role", "switch"); i.setAttribute("aria-label", label);
+      i.addEventListener("change", () => fn(i.checked)); l.append(i, el("span", "slider")); return l; };
+    const lock = (s, on) => { const i = s.querySelector("input"); i.disabled = on; s.classList.toggle("locked", on); s.classList.toggle("dis", on); };
+    const rows = list(T.rows).map((r0) => {
+      const own = r0.cw !== "" || r0.cc !== "" || r0.cf !== "", fc = r0.dir === "low";
+      const s = { o: r0.mon ? 1 : 0, a: !own, w: r0.cw !== "" ? String(r0.cw) : String(r0.aw), c: r0.cc !== "" ? String(r0.cc) : String(r0.ac),
+                  f: fc ? (r0.cf !== "" ? String(r0.cf) : String(r0.af || 2)) : "" };
+      return { r0, id: r0.id, name: r0.name, dir: r0.dir, fc, s, v: Object.assign({}, s) };
+    });
+    const autoOf = (r) => { r.v.w = String(r.r0.aw); r.v.c = String(r.r0.ac); if (r.fc) r.v.f = String(r.r0.af || 2); };
+    const planOf = (r) => {
+      const s = r.s, v = r.v;
+      if (s.o && !v.o) return ["> Stop Monitoring", "t-off"];
+      if (!s.o && v.o) return ["> Start Monitoring", "t-on"];
+      if (!v.o) return ["No Change", "t-none"];
+      if (s.a && !v.a) return ["> Set Own Limits", "t-on"];
+      if (!s.a && v.a) return ["> Use Auto Limits", "t-on"];
+      if (!v.a && (num(v.w) !== num(s.w) || num(v.c) !== num(s.c) || (r.fc && num(v.f) !== num(s.f)))) return ["> Change Limits", "t-on"];
+      return ["No Change", "t-none"];
+    };
+    const check = (r) => {   // the menu's rules: whole numbers; Critical at the worse side; a forecast of 1 to 24 hours
+      const v = r.v; if (!v.o || v.a) return "";
+      const a = num(v.w), b = num(v.c);
+      if (!(a >= 1) || !(b >= 1)) return r.name + ": enter whole numbers";
+      if (r.dir === "high" ? b <= a : b >= a) return r.name + (r.dir === "high" ? ": Critical at must be over High at" : ": Critical at must be under Low at");
+      if (r.fc && !(num(v.f) >= 1 && num(v.f) <= 24)) return r.name + ": Forecast must be 1 to 24 hours";
+      return "";
+    };
+    const tables = [];
+    gen.thrGroups.forEach(([dir, title, lowName, hasFc]) => {
+      const grp = rows.filter((r) => r.dir === dir); if (!grp.length) return;
+      body.append(el("h3", "tgrp", title));
+      const unit = grp[0].r0.unit;
+      const wrap = el("div", "tbl-wrap edit thrwrap"), t = el("table", "tbl editor thr thrgrid"), cg = el("colgroup"), hd = el("thead"), hr = el("tr"), tb = el("tbody");
+      t.dataset.grp = dir;
+      ["150px", "76px", "64px", "84px", "84px", "84px", "auto"].forEach((w) => { const x = el("col"); x.style.width = w; cg.append(x); });
+      const allTh = (name, phName, fn) => { const th = el("th", "all"); th.append(el("span", "dk", name), el("span", "ph", phName)); const s = sw(title + ": " + name.toLowerCase() + " all", fn); th.append(s); th.sw = s; return th; };
+      const unitTh = (name, u) => { const th = el("th"); th.append(name); if (u) th.append(el("span", "unit-h", u)); return th; };
+      const hm = allTh("Monitor", "Monitor all", (on) => { grp.forEach((r) => { r.v.o = on ? 1 : 0; }); upd(); });
+      const ha = allTh("Auto", "Auto all", (on) => { grp.forEach((r) => { if (!r.v.o) return; r.v.a = on; if (on) autoOf(r); }); upd(); });
+      hr.append(el("th", "", "Check"), hm, ha, unitTh(lowName, unit), unitTh("Critical at", unit), unitTh(hasFc ? "Forecast" : "", hasFc ? "hours" : ""), el("th", "", "Planned Action"));
+      hd.append(hr); t.append(cg, hd, tb);
+      grp.forEach((r) => {
+        const tr = el("tr"); r.tr = tr;
+        const nm = el("td"); nm.append(r.name, el("span", "hint", "Now " + r.r0.now));
+        r.ms = sw(r.name + " monitor", (on) => { r.v.o = on ? 1 : 0; upd(); });
+        r.as = sw(r.name + " auto", (on) => { r.v.a = on; if (on) autoOf(r); upd(); });
+        const box = (k, label, u) => { const i = el("input", "num"); i.type = "text"; i.inputMode = "numeric"; i.setAttribute("aria-label", r.name + " " + label + ", in " + u);
+          i.addEventListener("input", () => { r.v[k] = i.value.trim(); upd(); }); return i; };
+        const fld = (i, u) => { const f = el("span", "fld"); f.append(i, el("span", "unit", u)); return f; };   // a phone shows the unit after the box, as GL does
+        const cell = (x, label) => { const d = el("td"); if (label) d.dataset.label = label; d.append(x); return d; };
+        r.bw = box("w", lowName, unit); r.bc = box("c", "Critical at", unit); r.bf = r.fc ? box("f", "Forecast", "hours") : null;
+        r.plan = el("td"); r.plan.dataset.label = "Planned Action";
+        tr.append(nm, cell(r.ms, "Monitor"), cell(r.as, "Auto"), cell(fld(r.bw, unit), lowName), cell(fld(r.bc, unit), "Critical at"),
+          r.fc ? cell(fld(r.bf, "hours"), "Forecast") : el("td", "blank"), r.plan);
+        tb.append(tr);
+      });
+      wrap.append(t); body.append(wrap); tables.push({ grp, hm, ha });
+    });
+    const err = el("p", "thr-err"); err.hidden = true; body.append(err);
+    const setv = (i, v) => { if (i && i.ownerDocument.activeElement !== i && i.value !== String(v)) i.value = v; };
+    function upd() {
+      let n = 0, first = "";
+      rows.forEach((r) => {
+        const v = r.v;
+        r.ms.querySelector("input").checked = !!v.o;
+        r.as.querySelector("input").checked = !!v.a; lock(r.as, !v.o);
+        [r.bw, r.bc, r.bf].forEach((b) => { if (b) b.disabled = !v.o || v.a; });
+        setv(r.bw, v.w); setv(r.bc, v.c); if (r.bf) setv(r.bf, v.f);
+        r.tr.classList.toggle("off", !v.o);
+        const e = check(r); if (e && !first) first = e;
+        const [p, tone] = e ? ["Fix the values", "t-warn"] : planOf(r);
+        if (!e && p !== "No Change") n++;
+        r.tr.classList.toggle("staged", !e && p !== "No Change");
+        r.plan.replaceChildren(el("span", "plan " + tone, p));
+      });
+      tables.forEach(({ grp, hm, ha }) => {
+        hm.sw.querySelector("input").checked = grp.every((r) => r.v.o);
+        const any = grp.some((r) => r.v.o); ha.sw.querySelector("input").checked = any && grp.every((r) => !r.v.o || r.v.a); lock(ha.sw, !any);
+      });
+      err.hidden = !first; err.textContent = first;
+      host.ap.disabled = !!first || n === 0;
+    }
+    host.args = () => { const a = {}; rows.forEach((r) => { const v = r.v;
+      a["th_" + r.id] = [v.o ? 1 : 0, v.a ? 1 : 0, v.a ? "" : v.w, v.a ? "" : v.c, v.a || !r.fc ? "" : v.f].join(":"); }); return a; };
+    upd();
+  },
+  // a read-only card with a slide-out (2026-12-18): its rows / notes as any card, a Thresholds card's tables, and the
+  // header gear (the act of mode "slide") that opens the editor in GL's slide-out
+  slideCard(c) {
+    const plain = Object.assign({}, c); delete plain.slide; delete plain.editor; delete plain.sched; delete plain.thr;
+    const k = gen.card(plain);
+    gen.slides = gen.slides || {}; list(c.actions).filter((a) => a.mode === "slide").forEach((a) => { gen.slides[a.id] = c; });
+    if (c.slide === "thr" && c.thr) {
+      let body = k.querySelector(":scope > .body"); if (!body) { body = el("div", "body"); k.append(body); k.body = body; }
+      body.insertBefore(gen.thrRO(c.thr), body.querySelector(":scope > p.note"));
+    }
+    return k;
+  },
+  slideOpen(a) {
+    const c = (gen.slides || {})[a.id]; if (!c) return;
+    const body = el("div", "slidebody");
+    const host = { body, ap: null, args: null };
+    const ov = overlay({ title: a.label, panel: true, content: [body],
+      buttons: [{ label: "Cancel" }, { label: "Apply", cls: "primary", onClick: (o) => {
+        if (!host.args || (host.ap && host.ap.disabled)) return;
+        const args = host.args(); o.close(); gen.run(a, true, args); } }] });
+    host.ap = ov.root.querySelector(".glu-ov-foot button:last-child"); host.ap.disabled = true;
+    ov.root.classList.add("slide-" + c.slide);
+    if (c.slide === "thr") gen.thrGrid(c, host); else if (c.slide === "sched") gen.schedCard(c, host); else gen.editorCard(c, host);
+    list(c.snotes).forEach((n) => body.append(el("p", "note", n)));
+  },
   // Apply: the menu's Confirm screen (what's added, what's removed) in the dialog, then its own apply as a job
   edApply(ed, act) {
     if (!act) return;
     const { rows, kind } = ed, K = gen.edKinds[kind], groups = {};
     rows.forEach((r) => { const p = gen.plan(r, kind); if (p !== "No Change") (groups[p] = groups[p] || []).push(r.name); });
     const form = el("div", "form");
-    Object.keys(groups).sort((x, y) => /Remove|Disable/.test(x) - /Remove|Disable/.test(y)).forEach((key) => {
+    Object.keys(groups).sort((x, y) => /Remove|Disable|Stop/.test(x) - /Remove|Disable|Stop/.test(y)).forEach((key) => {
       const sec = el("div", "summary");
-      sec.append(el("strong", /Remove|Disable/.test(key) ? "t-off" : "t-on", (K.titles && K.titles[key]) || key.replace(/^> /, "")));
+      sec.append(el("strong", /Remove|Disable|Stop/.test(key) ? "t-off" : "t-on", (K.titles && K.titles[key]) || key.replace(/^> /, "")));
       const ul = el("ul"); groups[key].forEach((n) => ul.append(el("li", "", n))); sec.append(ul);
       form.append(sec);
     });
     overlay({ title: act.ask || "Apply these changes?", content: [act.warning ? el("p", "warn", act.warning) : null, form],
       buttons: [{ label: "Cancel" }, { label: act.label, cls: "primary", onClick: (ov) => {
         ov.close();
-        const args = {};
-        rows.forEach((r) => { if (gen.plan(r, kind) !== "No Change") args[r.id] = kind === "feat" ? String(r.te) : r.ti + ":" + (r.ti === 1 ? r.te : 0); });
-        gen.run(act, true, args);
+        gen.run(act, true, gen.edArgs(ed));
       } }] });
   },
   // something to read (release notes, the change log): the overlay, the help's treatment
@@ -15731,6 +15991,7 @@ const gen = {
   },
   // an action that asks in the menus asks here too; one with fields gathers them first
   start(a, rowv) {
+    if (a.mode === "slide") return gen.slideOpen(a);
     const all = list(a.fields), fields = all.filter((f) => f.type !== "inline");
     // an inline field's value is the row ticked in the table (its radio), not a question in the dialog
     const inline = {}, picked = [];
@@ -23350,6 +23611,11 @@ _uci_view_vpn() {
         # only ask a running tailscaled: with the service down, `tailscale ip` waits out a ~2 s timeout
         ts_ip=""; _proc_running tailscaled && command -v tailscale >/dev/null 2>&1 && ts_ip=$(tailscale ip -4 2>/dev/null </dev/null | head -1)
         [ -n "$ts_ip" ] && printf "    Node IP: %b%s%b\n" "$BLUE" "$ts_ip" "$RESET"
+        if [ -n "$ts_ip" ]; then
+            case "$(_ts_runssh)" in
+                true) printf "    Tailscale SSH: %b\n" "$(_lc_value ENABLED)" ;; false) printf "    Tailscale SSH: %b\n" "$(_lc_value DISABLED)" ;;
+            esac
+        fi
         printf "\n"; found=1
     fi
     if [ -f /etc/config/zerotier ]; then
@@ -23366,8 +23632,12 @@ _uci_view_vpn() {
     if [ "$found" -eq 0 ]; then print_warning "No active VPN configurations found"; printf "\n"; fi
 }
 
+# Tailscale SSH lives in tailscaled's own prefs (GL doesn't store it): only a running tailscaled can say - forum #154.
+# -> true / false / nothing. The menu's VPN view and the page's Tailscale card both read it here
+_ts_runssh() { tailscale debug prefs 2>/dev/null </dev/null | awk -F: '/"RunSSH"/ { gsub(/[ ,]/, "", $2); print $2; exit }'; }
+
 _uci_view_system() {
-    local hostname timezone zonename ssh_port ssh_interface ssh_pass ssh_root ntp led_disable log_size log_ip fw_channel ddns_en
+    local hostname timezone zonename ssh_port ssh_interface ssh_pass ssh_root ntp led_disable log_size log_ip fw_channel ddns_en c_b c_g c_y
     printf "%b\n" "${CYAN}System Information:${RESET}"
     hostname=$(uci get system.@system[0].hostname 2>/dev/null)
     timezone=$(uci get system.@system[0].timezone 2>/dev/null)
@@ -23389,12 +23659,20 @@ _uci_view_system() {
     ssh_pass=$(uci get dropbear.@dropbear[0].PasswordAuth 2>/dev/null)
     ssh_root=$(uci get dropbear.@dropbear[0].RootPasswordAuth 2>/dev/null)
     printf "\n%b\n" "${CYAN}SSH Configuration:${RESET}"
-    [ -n "$ssh_port" ] && printf "  Port: %b%s%b\n" "$BLUE" "$ssh_port" "$RESET" || printf "  Port: %b22%b (default)\n" "$BLUE" "$RESET"
-    [ -n "$ssh_interface" ] && printf "  Interface: %b%s%b\n" "$BLUE" "$ssh_interface" "$RESET"
-    if [ "$ssh_pass" = "0" ]; then printf "  Password Auth: %b%s%b\n" "${YELLOW}" "DISABLED" "${RESET}"
-    else printf "  Password Auth: %b%s%b\n" "${GREEN}" "ENABLED" "${RESET}"; fi
-    if [ "$ssh_root" = "0" ]; then printf "  Root Login: %b%s%b\n" "${YELLOW}" "DISABLED" "${RESET}"
-    else printf "  Root Login: %b%s%b\n" "${GREEN}" "ENABLED" "${RESET}"; fi
+    # GL's Admin Access: SSH on/off (dropbear enable) and From WAN (its firewall rule ssh_wan, there only while on) - forum
+    # #154. While SSH is off the rest are kept settings: grey (the kept-setting rule)
+    if [ "$(uci -q get dropbear.@dropbear[0].enable 2>/dev/null)" = 0 ]; then
+        printf "  SSH: %b%s%b\n" "$GREY" "DISABLED" "$RESET"; c_b=$GREY; c_g=$GREY; c_y=$GREY
+    else printf "  SSH: %b%s%b\n" "$GREEN" "ENABLED" "$RESET"; c_b=$BLUE; c_g=$GREEN; c_y=$YELLOW; fi
+    if uci -q get firewall.ssh_wan >/dev/null 2>&1 && [ "$(uci -q get firewall.ssh_wan.enabled 2>/dev/null)" != 0 ]; then
+        printf "  From WAN: %b%s%b\n" "$c_y" "ON" "$RESET"           # yellow: open to the internet
+    else printf "  From WAN: %b%s%b\n" "$GREY" "OFF" "$RESET"; fi
+    [ -n "$ssh_port" ] && printf "  Port: %b%s%b\n" "$c_b" "$ssh_port" "$RESET" || printf "  Port: %b22%b (default)\n" "$c_b" "$RESET"
+    [ -n "$ssh_interface" ] && printf "  Interface: %b%s%b\n" "$c_b" "$ssh_interface" "$RESET"
+    if [ "$ssh_pass" = "0" ]; then printf "  Password Auth: %b%s%b\n" "$c_y" "DISABLED" "${RESET}"
+    else printf "  Password Auth: %b%s%b\n" "$c_g" "ENABLED" "${RESET}"; fi
+    if [ "$ssh_root" = "0" ]; then printf "  Root Login: %b%s%b\n" "$c_y" "DISABLED" "${RESET}"
+    else printf "  Root Login: %b%s%b\n" "$c_g" "ENABLED" "${RESET}"; fi
 
     log_size=$(uci get system.@system[0].log_size 2>/dev/null)
     log_ip=$(uci get system.@system[0].log_ip 2>/dev/null)
@@ -24166,6 +24444,7 @@ ws_row()   { ws row "$1" "$2" "${3:-fact}" "${4:-}" "${5:-}" "${6:-0}" "${7:-}" 
 ws_frow()  { ws row "" "$1" field; }   # <field id> - where a form's (switch) row sits among the status rows
 ws_notice() { [ -n "$2" ] && ws notice "$1" "$(printf '%s' "$2" | sed 's/\\n/ /g')"; }   # <warning|error|info> <text> - top of the card it's in, else of the tab
 ws_note()  { ws note "$1"; }
+ws_snote() { ws snote "$1"; }   # a note in the card's slide-out (ws slide), not on the card
 ws_pre()   { printf '%s\n' "$1" | while IFS= read -r _wl; do ws pre "$_wl"; done; }
 ws_th()    { ws th "$@"; }
 ws_tr()    { ws tr "$@"; }
@@ -24208,8 +24487,9 @@ _ws_json() {   # <screen> <tab>
         c = "{\"title\":" e(ct) ",\"half\":" (chalf ? "true" : "false") ",\"aside\":" e(caside) ",\"rows\":[" crows "],\"notes\":[" cnotes "],\"pre\":" e(cpre) ",\"headers\":[" cth "],\"table\":[" ctr "],\"actions\":[" cacts "]" \
             (ced != "" ? ",\"editor\":" e(ced) ",\"kind\":" e(ckind) ",\"meter\":" (cmeter == "" ? "null" : cmeter) ",\"erows\":[" cerows "]" : "") \
             (ctiles != "" ? ",\"tiles\":[" ctiles "]" : "") (cnot != "" ? ",\"notices\":[" cnot "]" : "") \
-            (csched != "" ? ",\"sched\":{" csched ",\"days\":[" csdays "]}" : "") "}"
-        cards = add(cards, c); incard = 0; crows = cnotes = cth = ctr = cacts = cpre = ced = cmeter = cerows = ctiles = cnot = csched = csdays = ""; cpn = 0 }
+            (csched != "" ? ",\"sched\":{" csched ",\"days\":[" csdays "]}" : "") (cthr != "" ? ",\"thr\":{" cthr ",\"rows\":[" ctrows "]}" : "") \
+            (cslide != "" ? ",\"slide\":" e(cslide) ",\"snotes\":[" csnotes "]" : "") "}"
+        cards = add(cards, c); incard = 0; crows = cnotes = cth = ctr = cacts = cpre = ced = cmeter = cerows = ctiles = cnot = csched = csdays = cthr = ctrows = cslide = csnotes = ""; cpn = 0 }
     $1 == "title"  { title = $2 }
     $1 == "tab"    { tabs = add(tabs, "{\"id\":" e($2) ",\"title\":" e($3) ",\"wait\":" e($4) "}") }
     $1 == "tabsel" { tsel = $2 }
@@ -24221,6 +24501,8 @@ _ws_json() {   # <screen> <tab>
     # a notice sits at the top of what it is about: inside a card -> that card; before the first card -> the tab
     $1 == "notice" { nt = "{\"tone\":" e($2) ",\"text\":" e($3) "}"; if (incard) cnot = add(cnot, nt); else snot = add(snot, nt) }
     $1 == "note"   { cnotes = add(cnotes, e($2)) }
+    $1 == "snote"  { csnotes = add(csnotes, e($2)) }
+    $1 == "slide"  { cslide = $2 }
     $1 == "pre"    { cpn++; cpre = (cpn == 1 ? $2 : cpre "\001" $2) }
     $1 == "th"     { r = ""; for (i = 2; i <= NF; i++) r = add(r, e($i)); cth = r }
     $1 == "tr"     { r = ""; for (i = 2; i <= NF; i++) r = add(r, cell($i)); ctr = add(ctr, "[" r "]") }
@@ -24234,6 +24516,8 @@ _ws_json() {   # <screen> <tab>
     $1 == "tile"   { ctiles = add(ctiles, "{\"label\":" e($2) ",\"value\":" e($3) ",\"unit\":" e($4) ",\"note\":" e($5) "}") }
     $1 == "emeter" { cmeter = "{\"mt\":" ($2 + 0) ",\"st\":" ($3 + 0) ",\"cap\":" ($4 + 0) "}" }
     $1 == "sched"  { csched = "\"dl\":" e($2) ",\"at\":" e($3) }
+    $1 == "thr"    { cthr = "\"on\":1" }
+    $1 == "trow"   { ctrows = add(ctrows, "{\"id\":" e($2) ",\"name\":" e($3) ",\"unit\":" e($4) ",\"dir\":" e($5) ",\"mon\":" ($6 == "0" ? 0 : 1) ",\"aw\":" ($7 + 0) ",\"ac\":" ($8 + 0) ",\"cw\":" e($9) ",\"cc\":" e($10) ",\"now\":" e($11) ",\"af\":" e($12) ",\"cf\":" e($13) "}") }
     $1 == "sday"   { csdays = add(csdays, "{\"id\":" e($2) ",\"name\":" e($3) ",\"v\":" e($4) "}") }
     $1 == "erow"   { cerows = add(cerows, "{\"id\":" e($2) ",\"name\":" e($3) ",\"type\":" e($4) ",\"sec\":" e($5) ",\"oi\":" ($6 + 0) ",\"oe\":" ($7 + 0) ",\"ti\":" ($8 + 0) ",\"te\":" ($9 + 0) ",\"rules\":" ($10 + 0) ",\"est\":" ($11 + 0) "}") }
     $1 == "msgjob" { mj = $2 }
@@ -24755,8 +25039,11 @@ _ws_uci_vpn() {
         ts=$(uci -q get tailscale.settings.enabled || uci -q get tailscale.@tailscale[0].enabled)
         if [ "$ts" = 1 ]; then ws_row Status ENABLED green; else ws_row Status DISABLED grey; fi
         # only ask a running tailscaled: with the service down, `tailscale ip` waits out a ~2 s timeout
-        _proc_running tailscaled && command -v tailscale >/dev/null 2>&1 \
-            && ts=$(tailscale ip -4 2>/dev/null </dev/null | head -1) && [ -n "$ts" ] && ws_row "Node IP" "$ts"
+        if _proc_running tailscaled && command -v tailscale >/dev/null 2>&1 \
+            && ts=$(tailscale ip -4 2>/dev/null </dev/null | head -1) && [ -n "$ts" ]; then
+            ws_row "Node IP" "$ts"
+            case "$(_ts_runssh)" in true) ws_row "Tailscale SSH" ENABLED green ;; false) ws_row "Tailscale SSH" DISABLED grey ;; esac   # as the menu
+        fi
     fi
     if [ -f /etc/config/zerotier ]; then any=1
         ws_card ZeroTier
@@ -25026,10 +25313,9 @@ _rh_res_tone() { case "$1" in SENT) echo green ;; HELD) echo yellow ;; *) echo g
 _rh_ev_word() { case "$1" in off) echo OFF ;; on) echo NOTIFY ;; *) echo "NOTIFY + BYPASS" ;; esac; }
 _rh_ev_tone() { case "$1" in off) echo grey ;; *) echo green ;; esac; }
 _rh_word_tone() { case "$1" in ENABLED) echo green ;; DISABLED|"NOT SET UP") echo grey ;; *) echo fact ;; esac; }
-_wt_health() {   # the menu's items as tabs, Notifications' own items (Choose Notification Events, Set Notification Schedule) included
+_wt_health() {   # the menu's items as tabs (2026-12-18: Notification Events and the schedule are cards on Notifications)
     printf '%s\t%s\t%s\n' overview "Overview" show_router_health_help checks "Health Checks" show_health_checks_help \
-        notifications "Notifications" show_notifications_help events "Notification Events" show_choose_events_help \
-        schedule "Notification Schedule" show_notif_schedule_help remote "Remote Monitoring" show_remote_monitoring_help \
+        notifications "Notifications" show_notifications_help remote "Remote Monitoring" show_remote_monitoring_help \
         history "Event History" show_event_history_help
 }
 _wl_health_overview() { [ -s "$(_rh_file state)" ] || echo "Checking router health - a few seconds"; }
@@ -25050,19 +25336,25 @@ _ws_health_overview() {   # read-only, like the menu's screen above its items: w
     fi
     rows=$(rh_rows)
     for g in "sys|System" "net|Internet" "upd|Updates" "mon|Monitoring"; do
+        # a group with nothing monitored has no card (Monitoring always shows)
+        [ "${g%%|*}" = mon ] || printf '%s\n' "$rows" | grep -q "^${g%%|*}|" || continue
         ws_card "${g#*|}" half
         printf '%s\n' "$rows" | awk -F'|' -v g="${g%%|*}" '$1 == g' | while IFS='|' read -r _ sub l v t n; do ws_row "$l" "$v" "$t" "" "$n" "$sub"; done
         ws_end
     done
 }
 # Health Checks (the menu's item 1), GL's Admin Access way: a switch per setting (the interval shows while checks are
-# on), ONE Apply Changes at the bottom; then the limits as a table, edited in the Set Thresholds panel (the gear)
+# on), ONE Apply at the bottom. Then (2026-12-18 mock) Thresholds and Checks: each a read-only card whose header gear
+# opens the slide-out that edits it - Set Thresholds (the grid), Choose Monitored Checks (the grouped table). One row list
+# feeds the card and its slide-out. Both hide while health checks are off (GL hides what only applies while it's on)
 _ws_health_checks() {
-    local rows t l k id m w c n on
+    local rows t l k id m wv cv n o aw ac cw cc af cf on g v tn why grp sub nm w lk p
+    rh_thresh_migrate
     _rh_check_due && rh_check >/dev/null 2>&1
-    rh_notices web | while IFS='|' read -r t l; do ws_notice "$t" "$l"; done
+    rh_notices web | grep -v '|Nothing is monitored' | while IFS='|' read -r t l; do ws_notice "$t" "$l"; done   # this tab's card says it
     rows=$(rh_rows); on=0; rh_checks_on && on=1
     ws_card "Health Checks"
+    [ "$on" = 1 ] && rh_nothing_monitored && ws_notice warning "Nothing is monitored: turn on a check below, or disable health checks"
     ws_act save "Apply Changes" primary "" "" form
     ws_field checks "Health checks" switch "$on" "$([ "$(rh_config_get notify)" = 1 ] && echo "off:Notifications will stop too")"
     ws_field every "Check interval" text "$(_rh_short "$(rh_config_get every)")" "15m" "1m to 7d, such as 15m, 1h or 1d" checks
@@ -25070,32 +25362,38 @@ _ws_health_checks() {
     printf '%s\n' "$rows" | awk -F'|' '$1 == "mon" && $3 == "Last check"' | while IFS='|' read -r _ sub l v t n; do ws_row "$l" "$v" "$t" "" "$n"; done
     ws_act check "Check Router Health Now" "" "" "" refresh
     ws_end
+    [ "$on" = 1 ] || return 0
     ws_card Thresholds
-    _rh_web_thresh_panel
-    ws_th Metric Mode Warn Critical Now
-    rh_thresh_rows | while IFS='|' read -r l k id m w c n; do ws_tr "$l" "~fact~$m" "$w" "$c" "$n"; done
-    ws_note "Warning time before critical: $(_rh_every "$(rh_warn_min)" | sed 's/^every //'). Memory and Storage warn this long before they're predicted to reach Critical."
-    ws_end
-}
-# Set Thresholds (the menu's Health Checks item 3), the slide-out panel: the warning time, then the table again with an
-# Auto switch per metric - Auto on = the toolkit's own values (shown, greyed); off = Warn / Critical to type
-_rh_web_thresh_panel() {
-    local l k id m w c n u
-    ws_act thresholds "Set Thresholds" "" "" "" panel; ws_change
-    ws_field warn "Warning time before critical" text "$(_rh_short "$(rh_config_get warn_min)")" "Auto (2h)" \
-        "15m to 7d. Memory and Storage warn this long before they're predicted to reach Critical. Empty = Auto"
-    rh_thresh_rows | while IFS='|' read -r l k id m w c n; do
-        if [ "$k" = temp ]; then u="°C, warns over"; else u="MB, warns under"; fi
-        ws_field "th_$id" "$l" pair "$(rh_config_get "th_${id}_w"):$(rh_config_get "th_${id}_c")" \
-            "$(printf '%s' "$w" | tr -dc '0-9'):$(printf '%s' "$c" | tr -dc '0-9')" "Now $n ($u)"
+    ws slide thr; ws thr
+    rh_thresh_rows | while IFS='|' read -r l k id m wv cv n o aw ac cw cc af cf; do
+        if [ "$k" = temp ]; then ws trow "$id" "$l" "°C" high "$o" "$aw" "$ac" "$cw" "$cc" "$n" "" ""
+        else ws trow "$id" "$l" MB low "$o" "$aw" "$ac" "$cw" "$cc" "$n" "$af" "$cf"; fi
     done
+    ws_note "AUTO uses the toolkit's own limits, sized to this router. OFF isn't monitored."
+    ws_snote "Auto uses the toolkit's own limits, sized to this router: turn it off to set your own.
+Below Low at a check reads LOW, above High at it reads HIGH, past Critical at it reads CRITICAL.
+Forecast: LOW shows early when free space is falling fast enough to reach Critical at within this time."
+    ws_act thr_save "Set Thresholds" "" "" "" slide
+    ws_end
+    ws_card Checks
+    rh_mon_groups | grep -v '^Resources|' | while IFS='|' read -r g v tn why; do ws_row "$g" "$v" "$tn" "" "$why"; done
+    ws_note "Memory, Storage and Temperature are set under Thresholds."
+    ws slide editor; ws editor mon_save mon
+    rh_mon_rows | while IFS='|' read -r grp sub id nm w tn why lk; do
+        p=$(_rh_mon_pref "$id"); [ "$lk" = 1 ] && p=0
+        ws erow "mon_$id" "$nm" "$w|$tn|$why" "$grp${sub:+|$sub}" 1 "$p" 1 "$p" 0 "$lk"
+    done
+    ws_snote "A service turned off in GL, or a toolkit feature that's disabled, can't be monitored: it's monitored again once it's turned back on."
+    ws_act mon_save "Choose Monitored Checks" "" "" "" slide
+    ws_end
 }
 _rh_short() { [ -n "$1" ] || return 0; if [ $(( $1 % 1440 )) = 0 ]; then echo "$(( $1 / 1440 ))d"; elif [ $(( $1 % 60 )) = 0 ]; then echo "$(( $1 / 60 ))h"; else echo "${1}m"; fi; }
 _wa_health_checks() {
     case "$1" in
         save) _ws_run_msg _rh_web_checks_save ;;
         check) _ws_run_msg _rh_web_check ;;
-        thresholds) _ws_run_msg _rh_web_thresholds ;;
+        thr_save) _ws_run_msg _rh_web_thresholds ;;
+        mon_save) _ws_run_msg _rh_web_mon ;;
     esac
 }
 # the Health Checks card's Apply Changes: every value checked first (nothing changes on an error), then saved; one
@@ -25186,47 +25484,110 @@ _rh_web_beat() {
         *)    rh_beat_setup other "$m" "$(ws_args beat_url_other)" ;;
     esac
 }
-_rh_web_thresholds() {   # the panel: check every row first (nothing changes on any error), then save; blank = Auto
-    local rows l k id m w c n a b o
-    rows=$(rh_thresh_rows); w=$(ws_args warn)
-    if [ -n "$w" ]; then n=$(rh_parse_interval "$w" 15 10080) || { print_error "Invalid entry: valid values are 15m to 7d"; return 1; }; fi
-    for l in $(printf '%s\n' "$rows" | cut -d'|' -f2,3 | tr '\n' ' '); do
-        k=${l%|*}; id=${l#*|}; a=$(ws_args "th_${id}_w"); b=$(ws_args "th_${id}_c")
-        case "$a$b" in *[!0-9]*) print_error "Invalid entry: whole numbers only"; return 1 ;; esac
-        while [ "${a#0}" != "$a" ] && [ -n "${a#0}" ]; do a=${a#0}; done; while [ "${b#0}" != "$b" ] && [ -n "${b#0}" ]; do b=${b#0}; done
-        if [ -n "$a" ] && [ -n "$b" ]; then
-            [ "$k" = temp ] && [ "$b" -le "$a" ] && { print_error "$(printf '%s\n' "$rows" | awk -F'|' -v i="$id" '$3 == i { print $1 }'): Critical must be over Warn: no change"; return 1; }
-            [ "$k" != temp ] && [ "$b" -ge "$a" ] && { print_error "$(printf '%s\n' "$rows" | awk -F'|' -v i="$id" '$3 == i { print $1 }'): Critical must be under Warn: no change"; return 1; }
+_rh_web_nz() { local v="$1"; while [ "${v#0}" != "$v" ] && [ -n "${v#0}" ]; do v=${v#0}; done; printf '%s' "$v"; }   # 090 -> 90 (never octal)
+# Set Thresholds' Apply (the slide-out): th_<id>=<monitor>:<auto>:<low>:<critical>:<forecast> per row. Every row is checked
+# first - one bad value changes nothing - then only what differs is saved; a row that changes counts once
+_rh_web_thresholds() {
+    local rows id k l x o au a b f mx c=0 ch r
+    rows=$(rh_thresh_rows)
+    _rhw_split() { x="$1:"; o=${x%%:*}; x=${x#*:}; au=${x%%:*}; x=${x#*:}; a=${x%%:*}; x=${x#*:}; b=${x%%:*}; x=${x#*:}; f=${x%%:*}
+        a=$(_rh_web_nz "$a"); b=$(_rh_web_nz "$b"); f=$(_rh_web_nz "$f"); }
+    for r in $(printf '%s\n' "$rows" | cut -d'|' -f2,3 | tr '\n' ' '); do k=${r%%|*}; id=${r#*|}
+        x=$(ws_args "th_$id"); [ -n "$x" ] || continue; _rhw_split "$x"
+        l=$(printf '%s\n' "$rows" | awk -F'|' -v i="$id" '$3 == i { print $1 }')
+        case "$o:$au" in [01]:[01]) ;; *) print_error "Invalid entry: $l"; return 1 ;; esac
+        [ "$o" = 1 ] && [ "$au" = 0 ] || continue
+        case "$a$b" in *[!0-9]*) print_error "Invalid entry: $l: whole numbers only"; return 1 ;; esac
+        { [ -n "$a" ] && [ -n "$b" ]; } || { print_error "Invalid entry: $l needs both limits"; return 1; }
+        mx=$(_rh_thresh_max "$k" "$id"); [ "${mx:-0}" -gt 2 ] 2>/dev/null || mx=1000000
+        { [ "$a" -ge 1 ] && [ "$a" -le "$mx" ] && [ "$b" -ge 1 ] && [ "$b" -le "$mx" ]; } || { print_error "Invalid entry: $l must be 1 to $mx"; return 1; }
+        if [ "$k" = temp ]; then [ "$b" -le "$a" ] && { print_error "Invalid entry: $l: Critical at must be over High at"; return 1; }
+        else [ "$b" -ge "$a" ] && { print_error "Invalid entry: $l: Critical at must be under Low at"; return 1; }
+             case "$f" in ''|*[!0-9]*) print_error "Invalid entry: $l: Forecast must be 1 to 24 hours"; return 1 ;; esac
+             { [ "$f" -ge 1 ] && [ "$f" -le 24 ]; } || { print_error "Invalid entry: $l: Forecast must be 1 to 24 hours"; return 1; }; fi
+    done
+    for r in $(printf '%s\n' "$rows" | cut -d'|' -f2,3 | tr '\n' ' '); do k=${r%%|*}; id=${r#*|}
+        x=$(ws_args "th_$id"); [ -n "$x" ] || continue; _rhw_split "$x"; ch=0
+        if [ "$o" = 0 ]; then [ "$(rh_config_get "mon_$id")" = 0 ] || { rh_config_set "mon_$id" 0; ch=1; }
+        else [ "$(rh_config_get "mon_$id")" = 0 ] && { rh_config_del "mon_$id"; ch=1; }
+            if [ "$au" = 1 ]; then
+                if [ -n "$(rh_config_get "th_${id}_w")$(rh_config_get "th_${id}_c")$(rh_config_get "th_${id}_f")" ]; then
+                    rh_config_del "th_${id}_w"; rh_config_del "th_${id}_c"; rh_config_del "th_${id}_f"; ch=1; fi
+            else
+                [ "$k" = temp ] && f=""
+                if [ "$a" != "$(rh_config_get "th_${id}_w")" ] || [ "$b" != "$(rh_config_get "th_${id}_c")" ] || [ "$f" != "$(rh_config_get "th_${id}_f")" ]; then
+                    rh_config_set "th_${id}_w" "$a"; rh_config_set "th_${id}_c" "$b"; if [ -n "$f" ]; then rh_config_set "th_${id}_f" "$f"; else rh_config_del "th_${id}_f"; fi; ch=1; fi
+            fi
         fi
+        c=$((c + ch))
     done
-    if [ -n "$n" ]; then rh_config_set warn_min "$n"; else rh_config_del warn_min; fi
-    for l in $(printf '%s\n' "$rows" | cut -d'|' -f3 | tr '\n' ' '); do
-        a=$(ws_args "th_${l}_w"); b=$(ws_args "th_${l}_c")
-        while [ "${a#0}" != "$a" ] && [ -n "${a#0}" ]; do a=${a#0}; done; while [ "${b#0}" != "$b" ] && [ -n "${b#0}" ]; do b=${b#0}; done
-        if [ -n "$a" ]; then rh_config_set "th_${l}_w" "$a"; else rh_config_del "th_${l}_w"; fi
-        if [ -n "$b" ]; then rh_config_set "th_${l}_c" "$b"; else rh_config_del "th_${l}_c"; fi
-    done
-    print_success "Thresholds saved"
+    if [ "$c" = 0 ]; then print_info "No changes to apply"; else print_success "Thresholds saved ($c change$([ "$c" = 1 ] || echo s))"; fi
 }
-# Notifications (the menu's item 2): the switch (once a push service is set up), STATUS, Send Test Notification; the
-# push service in its slide-out panel (the gear; before one is set up, the card's button too)
+# Choose Monitored Checks' Apply (the slide-out): mon_<id>=1|0 per changed row; a check that can't be monitored, an
+# unknown id or a value that isn't 0 / 1 is never written
+_rh_web_mon() {
+    local id lk v c=0
+    for id in $(rh_mon_rows | awk -F'|' '$8 != 1 { print $3 }'); do
+        v=$(ws_args "mon_$id"); case "$v" in 0|1) ;; *) continue ;; esac
+        [ "$v" = "$(_rh_mon_pref "$id")" ] && continue
+        if [ "$v" = 0 ]; then rh_config_set "mon_$id" 0; else rh_config_del "mon_$id"; fi; c=$((c + 1))
+    done
+    if [ "$c" = 0 ]; then print_info "No changes to apply"; return 0; fi
+    _rh_state_svc_refresh
+    print_success "Monitored checks saved ($c change$([ "$c" = 1 ] || echo s))"
+}
+# Notifications (the menu's item 2), the 2026-12-18 mock, in the terminal menu's order (2026-12-19): Notifications (its
+# switch and the one Apply, once a push service is set up), then - while notifications are on - Notification Events (how
+# many notify; its gear opens Choose Notification Events) and Notification Schedule (Delivery / Schedule; its gear opens
+# Set Notification Schedule), then Push Service last: set once (its gear: Set Up Push Service), and while there's none the
+# only card under Notifications. A card with an Apply opens no slide-out of its own (Vincent 2026-11-18)
 _ws_health_notifications() {
-    local t l k v n svc st
-    svc=$(rh_config_get service)
-    st=$(rh_notif_status 2>/dev/null | sed "s/$(printf '\033')\\[[0-9;]*m//g")
-    # a card with an Apply opens no slide-out of its own (Vincent 2026-11-18): the push service is its own card - its
-    # header gear is Set Up Push Service - and Notifications keeps its switch and the one Apply
+    local t l k v n svc on dl sa d sd cu uw sm nm grp b lk tp st
+    svc=$(rh_config_get service); on=0; rh_notify_on && on=1
     ws_card Notifications
     if [ -n "$svc" ]; then
+        set -- $(rh_ev_counts); [ "$on" = 1 ] && [ "$1" = 0 ] && ws_notice warning "No events will notify: turn some on under Notification Events"
         ws_act save "Apply Changes" primary "" "" form
-        ws_field notify "Notifications" switch "$(rh_notify_on && echo 1 || echo 0)" "$(rh_checks_on || echo "on:Health checks will be enabled too")" \
+        ws_field notify "Notifications" switch "$on" "$(rh_checks_on || echo "on:Health checks will be enabled too")" \
             "$(rh_checks_on || echo "Notifications need health checks, which are DISABLED: turning this on enables them too")"
+    else ws_row Notifications DISABLED grey "" "set up a push service first"; fi
+    ws_end
+    if [ "$on" = 1 ]; then
+        dl=$(rh_config_get delivery); dl=${dl:-immediate}; sa=$(rh_config_get sum_at); sa=${sa:-08:00}
+        ws_card "Notification Events"
+        set -- $(rh_ev_counts)
+        if [ "$1" = 0 ]; then ws_row Events NONE grey; elif [ "$3" = 0 ]; then ws_row Events "$1 of $2"; else ws_row Events "$1 of $2" fact "" "$3 ignore schedule"; fi
+        ws slide editor; ws editor ev_save ev
+        uw=" $(rh_ev_unmonitored) "; sm=$(rh_svc_monitored)
+        rh_events_list | while IFS='|' read -r k nm grp; do
+            v=$(rh_ev_setting "$k"); n=1; b=0; case "$v" in off) n=0 ;; bypass) b=1 ;; esac
+            lk=0; case "$uw" in *" $k "*) lk=1 ;; esac
+            tp=""; [ "$k" = svc ] && tp="$sm monitored"
+            ws erow "ev_$k" "$nm" "$tp" "$grp" "$n" "$b" "$n" "$b" 0 "$lk"
+        done
+        ws_snote "Health Checks find problems, and these pick which ones notify you. Problems always show on the Overview and in Event History.
+Ignore Schedule sends at once, even outside the notification schedule. Turning it on turns Notify on.
+An event whose checks aren't monitored can't happen: turn them on in Health Checks."
+        ws_act ev_save "Choose Notification Events" "" "" "" slide
+        ws_end
+        ws_card "Notification Schedule"
+        ws_row Delivery "$(_rh_dl_word "$dl")"
+        [ "$dl" != immediate ] && ws_row "Summary at" "$sa $(date +%Z)" fact "" "" 1
+        sd=0; cu=0; for d in mon tue wed thu fri sat sun; do v=$(rh_config_get "sched_$d"); [ "$v" = off ] || sd=$((sd + 1)); [ "${v:-all}" = all ] || cu=1; done
+        if [ "$sd" = 0 ]; then ws_row Schedule NONE grey "" "no day sends"
+        elif [ "$cu" = 0 ]; then ws_row Schedule "ALL DAYS"
+        else ws_row Schedule CUSTOM fact "" "$sd of 7 days"; fi
+        ws slide sched; ws sched "$dl" "$sa"
+        for d in mon:Monday tue:Tuesday wed:Wednesday thu:Thursday fri:Friday sat:Saturday sun:Sunday; do
+            v=$(rh_config_get "sched_${d%%:*}"); ws sday "${d%%:*}" "${d#*:}" "${v:-all}"
+        done
+        ws_snote "Time zone: $(date +%Z). Outside these hours alerts are held, then sent when the next sending hours start. Events set to Ignore Schedule always go at once."
+        ws_act sched_apply "Set Notification Schedule" "" "" "" slide
+        ws_end
     fi
-    # Delivery / Schedule / Events only take effect while notifications are on: on the page they follow the switch (GL's
-    # pattern); the menu keeps them, greyed
-    WS_RH_WHEN=$([ -n "$svc" ] && echo notify); _ws_rh_status_rows "$st" Notifications Delivery Schedule Events; WS_RH_WHEN=""
     ws_card "Push Service"
     _rh_web_push_panel
+    st=$(rh_notif_status 2>/dev/null | sed "s/$(printf '\033')\\[[0-9;]*m//g")
     _ws_rh_status_rows "$st" Service "Router name"
     [ -n "$svc" ] && ws_act test "Send Test Notification"
     ws_end
@@ -25285,6 +25646,8 @@ _wa_health_notifications() {
         save) _ws_run_msg _rh_web_notif_save ;;
         test) _ws_run_msg rh_notif_test ;;
         setup) _ws_run_msg _rh_web_setup ;;
+        ev_save) _ws_run_msg _rh_web_events ;;
+        sched_apply) _ws_run_msg _rh_web_sched ;;
     esac
 }
 # the Notifications switch: on enables health checks too when they're off (notifications need them - the switch
@@ -25305,20 +25668,6 @@ _rh_web_notif_save() {
 }
 _wa_health_overview() { case "$1" in forget) nm_forget; ws_msg info "No change - settings left as they are" ;; esac; }
 _wj_health_overview() { case "$1" in restore) nm_restore_all ;; esac; }
-_wa_health_events() { case "$1" in ev_save) _ws_run_msg _rh_web_events ;; esac; }
-_wa_health_schedule() { case "$1" in sched_apply) _ws_run_msg _rh_web_sched ;; esac; }
-_ws_health_events() {   # (the Notification Events tab) Notification Events, edited in place: Notify / Bypass switches per event (the Lists editor's table),
-    local k nm grp v n b   # the CLI's groups and Planned Action words, header all/none ([A] / [N]); saved by Apply Changes
-    ws_card "Notification Events"
-    ws editor ev_save ev
-    rh_events_list | while IFS='|' read -r k nm grp; do
-        v=$(rh_ev_setting "$k"); n=1; b=0; case "$v" in off) n=0 ;; bypass) b=1 ;; esac
-        ws erow "ev_$k" "$nm" "" "$grp" "$n" "$b" "$n" "$b" 0 0
-    done
-    ws_note "Bypass sends at once, even outside the notification schedule. Turning Bypass on turns Notify on."
-    ws_act ev_save "Apply Changes" primary "Apply these event changes?"
-    ws_end
-}
 _rh_web_events() {   # the page sends ev_<kind>=<notify>:<bypass> per row; anything else is ignored, never written
     local k v w c=0
     for k in $(rh_events_list | cut -d'|' -f1); do
@@ -25327,21 +25676,7 @@ _rh_web_events() {   # the page sends ev_<kind>=<notify>:<bypass> per row; anyth
         [ "$w" = "$(rh_ev_setting "$k")" ] && continue
         rh_config_set "ev_$k" "$w"; c=$((c + 1))
     done
-    if [ "$c" = 0 ]; then print_info "No changes to apply"; else print_success "Events saved ($c change$([ "$c" = 1 ] || echo s))"; fi
-}
-# Notification Schedule (the CLI's Set Notification Schedule, its own tab): Delivery + summary time, then a row per day
-# (Send / All Day / From / To) with the CLI's Planned Action words; saved by Apply Changes, all or nothing
-_ws_health_schedule() {
-    local d n v dl sa
-    dl=$(rh_config_get delivery); dl=${dl:-immediate}; sa=$(rh_config_get sum_at); sa=${sa:-08:00}
-    ws_card "Notification Schedule" "" "Time zone: $(date +%Z)"
-    ws sched "$dl" "$sa"
-    for d in mon:Monday tue:Tuesday wed:Wednesday thu:Thursday fri:Friday sat:Saturday sun:Sunday; do
-        v=$(rh_config_get "sched_${d%%:*}"); ws sday "${d%%:*}" "${d#*:}" "${v:-all}"
-    done
-    ws_note "Outside these hours alerts are held, then sent when the next sending hours start. Bypass events always go at once."
-    ws_act sched_apply "Apply Changes" primary "Apply this notification schedule?"
-    ws_end
+    if [ "$c" = 0 ]; then print_info "No changes to apply"; else print_success "Notification events saved ($c change$([ "$c" = 1 ] || echo s))"; fi
 }
 _rh_web_sday() {   # <value> -> the value to save (off | all | HH:MM-HH:MM, the CLI's rules: an end not the same as the start)
     local f t
@@ -25368,18 +25703,19 @@ _rh_web_sched() {   # check every value first - one bad value changes nothing - 
             *) print_error "Invalid entry: $(_rh_dayname "$d") hours must be 00:00 to 23:59, as From-To"; return 1 ;;
         esac
     done
-    for v in $sv; do o=$(rh_config_get "sched_${v%%=*}"); [ "${o:-all}" = "${v#*=}" ] || k=1; done
-    o=$(rh_config_get delivery); [ "$dl" = "${o:-immediate}" ] || k=1
-    o=$(rh_config_get sum_at); [ "$sa" = "${o:-08:00}" ] || k=1
-    [ "$k" = 1 ] || { print_info "No changes to apply"; return 0; }
+    # a day that changes counts once; Delivery and its summary time count once together
+    for v in $sv; do o=$(rh_config_get "sched_${v%%=*}"); [ "${o:-all}" = "${v#*=}" ] || k=$((k + 1)); done
+    o=$(rh_config_get delivery); w=$(rh_config_get sum_at)
+    if [ "$dl" != "${o:-immediate}" ] || { [ "$dl" != immediate ] && [ "$sa" != "${w:-08:00}" ]; }; then k=$((k + 1)); fi
+    [ "$k" -gt 0 ] || { print_info "No changes to apply"; return 0; }
     for v in $sv; do rh_config_set "sched_${v%%=*}" "${v#*=}"; done
     rh_config_set delivery "$dl"; rh_config_set sum_at "$sa"
-    print_success "Schedule saved"
+    print_success "Notification schedule saved ($k change$([ "$k" = 1 ] || echo s))"
 }
 _rh_dayname() { case "$1" in mon) echo Monday ;; tue) echo Tuesday ;; wed) echo Wednesday ;; thu) echo Thursday ;; fri) echo Friday ;; sat) echo Saturday ;; *) echo Sunday ;; esac; }
 _ws_health_history() {
     local u t e st r
-    u=$(rh_boot_counts); u=${u%%|*}
+    u=$(rh_boot_counts); u=${u%%|*}; rh_mon boot || u=0                    # not monitored: nothing to acknowledge
     case "$u" in 0) ;; 1) ws_notice warning "Unexpected reboots: 1 needs acknowledging" ;; *) ws_notice warning "Unexpected reboots: $u need acknowledging" ;; esac
     ws_card "Event History"
     ws_th Time Event Status Result
@@ -27534,30 +27870,108 @@ rhc_via() {   # the uplink carrying the internet: the lowest-metric default rout
     done
     rhc_lan_uplink && _rhc_lan_via
 }
-# Services: each feature by its own screen's lifecycle rule (ENABLED = running, SERVICE DOWN = down; DISABLED and
-# NOT INSTALLED aren't services this router should run), then the core services -> "<running>|<down, comma-separated>"
-rhc_services() {
-    local n=0 down="" s l
-    _rhs_one() { case "$1" in run) n=$((n + 1)) ;; down) down="${down:+$down,}$2" ;; esac; }
+# The services Router Health can watch, in the order its screens list them: "<id>|<label>|<group>|<state>|<why>".
+# state: run (running), down (meant to run, isn't), off (not meant to run now - GL switched it off, Access Point mode,
+# or a toolkit feature that's disabled; <why> says which). Toolkit features follow their own screens' lifecycle rules,
+# GL's apps follow GL's own switch; not installed = not listed. An off service can't be monitored, and is monitored again
+# when it's switched back on (forum #154: SSH switched off in GL's Admin Access read DOWN)
+rh_svc_list() {
+    local s l p u
+    # GL's Access Point mode (4.10+) switches the router's DNS off on purpose (the main router answers) - Vincent 2026-11-20
+    if [ "$(uci -q get dhcp.@dnsmasq[0].disabled 2>/dev/null)" = 1 ]; then echo "dns|DNS|Router|off|Access Point mode"
+    elif pidof dnsmasq >/dev/null 2>&1; then echo "dns|DNS|Router|run|"; else echo "dns|DNS|Router|down|"; fi
+    if [ "$(uci -q get dropbear.@dropbear[0].enable 2>/dev/null)" = 0 ]; then echo "ssh|SSH|Router|off|turned off in GL's Admin Access"
+    elif pidof dropbear >/dev/null 2>&1; then echo "ssh|SSH|Router|run|"; else echo "ssh|SSH|Router|down|"; fi
+    if pidof nginx >/dev/null 2>&1; then echo "admin|Admin Panel|Router|run|"; else echo "admin|Admin Panel|Router|down|"; fi
+    # GL's apps with their own on/off switch: "<id>|<label>|<program>|<GL's switch>"
+    for s in "tailscale|Tailscale|/usr/sbin/tailscaled|tailscale.settings.enabled" "zerotier|ZeroTier|/usr/bin/zerotier-one|zerotier.gl.enabled" \
+             "samba|File Sharing|/usr/sbin/smbd|nas.conf.samba_enable" "dlna|DLNA|/usr/sbin/minidlnad|minidlna.config.enabled" \
+             "upnp|UPnP|/usr/sbin/miniupnpd|upnpd.config.enabled"; do
+        u=${s##*|}; s=${s%|*}; p=${s##*|}; s=${s%|*}; l=${s#*|}; s=${s%%|*}
+        [ -x "${RHC_ROOT:-}$p" ] || continue
+        if [ "$(uci -q get "$u" 2>/dev/null)" != 1 ]; then echo "$s|$l|GL Applications|off|turned off in GL"
+        elif pidof "${p##*/}" >/dev/null 2>&1; then echo "$s|$l|GL Applications|run|"; else echo "$s|$l|GL Applications|down|"; fi
+    done
     if [ "$(agh_presence 2>/dev/null)" = supported ]; then
-        case "$(agh_run_state 2>/dev/null)" in on|partial) _rhs_one run ;; down) _rhs_one down AdGuardHome ;; esac
+        case "$(agh_run_state 2>/dev/null)" in on|partial) echo "agh|AdGuardHome|Toolkit|run|" ;; down) echo "agh|AdGuardHome|Toolkit|down|" ;;
+            *) echo "agh|AdGuardHome|Toolkit|off|disabled" ;; esac
     fi
-    for s in "1 _ttyd_pkg_installed _ttyd_enabled _ttyd_service_up|Web Terminal" "1 _ls_pkg_installed _ls_enabled _ls_service_up|LibreSpeed" \
-             "1 _ost_pkg_installed _ost_enabled _ost_service_up|OpenSpeedTest" "0 : _switch_enabled _switch_service_running|Switch Indicator" \
-             "1 _zram_pkg_installed _zram_enabled _zram_service_up|zram"; do
+    for s in "1 _ttyd_pkg_installed _ttyd_enabled _ttyd_service_up|ttyd|Web Terminal" "1 _ls_pkg_installed _ls_enabled _ls_service_up|librespeed|LibreSpeed" \
+             "1 _ost_pkg_installed _ost_enabled _ost_service_up|ost|OpenSpeedTest" "0 : _switch_enabled _switch_service_running|switch|Switch Indicator" \
+             "1 _zram_pkg_installed _zram_enabled _zram_service_up|zram|zram"; do
         l=${s#*|}
-        case "$(_lc_state ${s%|*} 2>/dev/null)" in ENABLED) _rhs_one run ;; SERVICE_DOWN) _rhs_one down "$l" ;; esac
+        case "$(_lc_state ${s%%|*} 2>/dev/null)" in ENABLED) echo "${l%%|*}|${l#*|}|Toolkit|run|" ;; SERVICE_DOWN) echo "${l%%|*}|${l#*|}|Toolkit|down|" ;;
+            DISABLED) echo "${l%%|*}|${l#*|}|Toolkit|off|disabled" ;; esac
     done
-    case "$(webui_state 2>/dev/null)" in ENABLED) _rhs_one run ;; SERVICE_DOWN) _rhs_one down "Admin Panel page" ;; esac
-    for s in "dnsmasq|DNS" "dropbear|SSH" "nginx|Admin Panel"; do
-        # GL's Access Point mode (4.10+) switches the router's DNS off on purpose (the main router answers): not a service
-        # this router should run then (Vincent 2026-11-20)
-        [ "${s%|*}" = dnsmasq ] && [ "$(uci -q get dhcp.@dnsmasq[0].disabled 2>/dev/null)" = 1 ] && continue
-        # SSH switched off in GL's Admin Access is off on purpose, not down (forum #154)
-        [ "${s%|*}" = dropbear ] && [ "$(uci -q get dropbear.@dropbear[0].enable 2>/dev/null)" = 0 ] && continue
-        if pidof "${s%|*}" >/dev/null 2>&1; then _rhs_one run; else _rhs_one down "${s#*|}"; fi
+    case "$(webui_state 2>/dev/null)" in ENABLED) echo "webui|Admin Panel page|Toolkit|run|" ;; SERVICE_DOWN) echo "webui|Admin Panel page|Toolkit|down|" ;;
+        DISABLED) echo "webui|Admin Panel page|Toolkit|off|disabled" ;; esac
+}
+# ---- Monitor (2026-12-16/18, forum #154): every check can be switched off - off = not checked: no Overview row, no
+# Event History, no notification. mon_<id>=0 for a resource (mem, sto, tmpfs, a disk, tmp) or a check (net fail fw plost
+# agh tk boot oom nmode); mon_svc_<id>=0 for a service (a service id can match a check's: agh). Reads the loaded config
+# (RHC_mon_<id>) when there is one, else the file ----
+rh_mon() { local v; eval "v=\${RHC_mon_$1-}"; [ -n "$v" ] || v=$(rh_config_get "mon_$1"); [ "$v" != 0 ]; }
+rh_svc_unmonitored() { sed -n 's/^mon_svc_\([a-z0-9_]*\)=0$/\1/p' "$RH_DIR/config" 2>/dev/null | tr '\n' ' '; }   # the services Monitor is off for
+# Services: the MONITORED ones (rh_svc_list minus those switched off, minus those Monitor is off for) -> "<running>|<down, comma-separated>"
+rhc_services() {
+    rh_svc_list | awk -F'|' -v off=" $(rh_svc_unmonitored) " 'index(off, " " $1 " ") { next }
+        $4 == "run" { n++ } $4 == "down" { d = (d == "" ? $2 : d "," $2) } END { printf "%d|%s\n", n, d }'
+}
+_rh_state_svc_refresh() {   # after Monitor changes: the Services row's counts in the saved readings, so Overview agrees at once
+    local f v; f=$(_rh_file state); [ -f "$f" ] || return 0
+    v=$(rhc_services); awk -v r="${v%%|*}" -v d="${v#*|}" '/^svc_run=/ { print "svc_run=" r; next } /^svc_down=/ { print "svc_down=" d; next } { print }' "$f" > "$f.$$" && mv "$f.$$" "$f"
+}
+# every check Choose Monitored Checks lists, in MONITORED's order (rh_mon_groups: the services by where they come from,
+# then Connectivity, Updates, System - the page lists them as they come), with what it reads now: "<group>|<sub-group>|<id>|<name>|<word>|<tone>|<why>|<locked 1/0>". A service
+# switched off can't be monitored (locked, OFF with why); so can't AdGuardHome's update where the firmware has none
+rh_mon_rows() {
+  (
+    _rh_load state S; _rh_load updates U; _rh_upd_live
+    rh_svc_list | while IFS='|' read -r id l grp st why; do
+        case "$st" in run) echo "Services|$grp|svc_$id|$l|RUNNING|green||0" ;; down) echo "Services|$grp|svc_$id|$l|DOWN|red||0" ;;
+            *) echo "Services|$grp|svc_$id|$l|OFF|grey|$why|1" ;; esac
     done
-    printf '%s|%s\n' "$n" "$down"
+    if [ "$RHS_net" = up ]; then echo "Connectivity||net|Internet|UP|green|$RHS_net_via${RHS_net_ms:+, $RHS_net_ms ms}|0"
+    elif [ "$RHS_net" = down ]; then echo "Connectivity||net|Internet|DOWN|red||0"; else echo "Connectivity||net|Internet|-|fact||0"; fi
+    if [ -n "$RHS_net_via" ] && [ "$RHS_net_via" = "$(_rhc_lan_via 2>/dev/null)" ]; then echo "Connectivity||fail|WAN failover|-|fact|no uplinks of its own|0"   # an access point / node
+    elif [ -n "$RHS_net_via" ]; then echo "Connectivity||fail|WAN failover|$RHS_net_via|fact|active uplink|0"; else echo "Connectivity||fail|WAN failover|-|fact||0"; fi
+    case "$RHU_fw" in update) echo "Updates||fw|Firmware|UPDATE AVAILABLE|yellow|$RHU_fw_new|0" ;; current) echo "Updates||fw|Firmware|UP TO DATE|green|$RHU_fw_cur|0" ;;
+        none) echo "Updates||fw|Firmware|NONE|grey|no $RHU_fw_chan builds|0" ;; *) echo "Updates||fw|Firmware|-|fact||0" ;; esac
+    case "$RHU_np" in '') echo "Updates||plost|Persistence|-|fact||0" ;; 0) echo "Updates||plost|Persistence|NONE|green||0" ;;
+        1) echo "Updates||plost|Persistence|1 ITEM|yellow|lost on update|0" ;; *) echo "Updates||plost|Persistence|$RHU_np ITEMS|yellow|lost on update|0" ;; esac
+    case "$RHU_agh" in update) echo "Updates||agh|AdGuardHome|UPDATE AVAILABLE|yellow|$RHU_agh_new|0" ;; current) echo "Updates||agh|AdGuardHome|UP TO DATE|green|$RHU_agh_cur|0" ;;
+        unsupported) echo "Updates||agh|AdGuardHome|OFF|grey|not on this firmware|1" ;; *) echo "Updates||agh|AdGuardHome|-|fact||0" ;; esac
+    case "$RHU_tk" in update) echo "Updates||tk|Toolkit|UPDATE AVAILABLE|yellow|$RHU_tk_new|0" ;; current) echo "Updates||tk|Toolkit|UP TO DATE|green|$RHU_tk_cur|0" ;;
+        *) echo "Updates||tk|Toolkit|-|fact||0" ;; esac
+    case "${RHS_unexp:-0}" in 0) echo "System||boot|Unexpected reboots|NONE|green||0" ;;
+        *) echo "System||boot|Unexpected reboots|$RHS_unexp UNEXPECTED|yellow|since $(_rh_date "${RHS_unexp_since:-0}" %Y-%m-%d)|0" ;; esac
+    k=$(awk -F'|' '$2 ~ /^oom:/ { n++; l = $1 } END { print n + 0, l + 0 }' "$(_rh_ev)" 2>/dev/null); set -- ${k:-0 0}
+    case "$1" in 0) echo "System||oom|Out of memory|OK|green|no kills|0" ;;
+        1) echo "System||oom|Out of memory|1 KILL|yellow|$(_rh_date "$2" %Y-%m-%d)|0" ;; *) echo "System||oom|Out of memory|$1 KILLS|yellow|last $(_rh_date "$2" %Y-%m-%d)|0" ;; esac
+    if [ "$(nm_mode 2>/dev/null)" = router ]; then echo "System||nmode|Router mode|ROUTER|fact||0"
+    else case "$(uci -q get glconfig.general.mode 2>/dev/null)" in ap) v="ACCESS POINT" ;; agent|mesh) v="MESH NODE" ;; wds) v=WDS ;; relay) v=EXTENDER ;; *) v=OTHER ;; esac
+         echo "System||nmode|Router mode|$v|fact||0"; fi
+  )
+}
+# what's monitored, per group (Health Checks' MONITORED rows and the page's Checks card): "<group>|<value>|<tone>|<why>" -
+# "n of m"; "(not X, Y)" while one or two are off, "(k not monitored)" past that; NONE (grey) when none is. A check that
+# can't be monitored (locked) isn't counted. Resources = Set Thresholds' rows
+rh_mon_groups() {
+    { rh_thresh_rows | awk -F'|' '{ print "Resources|" $3 "|" $1 "|0" }'
+      rh_mon_rows | awk -F'|' '{ print $1 "|" $3 "|" $4 "|" $8 }'; } |
+    awk -F'|' -v off=" $(sed -n 's/^mon_\([a-z0-9_]*\)=0$/\1/p' "$RH_DIR/config" 2>/dev/null | tr '\n' ' ') " '
+        $4 == 1 { next }
+        { g = $1; t[g]++; if (index(off, " " $2 " ")) { no[g]++; nm[g] = nm[g] (nm[g] == "" ? "" : ", ") $3 } }
+        END { n = split("Resources Services Connectivity Updates System", G, " ")
+              for (i = 1; i <= n; i++) { g = G[i]; on = t[g] - no[g]
+                  if (t[g] == 0 || on == 0) print g "|NONE|grey|"
+                  else if (no[g] == 0) print g "|" on " of " t[g] "|fact|"
+                  else if (no[g] <= 2) print g "|" on " of " t[g] "|fact|not " nm[g]
+                  else print g "|" on " of " t[g] "|fact|" no[g] " not monitored" } }'
+}
+rh_nothing_monitored() {   # every check off: health checks run, but do nothing (rule B). No Monitor switched off: no scan
+    grep -q '^mon_[a-z0-9_]*=0$' "$RH_DIR/config" 2>/dev/null || return 1
+    ! rh_mon_groups | grep -qv '|NONE|'
 }
 # The boot ledger ($RH_DIR/boots: "<boot epoch>|first|planned|unexpected", the last 50). A planned restart shuts down
 # cleanly - glinet_health's stop() writes $RH_DIR/clean - or changes the firmware; a boot with neither is unexpected.
@@ -27793,6 +28207,7 @@ _rh_mem_level() {
 }
 # a disk's key in the config (th_<id>_w/_c) and in events (disk:<id>) - /tmp is "tmpfs", never "tmp": temperature uses th_tmp_*
 _rh_disk_id() { case "$1" in /overlay) echo sto ;; /tmp) echo tmpfs ;; *) printf '%s' "$1" | sed 's|^/||; s|[^A-Za-z0-9]|_|g' ;; esac; }
+rh_fc_hours() { local v; eval "v=\${RHC_th_$1_f-}"; [ -n "$v" ] || v=$(rh_config_get "th_$1_f"); echo "${v:-2}"; }   # <id> - its Forecast (Auto: 2 hours)
 _rh_disk_name() { case "$1" in /overlay) ;; /tmp) echo /tmp ;; /mnt/mmcblk*) echo "SD card" ;; /mnt/sd*) echo "USB drive" ;; *) basename "$1" ;; esac; }
 rh_disk_floors() {   # <mount> <size kB> - the storage rule per disk; Set Thresholds' values for that disk win
     local id w c; id=$(_rh_disk_id "$1"); eval "w=\${RHC_th_${id}_w:-}; c=\${RHC_th_${id}_c:-}"
@@ -27818,8 +28233,10 @@ rh_rows() {   # a subshell: one render's loaded values never leak into the next
     # System
     # Memory = the worse of available and (with swap) headroom; a trend reaching Critical within the warning time is LOW,
     # with when; otherwise the bracket shows available memory (what GL's own pages show), plus the swap when it makes it worse
+    # a check whose Monitor is off isn't checked: its row is hidden (the kept-setting rule: the page hides)
     l=$(_rh_mem_level "${RHS_mem_kb:-0}" "${RHS_swap_kb:-0}" "${RHS_swap_total_kb:-0}" $(rh_mem_floors "$RHS_mem_total_kb"))
-    if [ -n "$RHS_mem_pred" ] && [ "$l" != crit ]; then
+    if ! rh_mon mem; then :
+    elif [ -n "$RHS_mem_pred" ] && [ "$l" != crit ]; then
         if [ "$RHS_mem_pred" = 0 ]; then n="out now"; else n="out in $(_rh_dur "$RHS_mem_pred")"; fi
         _rh_lvl_row sys Memory warn LOW "$n"
     else _rh_lvl_row sys Memory "$l" LOW "$(_rh_mem_note "${RHS_mem_kb:-0}" "${RHS_swap_kb:-0}" "${RHS_swap_total_kb:-0}" $(rh_mem_floors "$RHS_mem_total_kb"))"; fi
@@ -27828,6 +28245,7 @@ rh_rows() {   # a subshell: one render's loaded values never leak into the next
     best=""; br=0; bp=""
     for d in $(printf '%s\n' "$RHS_disk" | tr ' ' '\001'); do
         d=$(printf '%s' "$d" | tr '\001' ' '); m=${d%%|*}; r=${d#*|}; f=${r%%|*}; r=${r#*|}; z=${r%%|*}; p=${r#*|}
+        rh_mon "$(_rh_disk_id "$m")" || continue
         l=$(rh_disk_level "$m" "$f" "$z"); k=1; [ "$l" = warn ] && k=2; [ "$l" = crit ] && k=3
         [ "$k" -lt 3 ] && [ -n "$p" ] && k=2
         if [ "$k" -gt "$br" ] || { [ "$k" = 2 ] && [ -n "$p" ] && { [ -z "$bp" ] || [ "$p" -lt "$bp" ]; }; } || { [ "$m" = /overlay ] && [ "$k" = 1 ] && [ "$br" = 1 ]; }; then
@@ -27838,20 +28256,23 @@ rh_rows() {   # a subshell: one render's loaded values never leak into the next
     if [ "$l" != crit ] && [ -n "$p" ]; then
         if [ "$p" = 0 ]; then w="full now"; else w="full in $(_rh_dur "$p")"; fi; l=warn
     else w="$(_rh_kb "$f") free"; fi
-    _rh_lvl_row sys Storage "$l" LOW "${n:+$n, }$w"
-    if [ -n "$RHS_temp_mc" ]; then
+    [ -n "$best" ] && _rh_lvl_row sys Storage "$l" LOW "${n:+$n, }$w"
+    if ! rh_mon tmp; then :
+    elif [ -n "$RHS_temp_mc" ]; then
         c=$(( (RHS_temp_mc + 500) / 1000 ))
         _rh_lvl_row sys Temperature "$(rhc_level "$c" "${RHC_th_tmp_w:-85}" "${RHC_th_tmp_c:-95}" high)" HIGH "${c}°C"
     else echo "sys|0|Temperature|NO SENSOR|grey|"; fi
     if [ -n "$RHS_svc_down" ]; then echo "sys|0|Services|$(printf '%s\n' "$RHS_svc_down" | tr ',' '\n' | grep -c .) DOWN|red|$(printf '%s' "$RHS_svc_down" | sed 's/,/, /g')"
-    else echo "sys|0|Services|OK|green|${RHS_svc_run:-0} running"; fi
-    case "${RHS_unexp:-0}" in
+    elif [ "${RHS_svc_run:-0}" -gt 0 ]; then echo "sys|0|Services|OK|green|$RHS_svc_run running"; fi
+    if ! rh_mon boot; then :                                                # Unexpected reboots not monitored
+    else case "${RHS_unexp:-0}" in
         0) echo "sys|0|Last boot|$(_rh_time "${RHS_boot_at:-$now}")|fact|" ;;
         1) echo "sys|0|Last boot|UNEXPECTED|yellow|$(_rh_time "$RHS_unexp_since")" ;;
         *) echo "sys|0|Last boot|$RHS_unexp UNEXPECTED|yellow|"; echo "sys|1|Since|$(_rh_time "$RHS_unexp_since")|fact|" ;;
-    esac
-    # Internet: the overall row, then every uplink in GL's Multi-WAN list
-    if [ "$RHS_net" = up ]; then echo "net|0|Internet|UP|green|$RHS_net_via${RHS_net_ms:+, $RHS_net_ms ms}"
+    esac; fi
+    # Internet: the overall row, then every uplink in GL's Multi-WAN list (none while Internet isn't monitored)
+    if ! rh_mon net; then RHS_up=""
+    elif [ "$RHS_net" = up ]; then echo "net|0|Internet|UP|green|$RHS_net_via${RHS_net_ms:+, $RHS_net_ms ms}"
     elif [ "$(_rh_date "${RHS_net_since:-$now}" %Y%m%d)" = "$(_rh_date "$now" %Y%m%d)" ]; then echo "net|0|Internet|DOWN|red|since $(_rh_date "${RHS_net_since:-$now}" '%H:%M %Z')"
     else echo "net|0|Internet|DOWN|red|since $(_rh_date "$RHS_net_since" %Y-%m-%d)"; fi
     printf '%s\n' "$RHS_up" | while IFS='|' read -r n s d; do
@@ -27866,23 +28287,31 @@ rh_rows() {   # a subshell: one render's loaded values never leak into the next
             *)       echo "net|1|$n|DOWN|grey|" ;;
         esac
     done
-    # Updates (a fact that doesn't fit becomes a sub-row: Available always, Installed past 22 characters)
+    # Updates (a fact that doesn't fit becomes a sub-row: Available always, Installed past 22 characters); a check that
+    # isn't monitored has no row
+    rh_mon fw || RHU_fw=skip
     case "$RHU_fw" in
+        skip)    ;;
         update)  echo "upd|0|Firmware|UPDATE AVAILABLE|yellow|"; echo "upd|1|Available|$RHU_fw_new|fact|" ;;
         none)    echo "upd|0|Firmware|NONE|grey|no $RHU_fw_chan builds" ;;
         current) if [ "${#RHU_fw_cur}" -gt 22 ]; then echo "upd|0|Firmware|UP TO DATE|green|"; echo "upd|1|Installed|$RHU_fw_cur|fact|"
                  else echo "upd|0|Firmware|UP TO DATE|green|$RHU_fw_cur"; fi ;;
         *)       echo "upd|0|Firmware|-|fact|" ;;
     esac
-    _rh_upd_row AdGuardHome "$RHU_agh" "$RHU_agh_cur" "$RHU_agh_new"
-    _rh_upd_row Toolkit "$RHU_tk" "$RHU_tk_cur" "$RHU_tk_new"
+    rh_mon agh && _rh_upd_row AdGuardHome "$RHU_agh" "$RHU_agh_cur" "$RHU_agh_new"
+    rh_mon tk && _rh_upd_row Toolkit "$RHU_tk" "$RHU_tk_cur" "$RHU_tk_new"
+    rh_mon plost || RHU_np=skip
     case "$RHU_np" in
+        skip) ;;
         '') echo "upd|0|Not Persisted|-|fact|" ;; 0) echo "upd|0|Not Persisted|NONE|green|" ;;
         1)  echo "upd|0|Not Persisted|1 ITEM|yellow|lost on update" ;; *) echo "upd|0|Not Persisted|$RHU_np ITEMS|yellow|lost on update" ;;
     esac
     # Monitoring: the router's own health checks, with their last check and the notifications they send, indented under
     # them; then Remote monitoring - an outside service watching for check-ins, which works whether or not checks run
-    if [ "$RHC_checks" = 1 ]; then echo "mon|0|Health checks|ENABLED|green|$(_rh_every "${RHC_every:-15}")"; else echo "mon|0|Health checks|DISABLED|grey|"; fi
+    # on but nothing monitored: ENABLED, yellow - it runs and does nothing (rule B, 2026-12-16)
+    if [ "$RHC_checks" != 1 ]; then echo "mon|0|Health checks|DISABLED|grey|"
+    elif rh_nothing_monitored; then echo "mon|0|Health checks|ENABLED|yellow|nothing monitored"
+    else echo "mon|0|Health checks|ENABLED|green|$(_rh_every "${RHC_every:-15}")"; fi
     if [ -z "$RHS_at" ]; then echo "mon|1|Last check|-|fact|"
     elif [ "$RHC_checks" = 1 ] && [ $(( now - RHS_at )) -gt $(( ${RHC_every:-15} * 120 )) ]; then echo "mon|1|Last check|STALE|yellow|$(_rh_time "$RHS_at")"
     else echo "mon|1|Last check|$(_rh_time "$RHS_at")|fact|"; fi
@@ -28654,6 +29083,7 @@ rh_check() {   # a subshell: the loaded config / previous state never leak
   (
     now=${RH_NOW:-$(date +%s)}; r=$(_rh_run); mkdir -p "$RH_DIR" "$r"
     _stale_session_sweep   # what earlier runs left behind (before _scratch_cleanup, a folder per update check)
+    rh_thresh_migrate      # the old single Early warning becomes each check's Forecast (once)
     _rh_load config C; _rh_load state P
     # an updated toolkit brings its own tick: replace the installed one when it differs (flash: only on a change)
     if [ -f "$RH_DIR/tick.sh" ]; then _rh_tick_write "$r/tick.new"; cmp -s "$r/tick.new" "$RH_DIR/tick.sh" || _rh_put "$RH_DIR/tick.sh" < "$r/tick.new"; rm -f "$r/tick.new"; fi
@@ -28674,14 +29104,15 @@ rh_check() {   # a subshell: the loaded config / previous state never leak
     svc=$(cat "$t/svc" 2>/dev/null); up=$(cat "$t/up" 2>/dev/null); via=$(cat "$t/via" 2>/dev/null); ms=$(cat "$t/ms" 2>/dev/null); rm -rf "$t"
     if [ -n "$via" ]; then net=up; since=""
     else net=down; since=$RHP_net_since; { [ "$RHP_net" = down ] && [ -n "$since" ]; } || since=$now; fi
-    # predictions from the per-minute readings: when (seconds) each would reach its Critical floor, within the warning time
-    hz=$(( ${RHC_warn_min:-120} * 60 )); set -- $(rh_mem_floors "$mtot"); aw=$1; ac=$2; hw=$3; hc=$4
+    # predictions from the per-minute readings: when (seconds) each would reach its Critical floor, within its Forecast
+    hz=$(( $(rh_fc_hours mem) * 3600 )); set -- $(rh_mem_floors "$mtot"); aw=$1; ac=$2; hw=$3; hc=$4
     mpred=$(rh_series avail | rh_predict "$ac" "$hz" "$now")                 # the sooner of the two trends
     if [ "${swt:-0}" -gt 0 ]; then p=$(rh_series mem | rh_predict "$hc" "$hz" "$now")
         [ -n "$p" ] && { [ -z "$mpred" ] || [ "$p" -lt "$mpred" ]; } && mpred=$p; fi
     ml=$(_rh_mem_level "${mem:-0}" "${swp:-0}" "${swt:-0}" "$aw" "$ac" "$hw" "$hc")
     dl=$(printf '%s\n' "$dsk" | while read -r m f z; do [ -n "$m" ] || continue
-        set -- $(rh_disk_floors "$m" "$z"); printf '%s|%s|%s|%s|%s|%s\n' "$m" "$f" "$z" "$(rh_series "$m" | rh_predict "$2" "$hz" "$now")" "$1" "$2"; done)
+        dz=$(( $(rh_fc_hours "$(_rh_disk_id "$m")") * 3600 ))
+        set -- $(rh_disk_floors "$m" "$z"); printf '%s|%s|%s|%s|%s|%s|%s\n' "$m" "$f" "$z" "$(rh_series "$m" | rh_predict "$2" "$dz" "$now")" "$1" "$2" "$dz"; done)
     {   printf 'swap_kb=%s\nswap_total_kb=%s\nmem_total_kb=%s\nmem_pred=%s\n' "$swp" "$swt" "$mtot" "$mpred"
         printf '%s\n' "$dl" | awk -F'|' 'NF { print "disk=" $1 "|" $2 "|" $3 "|" $4 }'
         printf 'at=%s\nmem_kb=%s\nsto_kb=%s\nsto_total_kb=%s\ntemp_mc=%s\nsvc_run=%s\nsvc_down=%s\n' "$now" "$mem" "$sto" "$stot" "$tmp" "${svc%%|*}" "${svc#*|}"
@@ -28692,30 +29123,34 @@ rh_check() {   # a subshell: the loaded config / previous state never leak
     _rh_open() { awk -F'|' -v k="$1" '$2 == k && $4 == "" { f = 1 } END { exit !f }' "$(_rh_ev)" 2>/dev/null; }
     # the conditions true now ("key|event|rank": rank 2 = critical, 1 = low; "-|0" only keeps an open episode open - a
     # problem clears only when it's genuinely fixed: 25% past Warn and no longer predicted)
-    {   [ "$net" = down ] && echo "internet|Internet down"
+    {   [ "$net" = down ] && rh_mon net && echo "internet|Internet down"
         # a failover is an event the checks SEE: the internet moving off the preferred uplink. It stays open (through an
         # outage too) until the internet is back on that uplink; a router on a backup uplink from the start never logs one
         pri=$(rhc_primary)
-        if [ "$via" = "$(_rhc_lan_via)" ] || [ "$RHP_net_via" = "$(_rhc_lan_via)" ]; then :   # an AP / node: no uplinks to fail over between
+        if ! rh_mon fail; then :                                                # WAN failover not monitored
+        elif [ "$via" = "$(_rhc_lan_via)" ] || [ "$RHP_net_via" = "$(_rhc_lan_via)" ]; then :   # an AP / node: no uplinks to fail over between
         elif [ -n "$via" ] && [ "$via" != "$pri" ] && [ "$RHP_net_via" = "$pri" ]; then echo "failover|WAN failover to $via"
         elif [ "$via" != "$pri" ] && { grep -q '^failover|' "$(_rh_run)/pending" 2>/dev/null ||
              awk -F'|' '$2 == "failover" && $4 == "" { f = 1 } END { exit !f }' "$(_rh_ev)" 2>/dev/null; }; then echo "failover|-"; fi
         printf '%s\n' "${svc#*|}" | tr ',' '\n' | sed -n 's/^\(.\{1,\}\)$/svc:\1|\1 down/p'
         mn=$(_rh_mem_note "${mem:-0}" "${swp:-0}" "${swt:-0}" "$aw" "$ac" "$hw" "$hc")
-        if [ "$ml" = crit ]; then echo "memory|Memory critical ($mn)|2"
+        # Monitor off = not checked at all: no condition, so nothing opens (an open one closes)
+        if ! rh_mon mem; then :
+        elif [ "$ml" = crit ]; then echo "memory|Memory critical ($mn)|2"
         elif [ -n "$mpred" ]; then if [ "$mpred" = 0 ]; then echo "memory|Memory low (out now)|1"; else echo "memory|Memory low (out in $(_rh_dur "$mpred"))|1"; fi
         elif [ "$ml" = warn ]; then echo "memory|Memory low ($mn)|1|slow"   # a plain dip: bursts look like this
         elif _rh_open memory && [ "$(_rh_mem_level "${mem:-0}" "${swp:-0}" "${swt:-0}" $((aw * 5 / 4)) "$ac" $((hw * 5 / 4)) "$hc")" != ok ]; then
             echo "memory|-|0"; fi                                              # not yet 25% past Warn: still open
-        printf '%s\n' "$dl" | while IFS='|' read -r m f z p w c; do [ -n "$m" ] || continue
+        printf '%s\n' "$dl" | while IFS='|' read -r m f z p w c dz; do [ -n "$m" ] || continue
             if [ "$m" = /overlay ]; then k=storage; else k="disk:$(_rh_disk_id "$m")"; fi
             n=$(_rh_disk_name "$m"); n=${n:+$n, }
-            if [ "$f" -lt "$c" ]; then echo "$k|Storage critical (${n}$(_rh_kb "$f") free)|2"
+            if ! rh_mon "$(_rh_disk_id "$m")"; then :
+            elif [ "$f" -lt "$c" ]; then echo "$k|Storage critical (${n}$(_rh_kb "$f") free)|2"
             elif [ -n "$p" ]; then if [ "$p" = 0 ]; then echo "$k|Storage low (${n}full now)|1"; else echo "$k|Storage low (${n}full in $(_rh_dur "$p"))|1"; fi
             elif [ "$f" -lt "$w" ]; then echo "$k|Storage low (${n}$(_rh_kb "$f") free)|1"
             elif _rh_open "$k" && [ "$f" -lt $((w * 5 / 4)) ]; then echo "$k|-|0"; fi
         done
-        [ -n "$tmp" ] && [ "$(rhc_level $(( (tmp + 500) / 1000 )) "${RHC_th_tmp_w:-85}" "${RHC_th_tmp_c:-95}" high)" != ok ] && echo "temp|Temperature high ($(( (tmp + 500) / 1000 ))°C)|1"
+        [ -n "$tmp" ] && rh_mon tmp && [ "$(rhc_level $(( (tmp + 500) / 1000 )) "${RHC_th_tmp_w:-85}" "${RHC_th_tmp_c:-95}" high)" != ok ] && echo "temp|Temperature high ($(( (tmp + 500) / 1000 ))°C)|1"
     } > "$r/active"
     # a NEW problem counts only after 3 readings 60 s apart (settled 11-02). Memory merely under Warn ("slow": what a
     # burst looks like) waits 5 minutes between readings; memory falling steadily (a prediction = 20+ minutes of decline)
@@ -28737,15 +29172,17 @@ rh_check() {   # a subshell: the loaded config / previous state never leak
         END { if (cf) print cf > CF }' "$r/active"
     mv "$r/pending.new" "$r/pending"
     _rh_load updates U; _rh_upd_live
-    {   rh_evidence "$now"
-        [ "$RHC_BOOT_KIND" = unexpected ] && echo "$bat|reboot:$bat|Unexpected reboot"
-        [ "$RHU_fw" = update ] && echo "$now|fw:$RHU_fw_new|Firmware update ($RHU_fw_new)"
-        [ "$RHU_agh" = update ] && echo "$now|agh:$RHU_agh_new|AdGuardHome update ($RHU_agh_new)"
-        [ "$RHU_tk" = update ] && echo "$now|tk:$RHU_tk_new|Toolkit update ($RHU_tk_new)"
-        rh_persist_lost "$bat"
+    # a one-off whose check isn't monitored isn't logged (its reading still runs: rh_evidence keeps its place in the logs)
+    _rhu=$(rh_ev_unmonitored)
+    {   rh_evidence "$now" | awk -F'|' -v u=" $_rhu " '($2 ~ /^oom:/ && index(u, " oom ")) || ($2 ~ /^nospace:/ && index(u, " sto ")) { next } { print }'
+        [ "$RHC_BOOT_KIND" = unexpected ] && rh_mon boot && echo "$bat|reboot:$bat|Unexpected reboot"
+        [ "$RHU_fw" = update ] && rh_mon fw && echo "$now|fw:$RHU_fw_new|Firmware update ($RHU_fw_new)"
+        [ "$RHU_agh" = update ] && rh_mon agh && echo "$now|agh:$RHU_agh_new|AdGuardHome update ($RHU_agh_new)"
+        [ "$RHU_tk" = update ] && rh_mon tk && echo "$now|tk:$RHU_tk_new|Toolkit update ($RHU_tk_new)"
+        rh_mon plost && rh_persist_lost "$bat"
         # back in Router mode with settings GL turned off: one event per stay away (its start is the key)
         nm_tick; aps_sync >/dev/null 2>&1; _nma=$(cat "$(_nm_dir)/away" 2>/dev/null); _nmn=$(nm_items | grep -c .)
-        [ -n "$_nma" ] && [ "$_nmn" -gt 0 ] && echo "$now|nmode:$_nma|Back in Router mode ($_nmn setting$([ "$_nmn" = 1 ] || echo s) to restore)"
+        [ -n "$_nma" ] && [ "$_nmn" -gt 0 ] && rh_mon nmode && echo "$now|nmode:$_nma|Back in Router mode ($_nmn setting$([ "$_nmn" = 1 ] || echo s) to restore)"
     } > "$r/once"
     res="NOT SENT"; [ "$RHC_notify" = 1 ] && res=""
     # events: "start|key|event|end|result" - open the new conditions, close the ended ones, add each one-off once
@@ -28771,13 +29208,16 @@ rh_check() {   # a subshell: the loaded config / previous state never leak
     # Low - a reading under Critical runs the check the next minute to escalate the row (retest 2026-11-11: the Beryl and
     # Beryl 7 failed ~3 minutes after Critical, before the next scheduled check); nothing once it's Critical
     _rh_rank() { awk -F'|' -v k="$1" '$2 == k && $4 == "" { r = ($6 == "" ? 1 : $6) } END { print r }' "$(_rh_ev)" 2>/dev/null; }
+    # each line carries its own Forecast (seconds) since 2026-12-18; "horizon" stays for a tick written before that
     {   echo "horizon $hz"
         rk=$(_rh_rank memory)
-        if [ -z "$rk" ]; then echo "avail $aw $ac"; [ "${swt:-0}" -gt 0 ] && echo "mem $hw $hc"
+        if ! rh_mon mem; then :
+        elif [ -z "$rk" ]; then echo "avail $aw $ac $hz"; [ "${swt:-0}" -gt 0 ] && echo "mem $hw $hc $hz"
         elif [ "$rk" -lt 2 ]; then echo "esc avail $ac"; [ "${swt:-0}" -gt 0 ] && echo "esc mem $hc"; fi
-        printf '%s\n' "$dl" | while IFS='|' read -r m f z p w c; do [ -n "$m" ] || continue
+        printf '%s\n' "$dl" | while IFS='|' read -r m f z p w c dz; do [ -n "$m" ] || continue
+            rh_mon "$(_rh_disk_id "$m")" || continue
             if [ "$m" = /overlay ]; then k=storage; else k="disk:$(_rh_disk_id "$m")"; fi; rk=$(_rh_rank "$k")
-            if [ -z "$rk" ]; then echo "$m $w $c"; elif [ "$rk" -lt 2 ]; then echo "esc $m $c"; fi; done
+            if [ -z "$rk" ]; then echo "$m $w $c $dz"; elif [ "$rk" -lt 2 ]; then echo "esc $m $c"; fi; done
     } > "$r/floors"
     rm -f "$r/active" "$r/confirmed" "$r/once"
     rh_notify_run                                                           # phase 2: send what's due
@@ -28794,7 +29234,6 @@ rh_config_set() {   # <key> <value>
     chmod 600 "$RH_DIR/config" 2>/dev/null                                 # it holds the push service's keys: root only
 }
 rh_config_del() { [ -f "$RH_DIR/config" ] || return 0; grep -v "^$1=" "$RH_DIR/config" | ( umask 077; _rh_put "$RH_DIR/config" ); }
-rh_warn_min() { local v; v=$(rh_config_get warn_min); echo "${v:-120}"; }            # (not "| sed s/^$/120/": no line in, no line out)
 rh_service_or_default() { local v; v=$(rh_config_get service); echo "${v:-pushover}"; }
 rh_checks_on() { [ "$(rh_config_get checks)" = 1 ]; }
 rh_beat_on() { [ -n "$(rh_config_get beat_url)" ]; }
@@ -28839,8 +29278,8 @@ echo "$now mem=${m% *} avail=${m#* }$d" >> "$R/samples"; tail -n 120 "$R/samples
 e=$(sed -n 's/^every=//p' "$D/config" | tail -n 1); case "$e" in ''|*[!0-9]*) e=15 ;; esac
 last=$(cat "$R/last_run" 2>/dev/null); case "$last" in ''|*[!0-9]*) last=0 ;; esac
 s=$((e * 60)); c=$(cat "$R/confirm" 2>/dev/null); case "$c" in ''|*[!0-9]*) ;; *) [ "$c" -lt "$s" ] && s=$c ;; esac   # a problem waiting to be confirmed: sooner
-# between checks, watch the floors the last check wrote ("<key> <warn kB> <critical kB>", "horizon <s>"): a reading under
-# its Warn floor, or one whose last 20 minutes (the prediction's own minimum) reach Critical within the warning time,
+# between checks, watch the floors the last check wrote ("<key> <warn kB> <critical kB> <forecast s>"): a reading under
+# its Warn floor, or one whose last 20 minutes (the prediction's own minimum) reach Critical within its Forecast,
 # brings the next check forward to 5 minutes. A problem logged at Low ("esc <key> <critical kB>") under its Critical
 # floor brings it to the next minute, to escalate the row. The check decides; this only makes it come sooner.
 f=$(awk -v now="$now" -v S="$R/samples" '
@@ -28851,7 +29290,8 @@ f=$(awk -v now="$now" -v S="$R/samples" '
     $1 == "esc" { if (($2 in v) && v[$2] < $3 + 0) x = 2; next }
     { k = $1; if (!(k in v) || x) next
       if (v[k] < $2 + 0) { x = 1; next }
-      if ((k in o) && o[k] > v[k] && h > 0) { r = (o[k] - v[k]) / (now - ot[k]); if ((v[k] - $3) / r <= h) x = 1 } }
+      hh = ($4 != "" ? $4 + 0 : h)                                     # its own Forecast, else the old shared horizon
+      if ((k in o) && o[k] > v[k] && hh > 0) { r = (o[k] - v[k]) / (now - ot[k]); if ((v[k] - $3) / r <= hh) x = 1 } }
     END { if (x) print x }' "$R/floors" 2>/dev/null)
 [ "$f" = 2 ] && [ "$s" -gt 60 ] && s=60
 [ "$f" = 1 ] && [ "$s" -gt 300 ] && s=300
@@ -29081,13 +29521,28 @@ rh_notify_run() {
 
 # ---- the Notifications screen (item 4; decision 1's agreed frame) ----
 # the events, in Notification Events order: "<setting>|<name>|<group>"
-rh_events_list() {
-    printf '%s\n' "fw|Firmware update|Updates" "plost|Persistence lost|Updates" "agh|AdGuardHome update|Updates" "tk|Toolkit update|Updates" \
-        "net|Internet down / back|Connectivity" "fail|WAN failover|Connectivity" \
-        "svc|Service down / back|System" "sto|Storage low or critical|System" "mem|Memory low or critical|System" "tmp|Temperature high|System" \
+rh_events_list() {   # grouped like Health Checks (2026-12-18): Resources, Services, Connectivity, Updates, System
+    printf '%s\n' "mem|Memory low or critical|Resources" "sto|Storage low or critical|Resources" "tmp|Temperature high or critical|Resources" \
+        "svc|Service down / back|Services" "net|Internet down / back|Connectivity" "fail|WAN failover|Connectivity" \
+        "fw|Firmware update|Updates" "plost|Persistence lost|Updates" "agh|AdGuardHome update|Updates" "tk|Toolkit update|Updates" \
         "boot|Unexpected reboot|System" "oom|Out of memory|System" "nmode|Back in Router mode|System"
 }
-rh_ev_counts() { local k on=0 b=0 t=0 v; for k in $(rh_events_list | cut -d'|' -f1); do t=$((t + 1)); v=$(rh_ev_setting "$k"); [ "$v" != off ] && on=$((on + 1)); [ "$v" = bypass ] && b=$((b + 1)); done; echo "$on $t $b"; }
+rh_svc_monitored() { rh_svc_list | awk -F'|' -v off=" $(rh_svc_unmonitored) " '$4 != "off" && !index(off, " " $1 " ") { n++ } END { print n + 0 }'; }   # how many
+rh_ev_unmonitored() {   # -> the event kinds whose checks are ALL off (Set Thresholds / Choose Monitored Checks): they can't happen
+  (
+    _rh_load config C; o=""
+    for k in mem tmp net fail fw plost agh tk boot oom nmode; do rh_mon "$k" || o="$o $k"; done
+    rh_thresh_rows | awk -F'|' '$2 == "disk" { t++; if ($8 != "0") w++ } END { exit !(t > 0 && w == 0) }' && o="$o sto"
+    [ "$(rh_svc_monitored)" = 0 ] && o="$o svc"
+    echo $o
+  )
+}
+rh_ev_counts() {   # -> "<notifying> <events> <ignoring the schedule>" - an event that can't happen (not monitored) doesn't notify
+    local k on=0 b=0 t=0 v u; u=" $(rh_ev_unmonitored) "
+    for k in $(rh_events_list | cut -d'|' -f1); do t=$((t + 1)); case "$u" in *" $k "*) continue ;; esac
+        v=$(rh_ev_setting "$k"); [ "$v" != off ] && on=$((on + 1)); [ "$v" = bypass ] && b=$((b + 1)); done
+    echo "$on $t $b"
+}
 rh_notif_status() {
   (
     _rh_load config C
@@ -29096,6 +29551,20 @@ rh_notif_status() {
     if [ "$RHC_notify" = 1 ] && [ "$RHC_checks" = 1 ]; then v="${GREEN}ENABLED${RESET}"
     elif [ "$RHC_notify" = 1 ]; then v="${GREY}DISABLED${RESET} (health checks off)"; else v="${GREY}DISABLED${RESET}"; fi
     printf '   %-18s%b\n' "Notifications:" "$v"
+    # the page's card order (2026-12-19): Events, Delivery + Schedule, then the push service
+    # what only takes effect while notifications are on reads grey (inactive) while they're off - the rows stay, so
+    # the screen keeps its shape and the Events / Schedule items below have their context (Vincent 2026-11-19)
+    s="$BLUE"; [ "$RHC_notify" = 1 ] && [ "$RHC_checks" = 1 ] || s="$GREY"
+    set -- $(rh_ev_counts)
+    if [ "$1" = 0 ]; then printf '   %-18s%bNONE%b\n' "Events:" "$GREY" "$RESET"
+    elif [ "$3" = 0 ]; then printf '   %-18s%b%s of %s%b\n' "Events:" "$s" "$1" "$2" "$RESET"
+    else printf '   %-18s%b%s of %s (%s ignore schedule)%b\n' "Events:" "$s" "$1" "$2" "$3" "$RESET"; fi
+    z=$(date +%Z)
+    case "$RHC_delivery" in summary) v="DAILY SUMMARY (${RHC_sum_at:-08:00} $z)" ;; both) v="IMMEDIATE + SUMMARY (${RHC_sum_at:-08:00} $z)" ;; *) v=IMMEDIATE ;; esac
+    printf '   %-18s%b%s%b\n' "Delivery:" "$s" "$v" "$RESET"
+    n=0; c=0; for d in mon tue wed thu fri sat sun; do eval "v=\${RHC_sched_$d:-all}"; [ "$v" = off ] || n=$((n + 1)); [ "$v" = all ] || c=1; done
+    if [ "$c" = 0 ]; then v="ALL DAYS"; else v="CUSTOM ($n of 7 days)"; fi
+    printf '   %-18s%b%s%b\n' "Schedule:" "$s" "$v" "$RESET"
     case "$RHC_service" in
         pushover) printf '   %-18s%bPUSHOVER (%s)%b\n' "Service:" "$BLUE" "${RHC_po_device:-all devices}" "$RESET" ;;
         pagerduty) printf '   %-18s%bPAGERDUTY%b\n' "Service:" "$BLUE" "$RESET" ;;
@@ -29103,21 +29572,11 @@ rh_notif_status() {
         *)        printf '   %-18s%bNOT SET UP%b\n' "Service:" "$GREY" "$RESET" ;;
     esac
     [ -n "$RHC_service" ] && printf '   %-18s%b%s%b\n' "Router name:" "$BLUE" "$(_rh_host)" "$RESET"
-    z=$(date +%Z)
-    case "$RHC_delivery" in summary) v="DAILY SUMMARY (${RHC_sum_at:-08:00} $z)" ;; both) v="IMMEDIATE + SUMMARY (${RHC_sum_at:-08:00} $z)" ;; *) v=IMMEDIATE ;; esac
-    # what only takes effect while notifications are on reads grey (inactive) while they're off - the rows stay, so
-    # the screen keeps its shape and the Schedule / Events items below have their context (Vincent 2026-11-19)
-    s="$BLUE"; [ "$RHC_notify" = 1 ] && [ "$RHC_checks" = 1 ] || s="$GREY"
-    printf '   %-18s%b%s%b\n' "Delivery:" "$s" "$v" "$RESET"
-    n=0; c=0; for d in mon tue wed thu fri sat sun; do eval "v=\${RHC_sched_$d:-all}"; [ "$v" = off ] || n=$((n + 1)); [ "$v" = all ] || c=1; done
-    if [ "$c" = 0 ]; then v="ALL DAYS"; else v="CUSTOM ($n of 7 days)"; fi
-    printf '   %-18s%b%s%b\n' "Schedule:" "$s" "$v" "$RESET"
-    set -- $(rh_ev_counts); printf '   %-18s%b%s of %s (%s bypass)%b\n' "Events:" "$s" "$1" "$2" "$3" "$RESET"
   )
 }
 rh_notif_enable() {   # 0 when notifications end up on
     local a
-    [ -n "$(rh_config_get service)" ] || { print_error "Set up a push service first (Set Up Push Service, option 2)"; return 1; }
+    [ -n "$(rh_config_get service)" ] || { print_error "Set up a push service first (Set Up Push Service, option 4)"; return 1; }
     if ! rh_checks_on; then
         printf "Notifications need health checks. Enable health checks too? [Y/n]: "; read -r a; printf "\n"
         case "$a" in n|N|0) print_info "No change"; return 1 ;; esac
@@ -29186,16 +29645,16 @@ rh_notif_setup() {   # the menu's questions (the typed-answer standard), then rh
 }
 rh_notif_test_text() { set -- $(rh_ev_counts); echo "Alerts for $1 events will come here"; }
 rh_notif_test() {
-    [ -n "$(rh_config_get service)" ] || { print_error "Set up a push service first (Set Up Push Service, option 2)"; return 0; }
+    [ -n "$(rh_config_get service)" ] || { print_error "Set up a push service first (Set Up Push Service, option 4)"; return 0; }
     if spin_run "Sending a test notification" rh_push "Test message" "$(rh_notif_test_text)" 0; then _rh_sent; print_success "Test message sent"
-    else print_error "The test message wasn't accepted: check the push service (Set Up Push Service, option 2)"; fi
+    else print_error "The test message wasn't accepted: check the push service (Set Up Push Service, option 4)"; fi
 }
-# ---- Notification Events: a row cycles Off -> Notify -> Notify + Bypass -> Off; nothing is saved until Confirm ----
+# ---- Notification Events: a row cycles Off -> Notify -> Notify + Ignore Schedule -> Off; nothing is saved until Confirm ----
 _rh_plan_ev() {   # <saved> <staged> -> "<planned action>|<tone>"
     [ "$1" = "$2" ] && { echo "No Change|grey"; return 0; }
     case "$1>$2" in
-        off\>on) echo "> Add Notify|green" ;; off\>bypass) echo "> Add Notify + Bypass|green" ;; on\>bypass) echo "> Add Bypass|green" ;;
-        bypass\>on) echo "> Remove Bypass|red" ;; on\>off) echo "> Remove Notify|red" ;; *) echo "> Remove Notify + Bypass|red" ;;
+        off\>on) echo "> Add Notify|green" ;; off\>bypass) echo "> Add Notify + Ignore Schedule|green" ;; on\>bypass) echo "> Add Ignore Schedule|green" ;;
+        bypass\>on) echo "> Remove Ignore Schedule|red" ;; on\>off) echo "> Remove Notify|red" ;; *) echo "> Remove Notify + Ignore Schedule|red" ;;
     esac
 }
 _rh_plan_day() {   # <saved> <staged> -> "<planned action>|<tone>" - the planned-action words: > Enable / > Disable / > Change to
@@ -29204,31 +29663,42 @@ _rh_plan_day() {   # <saved> <staged> -> "<planned action>|<tone>" - the planned
     elif [ "$1" = off ]; then echo "> Enable $w|green"; else echo "> Change to $w|green"; fi
 }
 _rh_line() { awk -v n="$1" 'BEGIN { printf " "; for (i = 0; i < n; i++) printf "─"; printf "\n" }'; }
-rh_choose_page() {   # <staged "k=v ..."> - the table, key bar and prompt
-    local st="$1" i=0 g="" k nm grp v s0 pl hdr bar
-    hdr=$(printf ' %-6s%-8s%-8s%-26s%s' "" Notify Bypass Event "Planned Action")
+_rh_widest() { sed "s/$(printf '\033')\[[0-9;]*m//g" | awk '{ t = $0; c = length($0); c -= gsub(/[\200-\277]/, "", t); if (c > x) x = c } END { print x - 1 }'; }   # stdin -> a divider's dash count (the widest line, less its leading space)
+rh_choose_page() {   # <staged "k=v ..."> [kinds that can't happen] - the table, key bar and prompt
+    local st="$1" uw=" ${2:-} " i=0 g="" k nm grp v s0 pl hdr bar sm rows w
+    hdr=$(printf ' %-6s%-8s%-17s%-35s%s' "" Notify "Ignore Schedule" Event "Planned Action")
     bar=" [A] All   [N] None   [#] Toggle   [C] Confirm   [0] Cancel   [?] Help"
-    printf '%s\n' "$hdr"; _rh_line 72
-    rh_events_list | while IFS='|' read -r k nm grp; do
+    sm=$(rh_svc_monitored)
+    rows=$(rh_events_list | while IFS='|' read -r k nm grp; do
         i=$((i + 1)); [ "$grp" != "$g" ] && { [ -n "$g" ] && printf '\n'; printf ' %b%s%b\n' "$HDR2" "$grp" "$RESET"; g=$grp; }
         v=$(printf '%s\n' $st | sed -n "s/^$k=//p"); s0=$(rh_ev_setting "$k"); pl=$(_rh_plan_ev "$s0" "$v")
-        case "$v" in off) a="[ ]"; b="[ ]" ;; on) a="[✓]"; b="[ ]" ;; *) a="[✓]"; b="[✓]" ;; esac
-        printf ' %-6s  %s     %s   %-24s  %b%s%b\n' "$i." "$a" "$b" "$nm" "$(_tone_color "${pl#*|}")" "${pl%|*}" "$RESET"
-    done
-    _rh_line 72; printf '%s\n' "$bar"
+        case "$v" in (off) a="[ ]"; b="[ ]" ;; (on) a="[✓]"; b="[ ]" ;; (*) a="[✓]"; b="[✓]" ;; esac   # (x): a case inside $( )
+        # its checks aren't monitored (Set Thresholds / Choose Monitored Checks), so it can't happen: grey, with why
+        case "$uw" in (*" $k "*) printf ' %b%-6s %s%9s%s%9s%s (not monitored)%b\n' "$GREY" "$i." "$a" "" "$b" "" "$nm" "$RESET"; continue ;; esac
+        [ "$k" = svc ] && nm="$nm ($sm monitored)"
+        printf ' %-6s %s%9s%s%9s%-35s%b%s%b\n' "$i." "$a" "" "$b" "" "$nm" "$(_tone_color "${pl#*|}")" "${pl%|*}" "$RESET"
+    done)
+    w=$(printf '%s\n%s\n%s\n' "$hdr" "$rows" "$bar" | _rh_widest)   # the divider: the widest line (the divider rule)
+    printf '%s\n' "$hdr"; _rh_line "$w"; printf '%s\n' "$rows"; _rh_line "$w"; printf '%s\n' "$bar"
     printf '\n Choose [1-%s/A/N/C/0/?]: ' "$(rh_events_list | grep -c .)"
 }
+_rh_ev_why() { case "$1" in mem) echo "Memory isn't" ;; tmp) echo "Temperature isn't" ;; sto) echo "No disk is" ;; svc) echo "No service is" ;;
+    net) echo "Internet isn't" ;; fail) echo "WAN failover isn't" ;; fw) echo "Firmware isn't" ;; plost) echo "Persistence isn't" ;;
+    agh) echo "AdGuardHome isn't" ;; tk) echo "Toolkit isn't" ;; boot) echo "Unexpected reboots aren't" ;; oom) echo "Out of memory isn't" ;; *) echo "Router mode isn't" ;; esac; }
 rh_choose_events() {
-    local st="" k c n t v ch
+    local st="" k c n t v ch uw
+    uw=$(rh_ev_unmonitored)
     for k in $(rh_events_list | cut -d'|' -f1); do st="$st $k=$(rh_ev_setting "$k")"; done
     t=$(rh_events_list | grep -c .)
     while true; do
         clear; print_centered_header "Notification Events"
-        rh_choose_page "$st"; read -r c || return 0; printf "\n"
+        rh_choose_page "$st" "$uw"; read -r c || return 0; printf "\n"
         case "$c" in
             0) return 0 ;;                                       # the editors' Cancel: quiet (Package Manager, Lists Manager)
-            a|A) st=$(for k in $(rh_events_list | cut -d'|' -f1); do printf ' %s=on' "$k"; done) ;;
-            n|N) st=$(for k in $(rh_events_list | cut -d'|' -f1); do printf ' %s=off' "$k"; done) ;;
+            # All / None leave an event that can't happen (not monitored) as it is (it can't be toggled)
+            a|A|n|N) case "$c" in a|A) n=on ;; *) n=off ;; esac
+                 st=$(for k in $(rh_events_list | cut -d'|' -f1); do
+                     case " $uw " in (*" $k "*) printf ' %s=%s' "$k" "$(printf '%s\n' $st | sed -n "s/^$k=//p")" ;; (*) printf ' %s=%s' "$k" "$n" ;; esac; done) ;;
             c|C) ch=0; for v in $st; do k=${v%%=*}; [ "${v#*=}" = "$(rh_ev_setting "$k")" ] || ch=$((ch + 1)); done
                  if [ "$ch" = 0 ]; then print_info "No changes to apply"; sleep 2; continue; fi
                  for v in $st; do k=${v%%=*}; [ "${v#*=}" = "$(rh_ev_setting "$k")" ] || rh_config_set "ev_$k" "${v#*=}"; done
@@ -29238,11 +29708,58 @@ rh_choose_events() {
             *[!0-9]*|'') print_error "Invalid option"; sleep 1 ;;
             *) if [ "$c" -ge 1 ] && [ "$c" -le "$t" ]; then
                    k=$(rh_events_list | sed -n "${c}p" | cut -d'|' -f1); v=$(printf '%s\n' $st | sed -n "s/^$k=//p")
+                   case " $uw " in *" $k "*)
+                       print_info "$(_rh_ev_why "$k") monitored, so this event can't happen"; sleep 2; continue ;; esac
                    case "$v" in off) v=on ;; on) v=bypass ;; *) v=off ;; esac
                    st=$(printf '%s\n' $st | sed "s/^$k=.*/$k=$v/" | tr '\n' ' ')
                else print_error "Invalid option"; sleep 1; fi ;;
         esac
     done
+}
+show_choose_checks_help() {
+    show_paged "Choose Monitored Checks - Help" << 'HELPEOF'
+Choose Monitored Checks - Quick Help
+
+What it does
+────────────
+Picks what the health checks look at. A check that's monitored shows on the
+Overview, goes into Event History when something's wrong, and can send a
+notification. One that isn't monitored isn't checked at all: no row, no event,
+no notification. Memory, Storage and Temperature are set in Set Thresholds.
+
+The groups
+──────────
+• Services - the router's own (DNS, SSH, the Admin Panel), GL's apps and the
+  toolkit's features: DOWN when one that should run has stopped.
+• Connectivity - Internet down / back, and WAN failover.
+• Updates - Firmware, Persistence (what an update would remove), AdGuardHome
+  and the toolkit.
+• System - Unexpected reboots, Out of memory, and back in Router mode.
+{cli}
+
+Keys
+────
+• A number - Monitor on or off for that check.
+• All - monitor every check in the group. None - monitor none.
+• Confirm - save. Cancel - leave without saving.
+Planned Action shows what Confirm will change.
+{/cli}
+{web}
+
+Switches
+────────
+• Each check's Monitor switch, and the one under Monitor for every check.
+• Apply - save (pale until a switch changes).
+Planned Action shows what Apply will change.
+{/web}
+
+Can't be monitored
+──────────────────
+A service switched off on purpose can't be monitored, and is monitored again as
+soon as it's switched back on: SSH or another GL app switched off in GL's own
+pages, DNS in Access Point mode, or a toolkit feature that's disabled. Its row is
+grey and says why. Only installed services are listed.
+HELPEOF
 }
 # ---- Set Notification Schedule: a day cycles Off -> All day -> Specific hours -> Off; [D] Set Delivery; Confirm saves ----
 _rh_is_hm() { case "$1" in [0-1][0-9]:[0-5][0-9]|2[0-3]:[0-5][0-9]) return 0 ;; *) return 1 ;; esac; }
@@ -29336,18 +29853,18 @@ rh_notifications() {
         rh_notif_status; printf "\n"
         if rh_notify_on; then a="Disable Notifications"; else a="Enable Notifications"; fi
         printf "%s%s%s\n" "$N1" "$NSEP" "$a"
-        printf "%s%sSet Up Push Service\n" "$N2" "$NSEP"
-        printf "%s%sChoose Notification Events\n" "$N3" "$NSEP"
-        printf "%s%sSet Notification Schedule\n" "$N4" "$NSEP"
+        printf "%s%sChoose Notification Events\n" "$N2" "$NSEP"   # the page's card order (2026-12-19): what, when, then where
+        printf "%s%sSet Notification Schedule\n" "$N3" "$NSEP"
+        printf "%s%sSet Up Push Service\n" "$N4" "$NSEP"
         printf "%s%sSend Test Notification\n" "$N5" "$NSEP"
         printf "%s%sBack\n" "$N0" "$NSEP"
         printf "%s Help\n" "$NQ"
         printf "\nChoose [1-5/0/?]: "; read -r c || return 0; printf "\n"
         case "$c" in
             1) rh_notif_toggle; press_any_key ;;
-            2) rh_notif_setup; pause_unless_cancelled $? ;;
-            3) rh_choose_events ;;
-            4) rh_notif_schedule ;;
+            2) rh_choose_events ;;
+            3) rh_notif_schedule ;;
+            4) rh_notif_setup; pause_unless_cancelled $? ;;
             5) rh_notif_test; press_any_key ;;
             0) return 0 ;;
             \?|h|H|❓) show_notifications_help ;;
@@ -29366,6 +29883,11 @@ rh_notices() {   # <cli|web>
         echo "warning|Health check is STALE: health checks stopped at $t, so no alerts will send"
     fi
     if [ "$1" = web ]; then w="on the Event History tab"; else w="in Event History (option 4)"; fi
+    if [ "$RHC_checks" = 1 ] && rh_nothing_monitored; then
+        if [ "$1" = web ]; then echo "warning|Nothing is monitored: choose what to monitor on the Health Checks tab"
+        else echo "warning|Nothing is monitored: choose what to monitor in Health Checks (option 1)"; fi
+    fi
+    rh_mon boot || RHS_unexp=0                                              # Unexpected reboots not monitored: no notice
     case "${RHS_unexp:-0}" in
         0) ;;
         1) echo "warning|Last boot is UNEXPECTED: acknowledge it $w" ;;
@@ -29377,9 +29899,11 @@ rh_notices() {   # <cli|web>
 rh_screen() {   # everything under the title: notices, then System | Internet over Updates | Monitoring
     local rows; rows=$(rh_rows)
     rh_notices cli | _cli_notices
-    rh_band System "$(printf '%s\n' "$rows" | sed -n 's/^sys|//p')" Internet "$(printf '%s\n' "$rows" | sed -n 's/^net|//p')"
+    # a group with nothing monitored keeps its place in the bands, one grey row saying so (the page drops its card)
+    _rhg() { printf '%s\n' "$rows" | sed -n "s/^$1|//p" | grep . || echo "0|Monitored|NONE|grey|"; }
+    rh_band System "$(_rhg sys)" Internet "$(_rhg net)"
     printf "\n"
-    rh_band Updates "$(printf '%s\n' "$rows" | sed -n 's/^upd|//p')" Monitoring "$(printf '%s\n' "$rows" | sed -n 's/^mon|//p')"
+    rh_band Updates "$(_rhg upd)" Monitoring "$(_rhg mon)"
 }
 # The main menu's ONE notice (decision 3 b): saved by each check as "tone|counts" (the menu redraws often - it must stay
 # cheap), and "stale" worked out here, because a stopped checker can't save anything. Not Persisted never raises it.
@@ -29420,7 +29944,7 @@ rh_history_page() {   # <page> - the notice, the framed table and the realtime f
     local p="${1:-1}" pages rows u ev hdr foot plain w line t e st r sc rc
     rows=$(rh_event_rows); pages=$(_rh_hist_pages)
     [ "$p" -gt "$pages" ] && p=$pages; [ "$p" -lt 1 ] && p=1
-    u=$(rh_boot_counts); u=${u%%|*}
+    u=$(rh_boot_counts); u=${u%%|*}; rh_mon boot || u=0                    # not monitored: nothing to acknowledge
     case "$u" in 0) ;; 1) _cli_notice "warning|Unexpected reboots: 1 needs acknowledging" ;; *) _cli_notice "warning|Unexpected reboots: $u need acknowledging" ;; esac
     ev=$(printf '%s\n' "$rows" | awk -F'|' 'length($2) > m { m = length($2) } END { print (m < 20 ? 22 : m + 2) }')
     hdr=$(printf '   %-22s%-*s%-14s%s' Time "$ev" Event Status Result)
@@ -29728,14 +30252,20 @@ rh_hc_status() {
   (
     _rh_load config C; _rh_load state S; now=${RH_NOW:-$(date +%s)}
     printf ' %bSTATUS%b\n' "$CYAN" "$RESET"
-    if [ "$RHC_checks" = 1 ]; then printf '   %-18s%b\n' "Health checks:" "${GREEN}ENABLED${RESET}"; c=$BLUE
-    else printf '   %-18s%b\n' "Health checks:" "${GREY}DISABLED${RESET}"; c=$GREY; fi
-    # the interval is kept while they're off: grey then (it applies once they're on) - the kept-setting rule
-    printf '     %-16s%b%s%b\n' "Check every:" "$c" "$(_rh_every "${RHC_every:-15}" | sed 's/^every //')" "$RESET"
+    if [ "$RHC_checks" != 1 ]; then printf '   %-17s%b\n' "Health checks:" "${GREY}DISABLED${RESET}"; c=$GREY
+    elif rh_nothing_monitored; then printf '   %-17s%b (nothing monitored)\n' "Health checks:" "${YELLOW}ENABLED${RESET}"; c=$BLUE   # rule B: on, doing nothing
+    else printf '   %-17s%b\n' "Health checks:" "${GREEN}ENABLED${RESET}"; c=$BLUE; fi
+    # the interval and what's monitored are kept while checks are off: grey then (they apply once they're on) - the kept-setting rule
+    printf '     %-15s%b%s%b\n' "Check every:" "$c" "$(_rh_every "${RHC_every:-15}" | sed 's/^every //')" "$RESET"
     if [ -z "$RHS_at" ]; then v="${BLUE}-${RESET}"
     elif [ "$RHC_checks" = 1 ] && [ $(( now - RHS_at )) -gt $(( ${RHC_every:-15} * 120 )) ]; then v="${YELLOW}STALE${RESET} ($(_rh_time "$RHS_at"))"
     else v="${BLUE}$(_rh_time "$RHS_at")${RESET}"; fi
-    printf '     %-16s%b\n' "Last check:" "$v"
+    printf '     %-15s%b\n' "Last check:" "$v"
+    printf '\n %bMONITORED%b\n' "$CYAN" "$RESET"
+    rh_mon_groups | while IFS='|' read -r g v tn why; do
+        if [ "$tn" = grey ] || [ "$RHC_checks" != 1 ]; then x=$GREY; else x=$BLUE; fi
+        printf '   %-17s%b%s%b%s\n' "$g:" "$x" "$v" "$RESET" "${why:+ ($why)}"
+    done
   )
 }
 rh_health_checks() {
@@ -29748,17 +30278,103 @@ rh_health_checks() {
         printf "%s%s%s\n" "$N2" "$NSEP" "$a"
         printf "%s%sSet Thresholds\n" "$N3" "$NSEP"
         printf "%s%sSet Check Interval\n" "$N4" "$NSEP"   # kept while checks are off too (its STATUS row greys) - Vincent 2026-11-20
+        printf "%s%sChoose Monitored Checks\n" "$N5" "$NSEP"
         printf "%s%sBack\n" "$N0" "$NSEP"
         printf "%s Help\n" "$NQ"
-        printf "\nChoose [1-4/0/?]: "; read -r c || return 0; printf "\n"
+        printf "\nChoose [1-5/0/?]: "; read -r c || return 0; printf "\n"
         case "$c" in
             1) spin_run "Checking router health" rh_check_now ;;
             2) rh_sched_toggle; press_any_key ;;
             3) rh_set_thresholds ;;
             4) rh_sched_interval; pause_unless_cancelled $? ;;
+            5) rh_choose_checks ;;
             0) return 0 ;;
             \?|h|H|❓) show_health_checks_help ;;
             *) print_error "Invalid option"; sleep 1 ;;
+        esac
+    done
+}
+# ---- Choose Monitored Checks (Health Checks item 5): a row per group, then a group's picker - Monitor per check, the
+# editors' keys ([A] [N] [#] [C] [0]); a check that can't be monitored (a service switched off on purpose) greys with why ----
+rh_choose_checks() {
+    local c g
+    while true; do
+        clear; print_centered_header "Choose Monitored Checks"
+        printf ' %bSTATUS%b\n' "$CYAN" "$RESET"
+        rh_mon_groups | grep -v '^Resources|' | while IFS='|' read -r g v tn why; do
+            if [ "$tn" = grey ]; then x=$GREY; else x=$BLUE; fi
+            printf '   %-16s%b%s%b%s\n' "$g:" "$x" "$v" "$RESET" "${why:+ ($why)}"
+        done
+        printf "\n%s%sServices\n" "$N1" "$NSEP"
+        printf "%s%sConnectivity\n" "$N2" "$NSEP"
+        printf "%s%sUpdates\n" "$N3" "$NSEP"
+        printf "%s%sSystem\n" "$N4" "$NSEP"
+        printf "%s%sBack\n" "$N0" "$NSEP"
+        printf "%s Help\n" "$NQ"
+        printf "\nChoose [1-4/0/?]: "; read -r c || return 0; printf "\n"
+        case "$c" in
+            1) rh_monitor_group Services ;; 2) rh_monitor_group Connectivity ;; 3) rh_monitor_group Updates ;; 4) rh_monitor_group System ;;
+            0) return 0 ;;
+            \?|h|H|❓) show_choose_checks_help ;;
+            *) print_error "Invalid option"; sleep 1 ;;
+        esac
+    done
+}
+_rh_mon_pref() { [ "$(rh_config_get "mon_$1")" = 0 ] && echo 0 || echo 1; }   # <id> -> 1 monitored / 0
+_rh_plan_mon() { if [ "$1" = "$2" ]; then echo "No Change|grey"; elif [ "$2" = 1 ]; then echo "> Start Monitoring|green"; else echo "> Stop Monitoring|red"; fi; }
+rh_monitor_page() {   # <group> <rows> <staged " id=1|0 ..."> - the table, key bar and prompt
+    local G="$1" L="$2" st="$3" i=0 g="" grp sub id nm w tn why lk v s0 pl m cur col n x hdr bar rows
+    col=Check; [ "$G" = Services ] && col=Service
+    hdr=$(printf ' %-8s%-9s%-21s%-33s%s' "" Monitor "$col" Current "Planned Action")
+    bar=" [A] All   [N] None   [#] Toggle   [C] Confirm   [0] Cancel   [?] Help"
+    rows=$(printf '%s\n' "$L" | while IFS='|' read -r grp sub id nm w tn why lk; do
+        i=$((i + 1)); [ -n "$sub" ] && [ "$sub" != "$g" ] && { [ -n "$g" ] && printf '\n'; printf ' %b%s%b\n' "$HDR2" "$sub" "$RESET"; g=$sub; }
+        v=$(printf '%s\n' $st | sed -n "s/^$id=//p"); if [ "$v" = 1 ] && [ "$lk" != 1 ]; then m="[✓]"; else m="[ ]"; fi
+        cur="$w${why:+ ($why)}"
+        # can't be monitored: the row greys with why (blocked = grey with the reason), nothing planned
+        if [ "$lk" = 1 ]; then printf ' %b%-6s  %s      %-21s%s%b\n' "$GREY" "$i." "$m" "$nm" "$cur" "$RESET"; continue; fi
+        s0=$(_rh_mon_pref "$id"); pl=$(_rh_plan_mon "$s0" "$v")
+        if [ "$tn" = fact ]; then x=$BLUE; else x=$(_tone_color "$tn"); fi
+        # Current takes 33 columns (at least one space before Planned Action): the padding counts characters, not bytes
+        n=$(printf '%s' "$cur" | awk '{ t = $0; n = length($0); n -= gsub(/[\200-\277]/, "", t); print n }'); n=$((33 - n)); [ "$n" -lt 1 ] && n=1
+        printf ' %-6s  %s      %-21s%b%s%b%s%*s%b%s%b\n' "$i." "$m" "$nm" "$x" "$w" "$RESET" "${why:+ ($why)}" "$n" "" \
+            "$(_tone_color "${pl#*|}")" "${pl%|*}" "$RESET"
+    done)
+    n=$(printf '%s\n%s\n%s\n' "$hdr" "$rows" "$bar" | _rh_widest)   # the divider: the widest line (the divider rule)
+    printf '%s\n' "$hdr"; _rh_line "$n"; printf '%s\n' "$rows"; _rh_line "$n"; printf '%s\n' "$bar"
+    printf '\n Choose [1-%s/A/N/C/0/?]: ' "$(printf '%s\n' "$L" | grep -c .)"
+}
+rh_monitor_group() {   # <Services|Connectivity|Updates|System>
+    local G="$1" L st="" id c t v r ch k lk
+    L=$(rh_mon_rows | awk -F'|' -v g="$G" '$1 == g')
+    for id in $(printf '%s\n' "$L" | cut -d'|' -f3); do st="$st $id=$(_rh_mon_pref "$id")"; done
+    t=$(printf '%s\n' "$L" | grep -c .)
+    while true; do
+        clear; print_centered_header "Monitored Checks - $G"
+        rh_monitor_page "$G" "$L" "$st"; read -r c || return 0; printf "\n"
+        case "$c" in
+            0) return 0 ;;                                       # the editors' Cancel: quiet
+            # All / None leave a check that can't be monitored as it is
+            a|A|n|N) case "$c" in a|A) v=1 ;; *) v=0 ;; esac
+                 st=$(printf '%s\n' "$L" | while IFS='|' read -r _ _ id _ _ _ _ lk; do
+                     if [ "$lk" = 1 ]; then printf ' %s=%s' "$id" "$(printf '%s\n' $st | sed -n "s/^$id=//p")"; else printf ' %s=%s' "$id" "$v"; fi; done) ;;
+            c|C) ch=0; for v in $st; do r=$(printf '%s\n' "$L" | awk -F'|' -v i="${v%%=*}" '$3 == i { print $8 }'); [ "$r" = 1 ] && continue
+                     [ "${v#*=}" = "$(_rh_mon_pref "${v%%=*}")" ] || ch=$((ch + 1)); done
+                 if [ "$ch" = 0 ]; then print_info "No changes to apply"; sleep 2; continue; fi
+                 for v in $st; do id=${v%%=*}; r=$(printf '%s\n' "$L" | awk -F'|' -v i="$id" '$3 == i { print $8 }'); [ "$r" = 1 ] && continue
+                     [ "${v#*=}" = "$(_rh_mon_pref "$id")" ] && continue
+                     if [ "${v#*=}" = 0 ]; then rh_config_set "mon_$id" 0; else rh_config_del "mon_$id"; fi; done
+                 _rh_state_svc_refresh
+                 if [ "$ch" = 1 ]; then print_success "Monitored checks saved (1 change)"; else print_success "Monitored checks saved ($ch changes)"; fi
+                 press_any_key; return 0 ;;
+            \?|h|H|❓) show_choose_checks_help ;;
+            *[!0-9]*|'') print_error "Invalid option"; sleep 1 ;;
+            *) if [ "$c" -ge 1 ] && [ "$c" -le "$t" ]; then
+                   r=$(printf '%s\n' "$L" | sed -n "${c}p"); id=$(printf '%s' "$r" | cut -d'|' -f3)
+                   case "$r" in *"|1") print_info "$(printf '%s' "$r" | cut -d'|' -f4) is $(printf '%s' "$r" | cut -d'|' -f7), so it can't be monitored"; sleep 2; continue ;; esac
+                   v=$(printf '%s\n' $st | sed -n "s/^$id=//p"); [ "$v" = 1 ] && v=0 || v=1
+                   st=$(printf '%s\n' $st | sed "s/^$id=.*/$id=$v/" | tr '\n' ' ')
+               else print_error "Invalid option"; sleep 1; fi ;;
         esac
     done
 }
@@ -29800,42 +30416,70 @@ rh_remote_monitoring() {
     done
 }
 # ---- Set Thresholds (item 3): the early warning, then one row per metric - AUTO or CUSTOM ----
-rh_thresh_rows() {   # "label|kind|id|mode|warn|critical|now" - Memory, the flash, every other disk, Temperature
+rh_thresh_rows() {   # "label|kind|id|mode|low|critical|now|monitor|auto low|auto critical|own low|own critical|auto forecast|own
+  # forecast" - Memory, the flash, every other disk, Temperature. monitor 1/0; limits whole MB (°C), the own ones empty while
+  # AUTO; forecast hours (free space only: Temperature's are empty). CUSTOM = any own value, the forecast too
   (
     _rh_load config C; _rh_load state S
-    set -- $(rh_mem_floors "$RHS_mem_total_kb"); m=AUTO; { [ -n "$RHC_th_mem_w" ] || [ -n "$RHC_th_mem_c" ]; } && m=CUSTOM
-    echo "Memory|mem|mem|$m|$(_rh_kb "$1")|$(_rh_kb "$2")|$(_rh_kb "${RHS_mem_kb:-0}") available"
+    set -- $(rh_mem_floors "$RHS_mem_total_kb"); m=AUTO; [ -n "$RHC_th_mem_w$RHC_th_mem_c$RHC_th_mem_f" ] && m=CUSTOM
+    a=$(RHC_th_mem_w=""; RHC_th_mem_c=""; rh_mem_floors "$RHS_mem_total_kb")
+    echo "Memory|mem|mem|$m|$(_rh_kb "$1")|$(_rh_kb "$2")|$(_rh_kb "${RHS_mem_kb:-0}") available|${RHC_mon_mem:-1}|$(_rh_mbs $a)|$RHC_th_mem_w|$RHC_th_mem_c|2|$RHC_th_mem_f"
     printf '%s\n' "$RHS_disk" | grep -q . || RHS_disk="/overlay|${RHS_sto_kb:-0}|$RHS_sto_total_kb|"
     printf '%s\n' "$RHS_disk" | awk -F'|' '{ print ($1 == "/overlay" ? 1 : ($1 == "/tmp" ? 2 : 3)) "|" $0 }' | sort -n | cut -d'|' -f2- |
     while IFS='|' read -r d f z p; do [ -n "$d" ] || continue
         i=$(_rh_disk_id "$d"); n=$(_rh_disk_name "$d"); [ -n "$n" ] || n=Storage
-        eval "w=\${RHC_th_${i}_w:-}; c=\${RHC_th_${i}_c:-}"; m=AUTO; { [ -n "$w" ] || [ -n "$c" ]; } && m=CUSTOM
-        set -- $(rh_disk_floors "$d" "$z"); echo "$n|disk|$i|$m|$(_rh_kb "$1")|$(_rh_kb "$2")|$(_rh_kb "${f:-0}") free"
+        eval "w=\${RHC_th_${i}_w:-}; c=\${RHC_th_${i}_c:-}; fc=\${RHC_th_${i}_f:-}; o=\${RHC_mon_${i}:-1}"; m=AUTO; [ -n "$w$c$fc" ] && m=CUSTOM
+        a=$(RHC_th_sto_w=""; RHC_th_sto_c=""; rh_sto_floors "$z")
+        set -- $(rh_disk_floors "$d" "$z"); echo "$n|disk|$i|$m|$(_rh_kb "$1")|$(_rh_kb "$2")|$(_rh_kb "${f:-0}") free|$o|$(_rh_mbs $a)|$w|$c|2|$fc"
     done
-    m=AUTO; { [ -n "$RHC_th_tmp_w" ] || [ -n "$RHC_th_tmp_c" ]; } && m=CUSTOM
+    m=AUTO; [ -n "$RHC_th_tmp_w$RHC_th_tmp_c" ] && m=CUSTOM
     if [ -n "$RHS_temp_mc" ]; then n="$(( (RHS_temp_mc + 500) / 1000 ))°C"; else n="-"; fi
-    echo "Temperature|temp|tmp|$m|${RHC_th_tmp_w:-85}°C|${RHC_th_tmp_c:-95}°C|$n"
+    echo "Temperature|temp|tmp|$m|${RHC_th_tmp_w:-85}°C|${RHC_th_tmp_c:-95}°C|$n|${RHC_mon_tmp:-1}|85|95|$RHC_th_tmp_w|$RHC_th_tmp_c||"
   )
 }
+# the old single Early warning (warn_min, minutes, 2026-11) -> a Forecast on each free-space check, once: rounded up to
+# whole hours, 1 to 24; the default (2 hours) needs nothing written. A check's own forecast stays
+rh_thresh_migrate() {
+    local m h id
+    m=$(rh_config_get warn_min); [ -n "$m" ] || return 0
+    case "$m" in *[!0-9]*) ;; *)
+        h=$(( (m + 59) / 60 )); [ "$h" -lt 1 ] && h=1; [ "$h" -gt 24 ] && h=24
+        if [ "$h" != 2 ]; then
+            for id in mem sto $(sed -n 's/^disk=\([^|]*\)|.*/\1/p' "$(_rh_file state)" 2>/dev/null | while read -r d; do _rh_disk_id "$d"; echo; done | sort -u); do
+                [ -n "$(rh_config_get "th_${id}_f")" ] || rh_config_set "th_${id}_f" "$h"
+            done
+        fi ;;
+    esac
+    rh_config_del warn_min
+}
+_rh_mbs() { printf '%s|%s' $(( (${1:-0} + 512) / 1024 )) $(( (${2:-0} + 512) / 1024 )); }   # <warn kB> <critical kB> -> "<MB>|<MB>", rounded as the table shows them
 _rh_pad() { printf '%s' "$1" | awk -v w="$2" '{ t = $0; n = length($0); n -= gsub(/[\200-\277]/, "", t); printf "%s", $0; for (i = n; i < w; i++) printf " " }'; }
-rh_thresh_page() {
-    local rows n hdr bar line w i l k id m wv cv now
+rh_thresh_page() {   # two groups - FREE SPACE (Low at, Forecast) and TEMPERATURE (High at) - the key bar and the prompt
+    local rows n hdr hdr2 bar line w i l k id m wv cv now o fc f
     rows=$(rh_thresh_rows); n=$(printf '%s\n' "$rows" | grep -c .)
-    w=$(rh_config_get warn_min); w=${w:-120}
-    printf ' %bSTATUS%b\n' "$CYAN" "$RESET"
-    printf '   %-31s%b%s%b\n\n' "Warning time before critical:" "$BLUE" "$(_rh_every "$w" | sed 's/^every //')" "$RESET"
-    hdr=$(printf ' %-6s%-15s%-8s%-10s%-10s%s' "" Alert Mode Warn Critical Now)
-    bar=" [#] Edit   [W] Set Warning Time   [R] Restore Defaults   [0] Back   [?] Help"
-    w=$( { printf '%s\n%s\n' "$hdr" "$bar"; i=0; printf '%s\n' "$rows" | while IFS='|' read -r l k id m wv cv now; do i=$((i + 1))
-        printf ' %-6s%-15s%-8s%s%s%s\n' "$i." "$l" "$m" "$(_rh_pad "$wv" 10)" "$(_rh_pad "$cv" 10)" "$now"; done; } |
+    hdr=$(printf ' %-4s%-13s%-9s%-9s%-13s%-11s%s' "" Check Mode "Low at" "Critical at" Forecast Now)
+    hdr2=$(printf ' %-4s%-13s%-9s%-9s%-24s%s' "" Check Mode "High at" "Critical at" Now)
+    bar=" [#] Edit   [R] Restore Defaults   [0] Back   [?] Help"
+    _rht_line() {   # <row number> <row> -> the row's text (no colour)
+        printf '%s\n' "$2" | while IFS='|' read -r l k id m wv cv now o _ _ _ _ _ f; do
+            [ "$o" = 0 ] && m=OFF; fc=""; [ "$k" != temp ] && { fc=${f:-2}; [ "$fc" = 1 ] && fc="1 hour" || fc="$fc hours"; }
+            if [ "$k" = temp ]; then printf ' %-4s%s%-9s%s%s%s\n' "$1." "$(_rh_pad "$l" 13)" "$m" "$(_rh_pad "$wv" 9)" "$(_rh_pad "$cv" 24)" "$now"
+            else printf ' %-4s%s%-9s%s%s%-11s%s\n' "$1." "$(_rh_pad "$l" 13)" "$m" "$(_rh_pad "$wv" 9)" "$(_rh_pad "$cv" 13)" "$fc" "$now"; fi
+        done; }
+    w=$( { printf '%s\n%s\n%s\n' "$hdr" "$hdr2" "$bar"; i=0; printf '%s\n' "$rows" | while IFS= read -r r; do i=$((i + 1)); _rht_line "$i" "$r"; done; } |
         awk '{ t = $0; c = length($0); c -= gsub(/[\200-\277]/, "", t); if (c > x) x = c } END { print x - 1 }')
     line=" $(awk -v n="$w" 'BEGIN { for (i = 0; i < n; i++) printf "─" }')"
-    printf '%s\n%s\n' "$hdr" "$line"
-    i=0; printf '%s\n' "$rows" | while IFS='|' read -r l k id m wv cv now; do i=$((i + 1))
-        printf ' %-6s%-15s%b%-8s%b%b%s%s%b%b\n' "$i." "$l" "$BLUE" "$m" "$RESET" "$BLUE" "$(_rh_pad "$wv" 10)" "$(_rh_pad "$cv" 10)" "$RESET" "$BLUE$now$RESET"
-    done
+    # a check that isn't monitored: Mode OFF, its kept limits, the whole row grey (the kept-setting rule: the menu greys)
+    _rht_rows() {   # <kind filter: temp | free>
+        i=0; printf '%s\n' "$rows" | while IFS= read -r r; do i=$((i + 1)); k=$(printf '%s' "$r" | cut -d'|' -f2); o=$(printf '%s' "$r" | cut -d'|' -f8)
+            case "$1:$k" in temp:temp|free:mem|free:disk) ;; *) continue ;; esac
+            if [ "$o" = 0 ]; then printf '%b%s%b\n' "$GREY" "$(_rht_line "$i" "$r")" "$RESET"
+            else _rht_line "$i" "$r" | awk -v b="$BLUE" -v z="$RESET" '{ print substr($0, 1, 18) b substr($0, 19) z }'; fi
+        done; }
+    printf ' %bFREE SPACE%b\n%s\n%s\n' "$CYAN" "$RESET" "$hdr" "$line"; _rht_rows free
+    printf '\n %bTEMPERATURE%b\n%s\n%s\n' "$CYAN" "$RESET" "$hdr2" "$line"; _rht_rows temp
     printf '%s\n%s\n' "$line" "$bar"
-    printf '\n Choose [1-%s/W/R/0/?]: ' "$n"
+    printf '\n Choose [1-%s/R/0/?]: ' "$n"
 }
 _rh_thresh_max() {   # <kind> <id> -> the largest value a threshold can take: the memory or disk size in MB, 150 °C
   (
@@ -29847,47 +30491,58 @@ _rh_thresh_max() {   # <kind> <id> -> the largest value a threshold can take: th
     esac
   )
 }
-rh_thresh_edit() {   # <row number> - the automatic floors as a question, else Warn then Critical; 3 = cancelled quietly
-    local r l k id u o a b mx un
+rh_thresh_edit() {   # <row number> - Monitor, then the automatic limits as a question, else Low at (High at), Critical at
+    # and the Forecast; 3 = cancelled quietly
+    local r l k id u o a b f mx un aw ac
     r=$(rh_thresh_rows | sed -n "${1}p"); [ -n "$r" ] || { print_error "Invalid option"; return 0; }
-    l=${r%%|*}; r=${r#*|}; k=${r%%|*}; r=${r#*|}; id=${r%%|*}
-    if [ "$k" = temp ]; then u="°C"; un=" °C"; o=over; else u=M; un=" MB"; o=under; fi
-    ask_yes_default "Use the automatic $l thresholds?"
+    l=${r%%|*}; k=$(printf '%s' "$r" | cut -d'|' -f2); id=$(printf '%s' "$r" | cut -d'|' -f3)
+    aw=$(printf '%s' "$r" | cut -d'|' -f9); ac=$(printf '%s' "$r" | cut -d'|' -f10)
+    if [ "$k" = temp ]; then u="°C"; un=" °C"; o="High at"; else u=M; un=" MB"; o="Low at"; fi
+    # Monitor first: No = not checked at all (its limits are kept, greyed, for when it's monitored again)
+    ask_yes_default "Monitor $l?"
     case $? in
         2) return 0 ;;
-        0) rh_config_del "th_${id}_w"; rh_config_del "th_${id}_c"; printf "\n"; print_success "$l thresholds: Auto"; return 0 ;;
+        1) if [ "$(rh_config_get "mon_$id")" = 0 ]; then printf "\n"; print_info "No change"
+           else rh_config_set "mon_$id" 0; printf "\n"; print_success "$l is no longer monitored"; fi; return 0 ;;
+    esac
+    [ "$(rh_config_get "mon_$id")" = 0 ] && { rh_config_del "mon_$id"; printf "\n"; print_success "$l is monitored again"; printf "\n"; }
+    if [ "$k" = temp ]; then ask_yes_default "Use the automatic $l limits (${aw}°C, ${ac}°C)?"
+    else ask_yes_default "Use the automatic $l limits (${aw}M, ${ac}M, 2 hours)?"; fi
+    case $? in
+        2) return 0 ;;
+        0) rh_config_del "th_${id}_w"; rh_config_del "th_${id}_c"; rh_config_del "th_${id}_f"; printf "\n"; print_success "$l limits: Auto"; return 0 ;;
     esac
     mx=$(_rh_thresh_max "$k" "$id"); [ "${mx:-0}" -gt 2 ] 2>/dev/null || mx=1000000
-    ASK_LO=1; ASK_HI=$mx; [ "$k" = temp ] && ASK_HI=$((mx - 1))
-    ask_text "Enter $l Warn $o" "1-$ASK_HI$un" ask_chk_num || return 3; a=$TEXT_ANS
+    if [ "$k" = temp ]; then ASK_LO=1; ASK_HI=$((mx - 1)); else ASK_LO=2; ASK_HI=$mx; fi
+    ask_text "Enter $l $o" "$ASK_LO-$ASK_HI$un" ask_chk_num || return 3; a=$TEXT_ANS
     if [ "$k" = temp ]; then ASK_LO=$((a + 1)); ASK_HI=$mx; else ASK_LO=1; ASK_HI=$((a - 1)); fi
-    [ "$ASK_LO" -le "$ASK_HI" ] || { printf "\n"; print_error "Invalid entry: Warn leaves no room for Critical"; return 0; }
-    ask_text "Enter $l Critical $o" "$ASK_LO-$ASK_HI$un" ask_chk_num || return 3; b=$TEXT_ANS
-    rh_config_set "th_${id}_w" "$a"; rh_config_set "th_${id}_c" "$b"
-    printf "\n"; print_success "$l thresholds set: Warn $o $a$u, Critical $o $b$u"
+    ask_text "Enter $l Critical at" "$ASK_LO-$ASK_HI$un" ask_chk_num || return 3; b=$TEXT_ANS
+    if [ "$k" = temp ]; then
+        rh_config_set "th_${id}_w" "$a"; rh_config_set "th_${id}_c" "$b"
+        printf "\n"; print_success "$l limits set: $o $a$u, Critical at $b$u"; return 0
+    fi
+    ASK_LO=1; ASK_HI=24; ask_text "Enter $l Forecast" "1-24 hours" ask_chk_num || return 3; f=$TEXT_ANS
+    rh_config_set "th_${id}_w" "$a"; rh_config_set "th_${id}_c" "$b"; rh_config_set "th_${id}_f" "$f"
+    printf "\n"; print_success "$l limits set: $o $a$u, Critical at $b$u, Forecast $f hour$([ "$f" = 1 ] || echo s)"
 }
-_rh_chk_warn() { rh_parse_interval "$1" 15 10080; }
-rh_thresh_warning() {   # [W]: one value - straight to the typed answer ([R] restores the 2-hour default); 3 = cancelled
-    ask_text "Enter warning time before critical" "15m to 7d" _rh_chk_warn || return 3
-    rh_config_set warn_min "$TEXT_ANS"; printf "\n"; print_success "Warning time before critical set to $(_rh_every "$TEXT_ANS" | sed 's/^every //')"
-}
-rh_thresh_restore() {
-    local a
-    printf "Restore every threshold and the warning time to the defaults? [y/N]: "; read -r a; printf "\n"
+rh_thresh_restore() {   # every threshold back to Auto, every resource monitored (the checks' own Monitor stays)
+    local a ids
+    printf "Restore every threshold and its Monitor switch to the defaults? [y/N]: "; read -r a; printf "\n"
     case "$a" in
-        y|Y) [ -f "$RH_DIR/config" ] && { grep -vE '^(th_[a-z0-9_]*|warn_min)=' "$RH_DIR/config" > "$RH_DIR/config.$$"; mv "$RH_DIR/config.$$" "$RH_DIR/config"; }
-             print_success "Thresholds and the warning time restored to the defaults" ;;
+        y|Y) ids=$(rh_thresh_rows | cut -d'|' -f3 | tr '\n' '|'); ids=${ids%|}
+             [ -f "$RH_DIR/config" ] && { grep -vE "^(th_[a-z0-9_]*|warn_min|mon_(${ids:-mem}))=" "$RH_DIR/config" > "$RH_DIR/config.$$"; mv "$RH_DIR/config.$$" "$RH_DIR/config"; }
+             print_success "Thresholds restored to the defaults" ;;
         *) print_info "No change" ;;
     esac
 }
 rh_set_thresholds() {
     local c
+    rh_thresh_migrate
     while true; do
         clear; print_centered_header "Set Thresholds"
         rh_thresh_page; read -r c || return 0; printf "\n"
         case "$c" in
             0) return 0 ;;
-            w|W) rh_thresh_warning; pause_unless_cancelled $? ;;
             r|R) rh_thresh_restore; press_any_key ;;
             \?|h|H|❓) show_set_thresholds_help ;;
             *[!0-9]*|'') print_error "Invalid option"; sleep 1 ;;
@@ -29929,6 +30584,9 @@ The groups
   intervals while health checks are on is STALE. Notifications read DISABLED
   (health checks off) while the checks are off: nothing sends without them, and
   they come back on with the checks.
+A check that isn't monitored (Health Checks: Set Thresholds, Choose Monitored
+Checks) has no row here. Health checks read ENABLED (nothing monitored), yellow,
+while every check is switched off.
 
 Words and colours
 ─────────────────
@@ -29956,19 +30614,21 @@ Actions
 {web}
 The tabs
 ────────
-• Overview - this summary. It changes nothing; the other tabs do.
-• Health Checks - health checks on or off, how often they run, persistence,
-  check now, and the thresholds (the gear).
-• Notifications - on or off; the Push Service card below it sets up the service
-  (the gear at its top right) and sends a test message.
-• Notification Events - which events send, and which bypass the schedule.
-• Notification Schedule - when messages may go out, and how they're delivered.
+• Overview - this summary. It changes nothing; the other tabs do. A group with
+  nothing monitored has no card.
+• Health Checks - health checks on or off, how often they run, persistence and
+  check now; Thresholds and Checks show what's monitored, and their gears change it.
+• Notifications - on or off; then, while it's on, Notification Schedule (when
+  messages may go out) and Notification Events (which events send), each changed
+  by its gear; and Push Service, which sets up the service (its gear) and sends a
+  test message.
 • Remote Monitoring - set up the outside service (the gear), or turn it off.
 • Event History - what happened, newest first; acknowledge unexpected reboots there.
 
 Settings follow GL's own pages: a switch or a value per row and one Apply at the
 bottom (pale until something changes), or a gear at a card's top right that opens
-the setting's panel. The circular arrow at a card's top right checks again.
+the setting's slide-out, with its own Apply. The circular arrow at a card's top
+right checks again.
 {/web}
 
 Notes
@@ -30009,18 +30669,25 @@ What it does
 ────────────
 The router checking itself. With health checks on, a small job wakes once a
 minute: it takes a reading of memory and storage (kept in memory, for the trend
-behind the warning time) and starts a full check when one is due. What a check
-finds goes to Event History, and to your phone if notifications are on.
+behind each Forecast) and starts a full check when one is due. What a check finds
+goes to Event History, and to your phone if notifications are on.
 
+Every check has a Monitor switch: one that isn't monitored isn't checked at all -
+no row on the Overview, no event, no notification. A travel router that doesn't
+care about reboots can stop monitoring Unexpected reboots, for example.
 {cli}
+
 The STATUS lines
 ────────────────
-• Health checks - ENABLED or DISABLED; Check every - how often a full check runs
-  (grey while they're off: it applies once they're on). A reading that crosses a
-  limit, or a trend heading for one, brings the next check forward to five
-  minutes, whatever this is set to.
+• Health checks - ENABLED or DISABLED. ENABLED (nothing monitored), yellow: the
+  checks run but every check is switched off.
+• Check every - how often a full check runs (grey while they're off: it applies
+  once they're on). A reading that crosses a limit, or a trend heading for one,
+  brings the next check forward to five minutes, whatever this is set to.
 • Last check - when the readings on Router Health were taken. STALE (yellow) when
   it's older than two intervals while health checks are on: they've stopped.
+• MONITORED - how many checks each group monitors: Resources (Set Thresholds),
+  Services, Connectivity, Updates and System (Choose Monitored Checks).
 
 Actions
 ───────
@@ -30029,11 +30696,14 @@ Actions
 • Enable / Disable Health Checks - turning them off stops the notifications too
   (they come back on with the checks), and a later restart can't be judged planned
   or unexpected. Remote monitoring keeps running on its own.
-• Set Thresholds - each metric's limits, and the warning time before critical.
+• Set Thresholds - Memory, Storage, each disk and Temperature: Monitor, their
+  limits and the Forecast.
 • Set Check Interval - such as 15m, 1h or 1.5h (1 minute to 7 days). It can be set
   while health checks are off too; turning them on uses it (15 minutes at first).
+• Choose Monitored Checks - every other check, by group.
 {/cli}
 {web}
+
 Settings
 ────────
 • Health checks - the switch. Turning it off stops the notifications too (they
@@ -30051,11 +30721,13 @@ Settings
   reading again (a few seconds), whether or not health checks are on, and checks for
   updates again.
 
-The Thresholds table
-────────────────────
-Each metric's Mode (AUTO or CUSTOM), its Warn and Critical limits, and what it
-reads now. The gear opens Set Thresholds: the warning time before critical, and an
-Auto switch per metric - turned off, its Warn and Critical can be typed.
+Thresholds and Checks
+─────────────────────
+Shown while health checks are on. Thresholds lists Memory, Storage, each disk and
+Temperature: Mode (AUTO, CUSTOM, or OFF when it isn't monitored), the limits, the
+Forecast and what it reads now. Checks counts what's monitored in each group. The
+gear at a card's top right opens its slide-out to change them: Set Thresholds, or
+Choose Monitored Checks.
 {/web}
 HELPEOF
 }
@@ -30156,41 +30828,50 @@ Set Thresholds - Quick Help
 
 What it does
 ────────────
-Sets when a reading counts as a problem. Each row is AUTO (the toolkit's measured
-limits) or CUSTOM (yours).
+Sets when a reading counts as a problem, and whether each one is monitored at
+all. Mode is AUTO (the toolkit's own limits, sized to this router), CUSTOM (yours)
+or OFF (not monitored: no row on the Overview, no event, no notification).
 
-Warning time before critical
-────────────────────────────
-How long before Memory or Storage is predicted to reach Critical you want to know.
-The toolkit takes a reading a minute and follows the trend over the last hour; when
-memory or a disk is heading for Critical within this time, it reports LOW with when
-("out in ~1 h"). A steady
-reading, even a low one, never predicts a failure; a sudden jump isn't a trend.
-15 minutes to 7 days; 2 hours by default.
-
-The limits
+The groups
 ──────────
-• Memory - AUTO: Critical at 16M available (or 1.5% of the memory if more), Warn at
-  twice that. On a router with swap, available plus free swap is also watched. These
-  come from testing where routers stop working.
-• Storage, and each other disk - AUTO: Warn under 50M or a quarter of the disk,
-  Critical under 10M or a tenth of it, whichever is smaller - so a small flash isn't
-  always LOW.
-• Temperature - AUTO: Warn over 85°C, Critical over 95°C.
+• Free space - Memory, Storage (the flash), /tmp and every other disk. Below Low
+  at a check reads LOW, below Critical at it reads CRITICAL.
+• Temperature - the hottest sensor. Above High at it reads HIGH, above Critical
+  at it reads CRITICAL.
 
+Forecast
+────────
+Free space can read LOW early: the toolkit takes a reading a minute and follows the
+trend, and when memory or a disk is falling fast enough to reach Critical at within
+the Forecast, it reports LOW with when ("out in ~1 h"). A steady reading, even a
+low one, never predicts a failure; a sudden jump isn't a trend. 1 to 24 hours; AUTO
+is 2 hours.
+
+The automatic limits
+────────────────────
+• Memory - Critical at 16M available (or 1.5% of the memory if more), Low at twice
+  that. On a router with swap, available plus free swap is also checked. These
+  come from testing where routers stop working.
+• Storage, and each other disk - Low at 50M or a quarter of the disk, Critical at
+  10M or a tenth of it, whichever is smaller - so a small flash isn't always LOW.
+• Temperature - High at 85°C, Critical at 95°C.
 {cli}
+
 Actions
 ───────
-• Edit a row - Y keeps (or goes back to) AUTO; N asks for Warn, then Critical.
-• Set Warning Time - for Memory and Storage.
-• Restore Defaults - every row back to AUTO and the warning time to 2 hours.
+• Edit a row - Monitor first (N stops monitoring it, its limits kept); then Y
+  keeps (or goes back to) AUTO, N asks for Low at (High at), Critical at and the
+  Forecast.
+• Restore Defaults - every row monitored, on AUTO.
 {/cli}
 {web}
-The panel
-─────────
-• Warning time before critical - for Memory and Storage; empty = Auto (2 hours).
-• Each metric's Auto switch - on, the toolkit's limits (shown greyed); off, type
-  Warn and Critical (MB for memory and disks, °C for temperature).
+
+The slide-out
+─────────────
+• Monitor - off stops checking that row (its limits are kept, greyed).
+• Auto - on, the toolkit's limits (shown greyed); off, type your own: MB for
+  memory and disks, °C for temperature, hours for the Forecast.
+• The switches under Monitor and Auto set every row in the group.
 • Apply - checks every value first: one that isn't valid changes nothing.
 {/web}
 HELPEOF
@@ -30243,26 +30924,37 @@ The STATUS lines
   checks are off - they come back on with the checks. Turning it on then turns
   health checks on too (it says so under the switch before Apply).
 {/web}
-• Service - which push service, and where it sends. NOT SET UP until you set one up.
-  Its keys are kept in a file only root can read, and never shown.
+• Events - how many events send, and how many ignore the schedule. NONE when no
+  event is on (a notice says nothing will notify). An event whose checks aren't
+  monitored can't happen, so it isn't counted.
 • Delivery - IMMEDIATE (each event as it happens), DAILY SUMMARY (one message a day),
   or both, with the summary's time.
-• Schedule - ALL DAYS, or CUSTOM with how many days send.
-• Events - how many events send, and how many bypass the schedule.
+• Schedule - ALL DAYS, CUSTOM with how many days send, or NONE (no day sends).
+• Service - which push service, and where it sends. NOT SET UP until you set one up.
+  Its keys are kept in a file only root can read, and never shown.
 {cli}
-While notifications are off, Delivery, Schedule and Events read grey: they're
+While notifications are off, Events, Delivery and Schedule read grey: they're
 kept, and take effect once notifications are on again.
 {/cli}
 {web}
-Delivery, Schedule and Events show while Notifications is on: they're kept while
-it's off, and take effect once it's on again.
+Notification Events and Notification Schedule (Delivery, Schedule) show as cards
+while Notifications is on: they're kept while it's off, and take effect once it's
+on again. Push Service is the last card.
 {/web}
 
 Actions
 ───────
 {cli}
 • Enable / Disable Notifications.
+• Choose Notification Events - which events send, and which ignore the schedule.
+• Set Notification Schedule - when messages may go out, and how they're delivered.
 {/cli}
+{web}
+• Choose Notification Events - the Notification Events card's gear: which events
+  send, and which ignore the schedule.
+• Set Notification Schedule - the Notification Schedule card's gear: when
+  messages may go out, and how they're delivered.
+{/web}
 • Set Up Push Service - Pushover needs a User Key and an API Token from
   pushover.net; ntfy needs a topic (on the public ntfy.sh server anyone who knows
   the topic can read it, so use a long random name or an access token).
@@ -30277,18 +30969,12 @@ Actions
     recovery closes it; one-off events (a reboot, an update, the summary) open
     and close at once. Who is alerted, and how (app, SMS, email), is set in
     PagerDuty.
-  It also
-  asks what alerts call the router: Y keeps the name shown (a hostname someone
-  changed, else the model's name, such as Brume 3). A test message is sent first;
-  nothing changes unless it's accepted.
-{cli}
-• Choose Notification Events - which events send, and which bypass the schedule.
-• Set Notification Schedule - when messages may go out, and how they're delivered.
-{/cli}
+  It also asks what alerts call the router: Y keeps the name shown (a hostname
+  someone changed, else the model's name, such as Brume 3). A test message is
+  sent first; nothing changes unless it's accepted.
 {web}
   On this page it's the gear: its panel opens on the saved values, and a saved
   key or token isn't shown - left empty, it's kept.
-• Notification Events and Notification Schedule - their own tabs.
 {/web}
 • Send Test Notification - checks the whole path to your phone.
 
@@ -30308,10 +30994,13 @@ Notification Events - Quick Help
 
 What it does
 ────────────
+Health Checks find problems, and this picks which ones notify you. Problems
+always show on the Overview and in Event History. The events are grouped like
+Health Checks: Resources, Services, Connectivity, Updates, System.
 {cli}
-Picks which events send a notification. Typing an event's number cycles it:
-Off -> Notify -> Notify + Bypass -> Off. Bypass means it sends at once, whatever
-the schedule says - for what can't wait, such as a service going down.
+Typing an event's number cycles it: Off -> Notify -> Notify + Ignore Schedule ->
+Off. Ignore Schedule means it sends at once, whatever the schedule says - for what
+can't wait, such as a service going down.
 
 Keys
 ────
@@ -30321,20 +31010,23 @@ Keys
 Planned Action shows what Confirm will change.
 {/cli}
 {web}
-Picks which events send a notification: Notify sends it, Bypass sends it at once,
-whatever the schedule says - for what can't wait, such as a service going down.
-Turning Bypass on turns Notify on.
+Notify sends it; Ignore Schedule sends it at once, whatever the schedule says - for
+what can't wait, such as a service going down. Turning Ignore Schedule on turns
+Notify on. The Notification Events card shows how many notify; its gear opens the
+list.
 
 Switches
 ────────
-• Each event's Notify and Bypass switch.
+• Each event's Notify and Ignore Schedule switch.
 • The switch under a column's name - every event on or off in that column.
-• Apply - save, after a confirm (pale until a switch changes).
+• Apply - save (pale until a switch changes).
 Planned Action shows what Apply will change.
 {/web}
 
 Notes
 ─────
+• An event whose checks aren't monitored can't happen: it's grey, "(not
+  monitored)". Turn the checks on in Health Checks.
 • Event History records every event whether or not it sends.
 • Storage and Memory alert once when low, and once more if it reaches
   critical.
@@ -30352,7 +31044,7 @@ Set Notification Schedule - Quick Help
 What it does
 ────────────
 Sets when messages may go out and how. The checks keep running whatever this says;
-only the messages wait. Events set to Bypass ignore it and send at once.
+only the messages wait. Events set to Ignore Schedule send at once.
 
 Delivery
 ────────

@@ -22,8 +22,9 @@ Every feature below is in the terminal menus and on the Admin Panel page, unless
 
 - 🩺 **Router Health** *(new)*
   - **Health checks in the background:** memory, storage, temperature, services, the last boot, the internet and every uplink in GL.iNet's Multi-WAN list, plus firmware, AdGuardHome and toolkit updates. Every 15 minutes by default, anywhere from 1 minute to 7 days.
-  - **Warning before it runs out:** memory and every disk are tracked over time. A steady fall that will reach a critical level within 2 hours shows as LOW with an estimate ("out in ~1 h") before anything falls over.
-  - **Push notifications** through Pushover, ntfy or PagerDuty. Choose the events, the days and hours they may send, and immediate messages, a daily summary or both. Urgent events can bypass the schedule, and a problem's end sends a "back" message.
+  - **Warning before it runs out:** memory and every disk are tracked over time. A steady fall that will reach a critical level within its forecast (2 hours, or your own up to 24) shows as LOW with an estimate ("out in ~1 h") before anything falls over.
+  - **Choose what's monitored:** every check has a Monitor switch, from memory and storage to reboots and updates. One that's off isn't checked at all: no row, no event, no notification.
+  - **Push notifications** through Pushover, ntfy or PagerDuty. Choose the events, the days and hours they may send, and immediate messages, a daily summary or both. Urgent events can ignore the schedule, and a problem's end sends a "back" message.
   - **Remote Monitoring:** the router checks in with an outside service, which alerts you when it goes silent (an outage, a power cut or a crash). Healthchecks.io is built in, Uptime Kuma works too, and so does any other check-in URL.
   - **Event History:** what the checks found and what happened to each notification. After a firmware update it also names anything set to persist that didn't come back.
   - When something needs a look, the main menu says so in one line above the menu.
@@ -98,7 +99,7 @@ With the page on, a **Router Toolkit** group appears in the Admin Panel's menu, 
 <table>
   <tr>
     <td><img src=".github/screenshots/01-router-health.png" alt="Router Health overview"><br><sub>Router Health: everything at a glance</sub></td>
-    <td><img src=".github/screenshots/02-notification-events.png" alt="Router Health notification events"><br><sub>Choose which events notify, and which bypass the schedule</sub></td>
+    <td><img src=".github/screenshots/02-notification-events.png" alt="Router Health notification events"><br><sub>Choose which events notify, and which ignore the schedule</sub></td>
   </tr>
   <tr>
     <td><img src=".github/screenshots/03-notifications.png" alt="Router Health notifications and push service"><br><sub>Notifications and the push service</sub></td>

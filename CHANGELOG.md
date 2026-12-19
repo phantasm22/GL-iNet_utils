@@ -4,8 +4,30 @@ All notable changes to the GL.iNet Utilities toolkit. Newest first. Versions
 match the `# Version:` line in the script — `YYYY-MM-DD`, or `YYYY-MM-DD_HH:MM`
 for multiple releases on the same day.
 
-## 2026-12-18_12:35
+## 2026-12-19
 ### What's New
+#### Router Health
+- Every check can be switched off with its own Monitor switch. Memory, Storage, each disk and
+  Temperature are in Set Thresholds. The services, Internet, WAN failover, the update checks,
+  Unexpected reboots, Out of memory and Back in Router mode are in the new Choose Monitored Checks
+  (Health Checks, option 5). A check that isn't monitored isn't checked at all: no row on the
+  Overview, no event, no notification. A service switched off on purpose, such as SSH in GL's Admin
+  Access or a disabled toolkit feature, can't be monitored, and its row says why.
+- Health Checks shows how many checks each group monitors. With every check switched off, Health
+  checks reads ENABLED (nothing monitored) in yellow.
+- Set Thresholds has two groups: Free space (Low at, Critical at and Forecast) and Temperature (High
+  at and Critical at). Each free-space check has its own Forecast, 1 to 24 hours (2 by default),
+  instead of one Early warning for all of them. An Early warning you set moves to each check.
+- Notification Events are grouped like Health Checks: Resources, Services, Connectivity, Updates and
+  System. Bypass is now called Ignore Schedule. An event whose checks aren't monitored can't happen,
+  and says so.
+- On the Admin Panel page, Router Health has five tabs: Notification Events and Notification
+  Schedule are now cards on the Notifications tab. Thresholds, Checks, Notification Events and
+  Notification Schedule show their settings, and the gear at each card's top right opens a slide-out
+  to change them, as on GL's own pages. On a phone, Set Thresholds lists each check as labelled rows.
+- The Notifications menu and tab list things in one order: Choose Notification Events (option 2),
+  Set Notification Schedule (option 3), then Set Up Push Service (option 4).
+
 #### Persistence
 - What a firmware update removed and the toolkit couldn't put back at the first start (often because
   the internet wasn't up yet) is tried again: a minute later, then after 5 minutes, 15 minutes and an
@@ -17,6 +39,12 @@ for multiple releases on the same day.
   10 days.
 - Turning a feature's persistence off, or uninstalling the toolkit, stops its retries and removes the
   scheduled job.
+
+#### System Configuration
+- The System view shows whether SSH is on in GL's Admin Access and whether it's open From WAN. While
+  SSH is off, its other settings read grey.
+- The VPN view shows whether Tailscale SSH is on while Tailscale is running, in the terminal and on
+  the Admin Panel page.
 
 ### Bug Fixes
 #### Router Health

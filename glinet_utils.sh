@@ -2,7 +2,7 @@
 # GL.iNet Router Toolkit
 # Author: phantasm22
 # License: GPL-3.0
-# Version: 2026-12-19
+# Version: 2026-12-20
 #
 # ── Versioning (bump the line above before every push to GitHub) ─────────────
 # The self-updater compares this value as a plain string (test's \> operator),
@@ -9675,7 +9675,7 @@ and manage your router without needing an external SSH client.
 
 Main Benefits:
 • Zero Config: Access your shell from any browser (Safari/Chrome/Edge).
-• Secure: Uses '/bin/login' to require your root password.
+• Secure: Uses the router's login to require your root password.
 • Integrated: Adds a custom icon ( >_ ) to the top navigation bar.
 
 How it Works (The Technical Bit):
@@ -10906,16 +10906,40 @@ _ttyd_stop_service() {
 # ---- ttyd feature-lifecycle callbacks (drive the shared _lc_* helpers) --------
 _ttyd_pkg_installed() { command -v ttyd >/dev/null 2>&1; }
 _ttyd_enabled()       { glwebui_is_on ttyd; }
-_ttyd_service_up()    { pgrep ttyd >/dev/null 2>&1; }
+# up = ttyd runs AND its login program exists: a firmware that moves login leaves ttyd running but every terminal
+# blank (2026-12-19, Flint 4: busybox login only at /usr/bin/login) - that reads SERVICE DOWN, and Reinstall repairs it
+_ttyd_service_up()    { pgrep ttyd >/dev/null 2>&1 && _ttyd_login_ok; }
+# the login program the Web Terminal asks for the root password with: /bin/login, or /usr/bin/login where a firmware
+# keeps it only there
+_ttyd_login() {
+    local c; for c in /bin/login /usr/bin/login; do [ -x "${TTYD_ROOT:-}$c" ] && { printf '%s' "$c"; return 0; }; done
+    printf '/bin/login'
+}
+# the Web Terminal's configured command exists (or there is no Web Terminal config to judge)
+_ttyd_login_ok() {
+    local c; c=$(uci -q get ttyd.@ttyd[0].command 2>/dev/null); c=${c%% *}
+    [ -z "$c" ] || [ -x "${TTYD_ROOT:-}$c" ]
+}
+# a config whose login program is gone (a firmware moved it) points at the one this router has, and a running Web
+# Terminal restarts on it. Quiet and idempotent: the toolkit's start, Router Health's check, Enable, Reinstall and the
+# restore after a firmware update all run it. 0 = nothing to do or fixed.
+_ttyd_fix_login() {
+    [ -f "${TTYD_ROOT:-}/etc/config/ttyd" ] && ! _ttyd_login_ok || return 0
+    local l; l=$(_ttyd_login); [ -x "${TTYD_ROOT:-}$l" ] || return 1
+    uci -q set ttyd.@ttyd[0].command="$l" && uci -q commit ttyd || return 1
+    pgrep ttyd >/dev/null 2>&1 && [ -x /etc/init.d/ttyd ] && /etc/init.d/ttyd restart >/dev/null 2>&1
+    return 0
+}
 
 _ttyd_write_config() {   # <http|https>
+    local l; l=$(_ttyd_login)
     if [ "$1" = https ]; then
-        cat << 'UCIEOF' > /etc/config/ttyd
+        cat << UCIEOF > /etc/config/ttyd
 config ttyd
 	option enable '1'
 	option port '7681'
 	option interface '@lan'
-	option command '/bin/login'
+	option command '$l'
 	option ssl '1'
 	option ssl_cert '/etc/ttyd.crt'
 	option ssl_key '/etc/ttyd.key'
@@ -10925,12 +10949,12 @@ config ttyd
 	list client_option 'fontSize=12'
 UCIEOF
     else
-        cat << 'UCIEOF' > /etc/config/ttyd
+        cat << UCIEOF > /etc/config/ttyd
 config ttyd
 	option enable '1'
 	option port '7681'
 	option interface '@lan'
-	option command '/bin/login'
+	option command '$l'
 	list client_option 'scrollback=10000'
 	list client_option 'theme={"background":"#000000"}'
 	list client_option 'titleFixed="Terminal"'
@@ -10941,6 +10965,7 @@ UCIEOF
 
 # Enable+restart ttyd and wait until it is actually listening. 0 on success.
 _ttyd_start_service() {
+    _ttyd_fix_login
     /etc/init.d/ttyd enable >/dev/null 2>&1
     /etc/init.d/ttyd restart >/dev/null 2>&1
     local port i; port=$(uci -q get ttyd.@ttyd[0].port 2>/dev/null); : "${port:=7681}"
@@ -10976,7 +11001,7 @@ _ttyd_disable() {
 }
 _ttyd_remove_files() { rm -f /etc/config/ttyd /etc/ttyd.crt /etc/ttyd.key; }   # its config + certificate
 # after a firmware update: turn the service back on at boot and restart it (its own helper so the e2e can stub it)
-_ttyd_service_restore() { [ -x /etc/init.d/ttyd ] && { /etc/init.d/ttyd enable >/dev/null 2>&1; /etc/init.d/ttyd restart >/dev/null 2>&1; }; return 0; }
+_ttyd_service_restore() { _ttyd_fix_login; [ -x /etc/init.d/ttyd ] && { /etc/init.d/ttyd enable >/dev/null 2>&1; /etc/init.d/ttyd restart >/dev/null 2>&1; }; return 0; }
 _ttyd_uninstall() {
     _ttyd_stop_service
     pkg_remove ttyd >/dev/null 2>&1
@@ -16897,6 +16922,27 @@ _webui_nginx_reload() {
     [ "$hup" = 1 ] || /etc/init.d/nginx reload >/dev/null 2>&1
     sleep 2
 }
+# GL 4.3 firmware (the last for older models like the Beryl MT1300) connects to ubus BLOCKING inside nginx and never checks it: when one of this
+# page's toolkit runs (a child of the same nginx worker) ends during that connect, the connect is interrupted, GL's Lua
+# crashes and the Admin Panel shows "Unknown error occurred" (2026-12-20: 3 of 900 GL calls with the page busy, 0 of 900
+# with the same work run over SSH). GL rewrote this file on newer firmware; 4.3 never got it. While the page is on,
+# a failed connect is tried again (an interrupted one fails at once, so a retry gets through). Only GL's original line
+# matches, and the one added line is all that's ever removed - turning the page off leaves GL's file as it was.
+_webui_ubus_lua()  { printf '%s' "${WEBUI_UBUS_LUA:-/usr/lib/lua/oui/ubus.lua}"; }   # WEBUI_UBUS_LUA: the tests' copy
+_webui_ubus_mark() { printf '%s' '-- glinet_utils: retry an interrupted ubus connect'; }
+# the 4.3 design exactly: M.call itself opens the connection (4.11 keeps it only in the rarely used send / objects)
+_webui_ubus_old()     { awk 'p == "function M.call(object, method, arg)" && $0 == "    local conn = ubus.connect()" { f = 1 } { p = $0 } END { exit !f }' "$(_webui_ubus_lua)" 2>/dev/null; }
+_webui_ubus_patched() { grep -qF -- "$(_webui_ubus_mark)" "$(_webui_ubus_lua)" 2>/dev/null; }
+_webui_ubus_put() {   # <awk program>: GL's file replaced in one step (nginx reads it on every request)
+    local f t; f=$(_webui_ubus_lua); t="$f.glu.$$"
+    cp -p "$f" "$t" 2>/dev/null && awk -v m="$(_webui_ubus_mark)" "$1" "$f" > "$t" && [ -s "$t" ] && mv -f "$t" "$f" \
+        || { rm -f "$t"; return 1; }
+}
+_webui_ubus_fix() {   # quiet; nothing to do on newer firmware, or when it's already there
+    _webui_ubus_old && ! _webui_ubus_patched || return 0
+    _webui_ubus_put '{ print } p == "function M.call(object, method, arg)" && $0 == "    local conn = ubus.connect()" { print "    for _ = 1, 4 do if conn then break end conn = ubus.connect() end  " m } { p = $0 }'
+}
+_webui_ubus_unfix() { _webui_ubus_patched || return 0; _webui_ubus_put 'index($0, m) == 0'; }
 # The page's jobs need nixio to run their shell with SIGPIPE back to the default (_ws_sh). GL ships it in most firmware
 # (luci-lib-nixio); the Brume 3's (4.9.0, 4.9.2) leaves it out - there it's a dependency, installed when the page is
 # turned on (a choice the user makes) and put back after a firmware update. Turning the page off leaves it: GL's own
@@ -16909,6 +16955,7 @@ webui_enable() {   # write every file, reload, verify the page is served; 0 only
     webui_supported && _webui_toolkit_ok || return 1
     _webui_write_rpc "$(_webui_paths)" && _webui_write_page && _webui_write_sampler && _webui_write_view && _webui_write_menu && _webui_write_nginx || return 1
     if ! _webui_nginx_reload; then rm -f "$WEBUI_NGINX"; return 1; fi
+    _webui_ubus_fix                                                   # GL 4.3: the page's runs mustn't break GL's own calls
     md5sum < "$(_webui_sampler_src)" | cut -c1-32 > "$WEBUI_BUILD"   # which toolkit wrote these files
     # back after a firmware update too - when the toolkit itself is installed (the boot service runs that copy)
     toolkit_is_installed && glpersist_enable webui >/dev/null 2>&1
@@ -16917,6 +16964,7 @@ webui_enable() {   # write every file, reload, verify the page is served; 0 only
 }
 webui_disable() {   # remove every file, reload; 0 once the page is gone
     rm -f $(_webui_files)
+    _webui_ubus_unfix
     rmdir "$(dirname "$WEBUI_PAGE")" "$(dirname "$WEBUI_LIVE")" 2>/dev/null
     glpersist_is_on webui && glpersist_disable webui
     _webui_nginx_reload
@@ -29084,6 +29132,8 @@ rh_check() {   # a subshell: the loaded config / previous state never leak
     now=${RH_NOW:-$(date +%s)}; r=$(_rh_run); mkdir -p "$RH_DIR" "$r"
     _stale_session_sweep   # what earlier runs left behind (before _scratch_cleanup, a folder per update check)
     rh_thresh_migrate      # the old single Early warning becomes each check's Forecast (once)
+    _ttyd_fix_login        # a firmware that moved login: the Web Terminal follows it (quiet; nothing to do otherwise)
+    [ -f "$WEBUI_RPC" ] && _webui_ubus_fix   # the Admin Panel page on GL 4.3: GL's ubus connect retries (quiet)
     _rh_load config C; _rh_load state P
     # an updated toolkit brings its own tick: replace the installed one when it differs (flash: only on a change)
     if [ -f "$RH_DIR/tick.sh" ]; then _rh_tick_write "$r/tick.new"; cmp -s "$r/tick.new" "$RH_DIR/tick.sh" || _rh_put "$RH_DIR/tick.sh" < "$r/tick.new"; rm -f "$r/tick.new"; fi
@@ -31334,6 +31384,8 @@ _fw_post_check                # one-time: confirm a firmware update from Firmwar
 _glpersist_show_report        # one-time report if a firmware update re-applied Web-UI tweaks
 _webui_refresh_if_stale       # the Admin Panel page follows a toolkit update (rewritten when it's stale)
 _glwebui_refresh_if_stale     # so do the Admin Panel add-ons (Web Terminal button, switch indicator, fan range)
+_ttyd_fix_login               # the Web Terminal's login moved by a firmware: point it at the one this router has (quiet)
+[ -f "$WEBUI_RPC" ] && _webui_ubus_fix   # the Admin Panel page on GL 4.3 firmware: GL's ubus connect gets its retry (quiet)
 check_webui_prompt            # one-time offer: the Router Toolkit page in the Admin Panel menu
 check_health_prompt           # one-time question: Router Health's scheduled checks
 keycap_first_run_prompt       # one-time macOS Terminal keycap-gap calibration (mac profile only)

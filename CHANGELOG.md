@@ -4,6 +4,21 @@ All notable changes to the GL.iNet Utilities toolkit. Newest first. Versions
 match the `# Version:` line in the script — `YYYY-MM-DD`, or `YYYY-MM-DD_HH:MM`
 for multiple releases on the same day.
 
+## 2026-12-20
+### Bug Fixes
+#### Admin Panel Page
+- On GL 4.3 firmware (such as the Beryl MT1300's), the Admin Panel no longer shows "Unknown error
+  occurred" now and then while the toolkit's page is in use. GL's 4.3 web code gives up when a
+  connection it opens is interrupted, which the page's activity could do; while the page is on,
+  the toolkit adds a retry to that one line of GL's code, and turning the page off removes it.
+  Newer firmware already handles this and is left untouched.
+
+#### Web-UI Terminal Interface
+- The Web Terminal no longer opens blank on firmware that keeps the login program only in
+  /usr/bin (the Flint 4's current firmware): it uses whichever login the router has. A Web Terminal
+  set up before this is repaired when the toolkit starts or Router Health checks, and one whose
+  login is missing now shows SERVICE DOWN instead of RUNNING, so Reinstall can fix it.
+
 ## 2026-12-19
 ### What's New
 #### Router Health

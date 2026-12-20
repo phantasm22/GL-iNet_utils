@@ -94,7 +94,7 @@ The first time it starts, it offers three things. You can say no to any of them 
 
 ## 🧭 Admin Panel page
 
-With the page on, a **Router Toolkit** group appears in the Admin Panel's menu, with one page per toolkit screen. It uses the Admin Panel's login and follows its light or dark theme. Settings work like GL.iNet's own pages: switches and values in each card, with one Apply under them. Long tasks show their progress in a banner, with the full log a click away.
+With the page on, a **Router Toolkit** group appears in the Admin Panel's menu, with one page per toolkit screen. It uses the Admin Panel's login and follows its light or dark theme. Settings work like GL.iNet's own pages: switches and values in each card, with one Apply under them, and the gear at a card's top right opens a slide-out for its detailed settings. Long tasks show their progress in a banner, with the full log a click away.
 
 <table>
   <tr>

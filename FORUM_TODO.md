@@ -2,14 +2,21 @@
 
 Written by the gl-forums readout from the GL.iNet forum thread for this toolkit.
 These are research notes, not a plan: Vincent decides what gets built.
-Code references point at `glinet_utils.sh` release 2026-12-18 (commit 0ed7104, `main`) unless noted. Older notes below cite 2026-12-15 (b0a724d) line numbers, which may have moved.
+Code references point at `glinet_utils.sh` release 2026-12-18 (commit 0ed7104) unless noted. `main` is now release 2026-12-19 (1eed79b), so line numbers may have moved. Older notes below cite 2026-12-15 (b0a724d) line numbers, which may have moved.
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-19 midday readout (EST)
-Last post read: #167
+Last updated: 2026-12-19 bedtime readout (EST)
+Last post read: #168
 Release baseline: #160 (2026-12-18 release post, Dec 18 8:45 AM ET). Only posts after it are open items. Older items below are carried backlog for the next release.
+Release 2026-12-19 (1eed79b) is on GitHub `main` (pushed ~9:33 PM ET Dec 19) but not yet announced on the forum.
 
 ## Open
+
+## Bedtime Dec 19 - release 2026-12-19 pushed, #168 brewie has gpsd working
+
+- **Forum:** one new post. #168 brewie has a working gpsd setup on the X3000 feeding Home Assistant (see #162 / #165 / #168 below). No new PMs.
+- **Release:** 2026-12-19 pushed to GitHub `main` (0ed7104 -> 1eed79b, ~9:33 PM ET Dec 19). It ships the SSH shown down fix (#154 alans12) and the stale update notice fix (#151 Bartman); see Released in 2026-12-19 below. Release post not yet on the forum; draft B offered in the bedtime readout, waits on Vincent's yes.
+- **Replies:** draft A for #168 offered in the bedtime readout (replaces the #165 draft A, now superseded). #163 still held for the Tx power test.
 
 ## Midday Dec 19 - #165 shares the X3000 GPS method, #166 asks for °F again
 
@@ -46,7 +53,9 @@ Release baseline: #160 (2026-12-18 release post, Dec 18 8:45 AM ET). Only posts 
   3. Set `country=US`, commit, `wifi reload`, read `txpowerlist` again.
   4. Compare the max power, then restore the original country and reload.
 - **Reading the result:** if the US max is higher than DE, a country plus power feature is viable. If both stop at 20 dBm, GL's power tables cap it and the country setting won't raise power (lowering may still work).
-- **Who runs it:** not decided yet (build session or Vincent).
+- **Who runs it (Dec 19 3:30 PM ET):** the build session, in the background and apart from the release, on a Beryl 7 (4.11) and a Beryl OG (4.3). DE vs US results not reported yet.
+- **GL panel findings:** GL's own Wireless page already has TX Power Max/High/Medium/Low (seen on 4.3, 4.9.0 on the BE3600 and 4.11) but no country control; 4.11 reads `wireless_country` only to filter channels. So lowering power is already covered by GL, and the feature would only be about raising the ceiling by setting the Wi-Fi country.
+- **If US doesn't raise the max:** answer Galenjohn by pointing to GL's TX Power setting.
 
 ## Bedtime Dec 18 - #162 asks for GPS that survives firmware updates
 
@@ -58,48 +67,21 @@ Release baseline: #160 (2026-12-18 release post, Dec 18 8:45 AM ET). Only posts 
 
 - **#160 (Dec 18 8:45 AM ET):** release post for 2026-12-18, including the @bakaran load balancing line. New release baseline; #157/#158 are answered by it.
 
-## #162 / #165 - brewie: GPS enablement on X3000 Spitz that survives firmware updates - OPEN
+## #162 / #165 / #168 - brewie: GPS enablement on X3000 Spitz that survives firmware updates - OPEN
 
 - **Request (#162, Dec 18):** brewie wants the toolkit to turn on GPS on the X3000 (Spitz) and keep it on after a firmware update.
 - **Method from brewie (#165, Dec 19):**
   - Modem: `AT+QGPSCFG="autogps",1` then `AT+QGPS=1`. The setting is stored in the modem's NVRAM, so it survives a reboot; whether it survives a firmware flash is unconfirmed.
   - gpsd package with UCI `gpsd.core`: `device=/dev/mhi_LOOPBACK`, `listen_globally=1`, `enabled=1`.
   - brewie also linked a GPS streamer project of their own.
+- **Working setup confirmed (#168, Dec 19):** gpsd reinstalled with device `/dev/mhi_LOOPBACK`, `listen_globally` on port 2947, a 3D fix in `cgps`, and the feed going into Home Assistant's GPSD integration with a template tracker. This backs option A below.
 - **Code (0ed7104):** no GPS code and no modem AT command helper in `glinet_utils.sh`. Persistence helpers: `_glpersist_keep_add` (~line 10379) adds a path to the keep list, `_glpersist_pkgs_sync` (~line 10963) reinstalls packages listed in `/etc/lazarus.list`, and `_glpersist_reapply_all` (~line 10537) reapplies settings after a flash. Network and VPN Tools menu header ~line 19362.
 - **Options:**
   1. A (recommended): a GPS item under Network and VPN Tools that sends the two AT commands, installs gpsd, sets the UCI above, adds gpsd to `/etc/lazarus.list` (so `_glpersist_pkgs_sync` reinstalls it) and keeps `/etc/config/gpsd` via `_glpersist_keep_add`.
   2. B: persistence only. Add gpsd to the lazarus list and keep `/etc/config/gpsd` for users who set GPS up by hand.
   3. C: A plus a reapply step in `_glpersist_reapply_all` that reruns `AT+QGPS=1` if the modem setting is lost after a flash.
-- **Needs:** a Spitz tester (no X3000 here).
-- **Reply:** Vincent answered #162 in #164 (Dec 19 9:45 AM ET) asking how brewie enabled it. Draft A for #165 offered in the Dec 19 midday readout, waits on Vincent's yes.
-
-## #154 - alans12: SSH shown down when disabled on purpose, plus stale update notice - CARRIED BACKLOG
-
-- **Report (#154, Dec 15 8:25 PM ET):** Router Health shows SSH down in red, but he turned SSH off on purpose (he wondered if Tailscale SSH timing out was involved). System Settings doesn't show which SSH is on. Notifications work. He also saw the same stale update notice as #151.
-- **Build session findings (Dec 15 ~8:40 PM ET, read only):** the SSH check is just `pidof dropbear` and ignores dropbear `enable=0`. Tailscale SSH isn't involved. The stale update cache (see #151) also hits AdGuardHome, and Check Now still waits for the hour.
-- **Options:**
-  - 1A: skip the SSH check when dropbear is disabled. 1A+: also show an "SSH off" note in Overview.
-  - System Settings (~line 23148): add SSH enabled and From WAN rows, plus a Tailscale SSH (RunSSH) row under VPN Configuration.
-  - 5C (stale updates, toolkit and AdGuardHome): clear the cache after an update, compare against the live installed version, and make Check Now force a fresh check.
-- **Mocks sent to Vincent (Dec 15 ~8:50 to 8:54 PM ET, nothing built):** a Watched Services card where watching follows GL's own on/off switch and only "don't watch" is stored; Health Checks option 5; Overview "SSH off" note; maybe also watch Tailscale, ZeroTier, Samba, DLNA and UPnP; the System Settings rows above. The stale update fix is agreed.
-- **Plan proposed by the build session:** one bug-fix release covering #151 and #154, with one combined reply for #151, #153 and #154. Waiting on Vincent's pick.
-- **Build session overnight (Dec 16 ~12:10 AM ET):** built and tested on Vincent's routers: Watched Services, SSH off treated as not watched, SSH and Tailscale SSH rows, and the stale update fix. Nothing committed yet. Still open: the Early warning / Thresholds layout and how health checks link to Notification Events. Nothing on load balancing (#157) yet.
-- **Status (Dec 18 morning):** not in release 2026-12-18. The SSH fixes and the stale update fix are still uncommitted and still waiting on Vincent's pick.
-
-- **Status (Dec 18 bedtime):** built into the held release in the build session (SSH fixes plus stale update fix 5C). Not on `main` yet.
-
-## #151 - Bartman: Router Health still shows a toolkit update after updating - CARRIED BACKLOG
-
-- **Report (#151, Dec 15 12:38 PM ET):** the update to 2026-12-15 worked, but Router Health still shows the toolkit as update available.
-- **Cause (b0a724d):** the hourly update check `rh_updates` (~line 27648) writes its result to the cache file `/tmp/glinet_health/updates` (`_rh_file updates`, ~line 27448), including `tk=update` and `tk_new`. `rh_check` refreshes that file only once it is an hour old (~line 28398). The Updates rows (`_rh_upd_row Toolkit`, ~line 27617) draw from the cached values, and nothing clears or rewrites the cache after a toolkit self update. The event line (~line 28471) can also log a Toolkit update from the same stale value. #154 shows the same thing, and the build session found AdGuardHome is affected too.
-- **Options:**
-  1. Delete the cached updates file after a successful self update.
-  2. When drawing the row (and when logging the event), compare `tk_new` with the installed version read live from `$SCRIPT_PATH`, and show up to date if they match.
-  3. Both (recommended by the readout). The build session's 5C under #154 extends this to AdGuardHome and makes Check Now force a fresh check.
-- **Reply:** draft A was offered in the Dec 15 midday readout and still needs Vincent's yes (not re-offered Dec 16 morning). It may be folded into the combined reply for #151, #153 and #154.
-- **Status (Dec 18 morning):** not in release 2026-12-18; the fix (5C) is still in the uncommitted build.
-- **Status (Dec 18 bedtime):** draft A superseded by the #160 baseline. Fix 5C is built into the held release, likely in the next one.
-- **Still missing:** Bartman hasn't sent the ttyd error asked for in #145 (see #128).
+- **Needs:** a Spitz tester (no X3000 here). brewie is the likely tester.
+- **Reply:** Vincent answered #162 in #164 (Dec 19 9:45 AM ET) asking how brewie enabled it. Draft A for #165 (Dec 19 midday) superseded by draft A for #168 (Dec 19 bedtime), which waits on Vincent's yes.
 
 ## #147 / #153 - gfondeur: Celsius or Fahrenheit choice - CARRIED BACKLOG
 
@@ -154,6 +136,16 @@ Release baseline: #160 (2026-12-18 release post, Dec 18 8:45 AM ET). Only posts 
 - **#145 release post for 2026-12-13:** posted Dec 13 ~11:20 AM ET as a reply to #129. It announces the fixes for #132 and #133/#140, adds Mesh Guest and IoT, asks Pro4TLZZ for his firmware and asks Bartman for the ttyd error.
 - **#146 Pro4TLZZ:** on 4.11.0 beta7 too and will test soon, which answers the #134 firmware question. No reply needed.
 - **#144 fregatte:** PCIe ASPM policy control (Mudi 7 and others). Vincent answered in #148: it's in the backlog and he may DM fregatte for logs. Next big feature is Lock Down mode.
+
+## Released in 2026-12-19 (1eed79b, not yet announced)
+
+Also includes commit 75932e1 (2026-12-18_12:35).
+
+- **#154 alans12, SSH shown down when disabled on purpose:** Router Health no longer reads SSH switched off in GL's Admin Access as down (75932e1).
+- **#151 Bartman (also #154), stale update notice after updating:** an update already installed no longer shows as available, and Check Router Health Now checks again (75932e1).
+- **Persistence retry (75932e1):** retries what a firmware update removed and couldn't put back (1 min, 5 min, 15 min, 1 h, then every 6 h and when the internet comes up; stops after 10 days).
+- **Router Health (1eed79b):** a Monitor switch per check (Set Thresholds, and Choose Monitored Checks for the rest), a Forecast per free-space check instead of one Early warning, Notification Events grouped like Health Checks with Bypass renamed Ignore Schedule, the Admin Panel's Router Health in five tabs with gear slide-outs, and the Notifications menu and tab in one order.
+- **Release post:** draft B offered in the Dec 19 bedtime readout, waits on Vincent's yes.
 
 ## Shipped in 2026-12-18 (announced in #160)
 

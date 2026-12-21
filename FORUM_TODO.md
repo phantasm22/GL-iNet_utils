@@ -2,179 +2,138 @@
 
 Written by the gl-forums readout from the GL.iNet forum thread for this toolkit.
 These are research notes, not a plan: Vincent decides what gets built.
-Code references point at `glinet_utils.sh` release 2026-12-18 (commit 0ed7104) unless noted. `main` is now release 2026-12-19 (1eed79b), so line numbers may have moved. Older notes below cite 2026-12-15 (b0a724d) line numbers, which may have moved.
+Code references point at `glinet_utils.sh` release 2026-12-20 (commit 7c76235, current `main`) unless noted. Older notes cite 0ed7104 or b0a724d line numbers, which may have moved.
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-19 bedtime readout (EST)
-Last post read: #168
-Release baseline: #160 (2026-12-18 release post, Dec 18 8:45 AM ET). Only posts after it are open items. Older items below are carried backlog for the next release.
-Release 2026-12-19 (1eed79b) is on GitHub `main` (pushed ~9:33 PM ET Dec 19) but not yet announced on the forum.
+Last updated: 2026-12-21 midday readout (EST)
+Last post read: #176
+Release baseline: #169 (2026-12-19 release post, Dec 20 ~11:10 AM ET, with four Router Health screenshots). Only posts after it are open items. Older items below are carried backlog.
+Release 2026-12-20 (7c76235) is on GitHub `main` but not yet announced on the forum. Release post draft B (Dec 20 bedtime readout) waits on Vincent's yes.
 
 ## Open
 
-## Bedtime Dec 19 - release 2026-12-19 pushed, #168 brewie has gpsd working
+## Midday Dec 21 - #176 Bartman can't delete AdGuardHome backups
 
-- **Forum:** one new post. #168 brewie has a working gpsd setup on the X3000 feeding Home Assistant (see #162 / #165 / #168 below). No new PMs.
-- **Release:** 2026-12-19 pushed to GitHub `main` (0ed7104 -> 1eed79b, ~9:33 PM ET Dec 19). It ships the SSH shown down fix (#154 alans12) and the stale update notice fix (#151 Bartman); see Released in 2026-12-19 below. Release post not yet on the forum; draft B offered in the bedtime readout, waits on Vincent's yes.
-- **Replies:** draft A for #168 offered in the bedtime readout (replaces the #165 draft A, now superseded). #163 still held for the Tx power test.
+- **Forum:** one new post. #176 Bartman (Dec 21 10:51 AM ET) gets an error deleting AdGuardHome backups, with a screenshot the readout couldn't open (see #176 below). No new PMs at midday.
+- **Replies:** draft B for #176 offered in the midday readout. Draft A for #174 (skywizard) re-offered. Both wait on Vincent's yes.
+- **To like:** #170 TCDemo777, #171 gfondeur, #175 avkdm.
 
-## Midday Dec 19 - #165 shares the X3000 GPS method, #166 asks for °F again
+## Morning Dec 21 - #174 / #175
 
-- **Forum:** four posts after the morning readout. #164 is Vincent's reply to #162 asking how brewie enabled GPS (Dec 19 9:45 AM ET). #165 brewie answers with the X3000 GPS how-to (see #162 / #165 below). #166 gfondeur asks for the Celsius/Fahrenheit choice again and felt ignored (see #166 below). #167 is Vincent's reply to #166 (Dec 19 11:49 AM ET), folding it into the localization request. No new PMs.
-- **Replies:** draft A for #165 offered in the midday readout, waits on Vincent's yes. The #163 reply is held until the Wi-Fi country test (see #163).
-- **Build session (Dec 19 10:16 AM ET):** Set Thresholds on a phone now puts the unit after each box like GL's own UI (no brackets); 141 page-flow tests pass on the MT3000. Release still held, GitHub still on 0ed7104, waiting on Vincent's go-ahead to push and two README screenshots.
+- **Forum:** #174 skywizard asked whether the toolkit can run on a Flint 4 mesh node and show the main router's data; the post was later edited to say they installed it on the node and like it (AdGuard Home beta update, backup). Revised draft A offered. #175 avkdm says the downgrade to 4.11.2 OP25 worked with settings kept (to like, no reply needed).
+- **PM (Dec 21 12:17 AM ET):** gfondeur offers to buy Vincent a coffee or beer as thanks. Not a script issue.
+- **Build session overnight:** replaying old bug tests (30 of 47 settled). No Tx power DE vs US results; nothing forum facing.
 
-## #166 - gfondeur: Celsius or Fahrenheit choice (asked a third time) - OPEN
+## Bedtime Dec 20 - release 2026-12-20 on `main`
 
-- **Request (#166, Dec 19):** gfondeur asks again for a choice between Celsius and Fahrenheit and felt the earlier asks (#147, #153) were ignored.
-- **Reply:** Vincent answered in #167 (Dec 19 11:49 AM ET): it's part of the localization request.
-- **Code (0ed7104):** no `fmt_temp` helper and no unit setting yet; temperatures show in °C only. See #147 / #153 below for where °C is printed (b0a724d line numbers).
-- **Recommendation:** a display only temperature unit setting in the glutils uci config with one shared `fmt_temp` helper; values, setpoints and thresholds stay in °C. Fits the locale settings planned after Lock Down, next to the German translation (bakaran PM).
+- **Release:** 2026-12-20 pushed to GitHub `main` (7c76235): Admin Panel "Unknown error occurred" retry on GL 4.3 (Beryl MT1300) and the blank Web Terminal fix on the Flint 4. See Released in 2026-12-20 below. Not announced on the forum yet; draft B offered.
+- **Build session evening:** Router Health truth layer checks across five routers; two real toolkit bugs logged as known.
 
-## Morning Dec 19 - #163 asks for Wi-Fi transmit power control
+## #176 - Bartman: error deleting AdGuardHome backups - OPEN (error text unknown)
 
-- **Forum:** one new post. #163 Galenjohn thanks Vincent and asks for Wi-Fi radio output (Tx) power control in a later release (see below). It's also a thank-you to like. No new PMs.
-- **Replies:** draft B for #163 was offered in the morning readout and waits on Vincent's yes. Draft A for #162 (brewie, GPS) still waits on his yes too.
-- **Build session:** no change since Dec 18 8:07 PM ET. Release still held, GitHub still on 0ed7104, waiting on Vincent's go-ahead and two README screenshots.
+- **Report (#176, Dec 21 10:51 AM ET):** deleting AdGuardHome backups fails with an error. A screenshot is attached but couldn't be read from the cloud, so the error text and whether it was the terminal menu or the Admin Panel are unknown.
+- **Code (7c76235):**
+  - Terminal menu: `delete_agh_backups` (~line 6155) builds a pick list in `/tmp/agh_del_map` and deletes from it.
+  - Admin Panel: `_wj_agh_backups` (~line 27500) handles `save | restore | delete`; delete reads the chosen backups from `ws_args` as a `bk` comma list.
+  - `bk_delete` (~line 2452) runs `rm -f ... 2>/dev/null`, so a real rm failure is hidden and the caller can't report why.
+- **Options:**
+  1. Admin Panel `bk` argument format doesn't match what the page sends (separator mismatch): log the raw `bk` value and accept comma, space or newline separators.
+  2. Stale menu map file: `/tmp/agh_del_map` left from an earlier run points at backups that no longer exist. Clear it at the start of `delete_agh_backups` and check each entry still exists.
+  3. Surface rm failures: drop the `2>/dev/null` in `bk_delete` (or capture stderr) and report which file failed and why.
+- **Status:** unconfirmed until Bartman's error text is known. Draft B asks for it (waits on Vincent's yes).
+
+## #174 - skywizard: toolkit on a Flint 4 mesh node - REPLY PENDING
+
+- **Question (#174, Dec 21):** can the toolkit run on a Flint 4 mesh node and show the main router's data? Edited later: installed it on the node and likes it (AdGuard Home beta update, backup).
+- **Reply:** revised draft A offered (Dec 21 morning, re-offered midday), waits on Vincent's yes.
 
 ## #163 - Galenjohn: Wi-Fi radio output (Tx) power control - ON HOLD (feasibility test)
 
-- **Request (#163, Dec 19):** Galenjohn asks for a way to set the Wi-Fi radios' output (transmit) power in a later release. Also a thank-you post to like.
-- **Code (0ed7104):** no txpower code in `glinet_utils.sh`. The radio rows (~line 3385) read band, htmode, MIMO and channel from UCI only. Persistence helpers: `_glpersist_keep_add` (~line 10379) and `_glpersist_reapply_all` (~line 10537). Network and VPN Tools menu header ~line 19362.
+- **Request (#163, Dec 19):** a way to set the Wi-Fi radios' transmit power. Liked.
+- **Vincent's goal (Dec 19):** let users set the Wi-Fi country manually, since travel routers can get stuck on EU power limits.
+- **GL panel findings:** GL's Wireless page already has TX Power Max/High/Medium/Low (4.3, 4.9.0 on BE3600, 4.11) but no country control; 4.11 reads `wireless_country` only to filter channels. Lowering power is already covered by GL (Vincent, Dec 19 3:33 PM ET).
+- **Feasibility test:** on a MediaTek GL router, compare `iwinfo <iface> txpowerlist` max with `wireless.<radio>.country=DE` vs `US` (`wifi reload` between), then restore. Sent to the build session Dec 19 3:30 PM ET (Beryl 7 on 4.11, Beryl OG on 4.3). Results still not reported as of Dec 21 midday.
+- **Reading the result:** if US raises the max, build a Wi-Fi Country option (write `wireless.<radio>.country`, reload, keep via `_glpersist_keep_add`). If not, answer Galenjohn by pointing to GL's TX Power setting.
+- **Reply:** held until the test result.
+
+## #162 / #165 / #168 - brewie: GPS on X3000 Spitz that survives firmware updates - OPEN
+
+- **Method (#165):** modem `AT+QGPSCFG="autogps",1` then `AT+QGPS=1` (stored in modem NVRAM, survives reboot; survival across a flash unconfirmed). gpsd with UCI `gpsd.core`: `device=/dev/mhi_LOOPBACK`, `listen_globally=1` (port 2947), `enabled=1`.
+- **Confirmed working (#168):** 3D fix in `cgps`, feed into Home Assistant's GPSD integration.
+- **Persistence helpers (0ed7104 line numbers):** `_glpersist_keep_add` (~line 10379), `_glpersist_pkgs_sync` (~line 10963, reinstalls packages in `/etc/lazarus.list`), `_glpersist_reapply_all` (~line 10537).
 - **Options:**
-  1. A: read only. Show each radio's Tx power on the radio rows (from `iwinfo <iface> info`, UCI `wireless.<radio>.txpower` as fallback).
-  2. B: a Wi-Fi Transmit Power item under Network and VPN Tools that lists allowed levels with `iwinfo <iface> txpowerlist`, writes `wireless.<radio>.txpower`, reloads Wi-Fi and adds the setting to the keep list via `_glpersist_keep_add`.
-  3. C: ask Galenjohn which router first. How the MediaTek driver honors txpower and how this overlaps GL's own Wi-Fi power setting are unconfirmed.
-- **Reply:** draft B offered in the Dec 19 morning readout. Vincent is holding it until the feasibility test below (Dec 19 9:52 AM ET). Liked.
-- **Vincent's goal (Dec 19):** let users set the Wi-Fi country manually, since travel routers can get stuck on EU power limits (he thinks Galenjohn is in the EU). The feature should also allow lowering power, which Vincent does himself for roaming.
-- **Feasibility test (on a MediaTek GL router, not run yet):**
-  1. Read `uci show wireless | grep -E 'country|txpower'` and `iwinfo <iface> txpowerlist` for each radio.
-  2. Set `wireless.<radio>.country=DE`, commit, `wifi reload`, read `txpowerlist` again.
-  3. Set `country=US`, commit, `wifi reload`, read `txpowerlist` again.
-  4. Compare the max power, then restore the original country and reload.
-- **Reading the result:** if the US max is higher than DE, a country plus power feature is viable. If both stop at 20 dBm, GL's power tables cap it and the country setting won't raise power (lowering may still work).
-- **Who runs it (Dec 19 3:30 PM ET):** the build session, in the background and apart from the release, on a Beryl 7 (4.11) and a Beryl OG (4.3). DE vs US results not reported yet.
-- **GL panel findings:** GL's own Wireless page already has TX Power Max/High/Medium/Low (seen on 4.3, 4.9.0 on the BE3600 and 4.11) but no country control; 4.11 reads `wireless_country` only to filter channels. So lowering power is already covered by GL, and the feature would only be about raising the ceiling by setting the Wi-Fi country.
-- **If US doesn't raise the max:** answer Galenjohn by pointing to GL's TX Power setting.
-
-## Bedtime Dec 18 - #162 asks for GPS that survives firmware updates
-
-- **Forum:** two posts after the #160 baseline. #161 bakaran says the load balancing fix works on his Flint 4 (thank-you to like, no reply needed). #162 brewie asks for GPS enablement on the X3000 Spitz that persists across firmware updates (see below). No new PMs.
-- **Replies:** draft A for #162 was offered in the bedtime readout and waits on Vincent's yes. Older drafts for #151 and #155 and the held #147/#153 drafts are superseded by the new baseline.
-- **Build session (Dec 18 8:07 PM ET):** release still held, GitHub still on 0ed7104. Built and tested: Monitor switches per check (Choose Monitored Checks), Set Thresholds with a per check Forecast, Notification Events regrouped (Bypass renamed Ignore Schedule), and Admin Panel read only cards with gear slide-outs. It folds in the persistence Retry, the SSH fixes (#154) and the stale update fix (#151/#154). Waiting on Vincent's go-ahead to push and two README screenshots.
-
-## Midday Dec 18 - release post #160 is up
-
-- **#160 (Dec 18 8:45 AM ET):** release post for 2026-12-18, including the @bakaran load balancing line. New release baseline; #157/#158 are answered by it.
-
-## #162 / #165 / #168 - brewie: GPS enablement on X3000 Spitz that survives firmware updates - OPEN
-
-- **Request (#162, Dec 18):** brewie wants the toolkit to turn on GPS on the X3000 (Spitz) and keep it on after a firmware update.
-- **Method from brewie (#165, Dec 19):**
-  - Modem: `AT+QGPSCFG="autogps",1` then `AT+QGPS=1`. The setting is stored in the modem's NVRAM, so it survives a reboot; whether it survives a firmware flash is unconfirmed.
-  - gpsd package with UCI `gpsd.core`: `device=/dev/mhi_LOOPBACK`, `listen_globally=1`, `enabled=1`.
-  - brewie also linked a GPS streamer project of their own.
-- **Working setup confirmed (#168, Dec 19):** gpsd reinstalled with device `/dev/mhi_LOOPBACK`, `listen_globally` on port 2947, a 3D fix in `cgps`, and the feed going into Home Assistant's GPSD integration with a template tracker. This backs option A below.
-- **Code (0ed7104):** no GPS code and no modem AT command helper in `glinet_utils.sh`. Persistence helpers: `_glpersist_keep_add` (~line 10379) adds a path to the keep list, `_glpersist_pkgs_sync` (~line 10963) reinstalls packages listed in `/etc/lazarus.list`, and `_glpersist_reapply_all` (~line 10537) reapplies settings after a flash. Network and VPN Tools menu header ~line 19362.
-- **Options:**
-  1. A (recommended): a GPS item under Network and VPN Tools that sends the two AT commands, installs gpsd, sets the UCI above, adds gpsd to `/etc/lazarus.list` (so `_glpersist_pkgs_sync` reinstalls it) and keeps `/etc/config/gpsd` via `_glpersist_keep_add`.
-  2. B: persistence only. Add gpsd to the lazarus list and keep `/etc/config/gpsd` for users who set GPS up by hand.
+  1. A (recommended): a GPS item under Network and VPN Tools that sends the AT commands, installs gpsd, sets the UCI, adds gpsd to `/etc/lazarus.list` and keeps `/etc/config/gpsd` via `_glpersist_keep_add`.
+  2. B: persistence only (lazarus list plus keep `/etc/config/gpsd`) for hand-built setups.
   3. C: A plus a reapply step in `_glpersist_reapply_all` that reruns `AT+QGPS=1` if the modem setting is lost after a flash.
-- **Needs:** a Spitz tester (no X3000 here). brewie is the likely tester.
-- **Reply:** Vincent answered #162 in #164 (Dec 19 9:45 AM ET) asking how brewie enabled it. Draft A for #165 (Dec 19 midday) superseded by draft A for #168 (Dec 19 bedtime), which waits on Vincent's yes.
+- **Needs:** a Spitz tester (brewie likely). Vincent didn't want the #168 reply draft (Dec 19).
 
-## #147 / #153 - gfondeur: Celsius or Fahrenheit choice - CARRIED BACKLOG
+## #166 / #147 / #153 - gfondeur: Celsius or Fahrenheit choice - PLANNED
 
-- **Request (#147, Dec 13 12:39 PM ET):** thanks for the toolkit, and asks for a choice between Celsius and Fahrenheit. Temperatures show in °C only today. It's also a thank-you post to like.
-- **Asked again (#153, Dec 15 4:40 PM ET):** gfondeur asked again about the temperature switch. Held with #147, waiting on Vincent.
-- **Status:** still open (before the #150 baseline but unanswered, so kept here). A reply draft (A) was offered in the Dec 13 bedtime readout; Vincent said "not yet" (Dec 13 9:51 PM ET), so it's on hold. #148 (Vincent, 1:01 PM ET) answered #144 but not #147. Liked.
-- **Where °C is shown (b0a724d):** `hw_temp_text` ~line 3315; fan menu ~line 7559 and setpoint prompts ~lines 7640-7697; Admin Panel fan rows and fields ~lines 25174-25202; Router Health threshold label ~line 24849. The CPU stress test's `get_temp` (~line 22316) already shows both °C and °F.
-- **Options:**
-  1. A display-only temperature unit setting in the glutils uci config with one shared `fmt_temp` helper; values, setpoints and thresholds stay in °C.
-  2. Show both units everywhere with no setting; may break column widths.
-  3. Full unit support, including converted setpoint and threshold input; most test work.
-- **Recommendation from the readout:** option 1.
-- **Status (Dec 18):** held drafts superseded by the #160 baseline. Planned in locale settings after Lock Down.
-- **Asked again (#166, Dec 19):** see #166 under Open; Vincent answered in #167.
+- **Request:** asked three times (#147, #153, #166). Vincent answered in #167 (Dec 19): part of the localization request.
+- **Recommendation:** display only temperature unit setting in the glutils uci config with one shared `fmt_temp` helper; values, setpoints and thresholds stay in °C. Planned with locale settings after Lock Down, next to the German translation.
+- **Where °C is shown (b0a724d):** `hw_temp_text` ~line 3315; fan menu ~line 7559 and setpoint prompts ~lines 7640-7697; Admin Panel fan rows ~lines 25174-25202; Router Health threshold label ~line 24849. `get_temp` in the CPU stress test (~line 22316) already shows both.
 
-## PM - bakaran: German language support (offers to help translate) - BACKLOG
+## PM - bakaran: German language support - BACKLOG
 
-- **Source:** PM from bakaran, Dec 13 (also a GitHub issue on the community repo). bakaran offers to help with a German translation. Backlog; Vincent hasn't picked it up yet.
-- **How text is held today (b6ddde9, unchanged in b0a724d):** there's no string table or translation layer. Every message is English written inline: about 800 `print_info` / `print_success` / `print_warning` / `print_error` calls (helpers ~line 1212), over 2,000 `printf` lines, the Admin Panel's `ws_field` labels and `ws_msg` texts (~line 23901), and the page code embedded as a heredoc (~line 16294; page html `lang="en"` ~line 13391). GL's own pages keep their text in `/www/i18n/*.<lang>.json`, which the script already reads for menu names (~line 27892).
-- **What a translation layer would take:** a lookup helper (for example `_t KEY` returning text from a per-language file, falling back to English), a language setting in the glutils uci config (or follow GL's own language, unconfirmed where GL stores it), and moving each string behind a key. Column widths and menu alignment would need checks since German text runs longer.
-- **Options:**
-  1. Start with the Admin Panel only (field labels, messages and page text), with language files that translators like bakaran can fill in. Smallest useful step. (Recommended if Vincent wants it.)
-  2. Full toolkit, terminal menus included: a large refactor of thousands of strings, and every new feature then needs keys.
-  3. Keep English only for now and say so on the community issue.
+- **Source:** PM Dec 13 (also a GitHub issue on the community repo). bakaran offers to help translate.
+- **Today:** no string table; all text is inline English (`print_*` helpers, `printf`, Admin Panel `ws_field` / `ws_msg`, page heredoc with `lang="en"`). GL keeps its own text in `/www/i18n/*.<lang>.json`.
+- **Options:** 1) Admin Panel first with language files translators can fill (recommended if wanted); 2) full toolkit including terminal menus; 3) English only for now.
 
-## #128 - Bartman: ttyd won't install on Flint 4 4.11 beta 7 - WAITING ON POSTER
+## #128 / #145 - Bartman: ttyd won't install on Flint 4 4.11 beta 7 - WAITING ON POSTER
 
-- **Problem (before the baseline, still open):** ttyd wouldn't install because of firmware package conflicts.
-- **Status:** Couldn't reproduce here. The release post (#145) asked Bartman for the exact error and his `apk info` output. His #151 didn't include it, so still no answer.
+- Couldn't reproduce. #145 asked for the exact error and `apk info` output; never supplied.
 
-## Other carried backlog (before #160)
+## Other carried backlog
 
-- **#142 / #143 alans12:** test button on Notification Events (see Ideas below).
+- **#142 / #143 alans12:** test button on Router Health Notification Events (see Ideas below).
 - **#144 fregatte:** PCIe ASPM policy control for Mudi 7.
-- **#145 / #128 Bartman:** ttyd error never supplied.
 
 ---
 
 ## Done
 
-- **#167 Vincent (Dec 19 11:49 AM ET):** replied to #166; Celsius/Fahrenheit is part of the localization request.
-- **#164 Vincent (Dec 19 9:45 AM ET):** replied to #162 asking how brewie enabled GPS. Answered by #165.
-- **#161 bakaran (Dec 18):** load balancing fix works on his Flint 4. No reply needed; a thank-you to like.
-- **#160 release post for 2026-12-18:** posted Dec 18 8:45 AM ET with the @bakaran load balancing line. Answers #157/#158. New release baseline.
-- **#157 / #158 bakaran, Multi WAN load balancing:** fixed in 2026-12-18 and announced in #160.
-- **#155 skywizard (persistence question):** answered by #159 KryptonKid09; draft A superseded by the #160 baseline.
-- **#159 KryptonKid09 (Dec 17 5:02 AM ET):** answered skywizard's #155 (persistence through firmware updates works). No reply needed.
-- **#156 mainufer (Dec 16 12:55 AM ET):** pointed people to the repo README. No reply needed.
-- **#152 bakaran (Dec 15 2:50 PM ET):** thanks, the /tmp/.glfw.* fix works on his Flint 4. No reply needed; a thank-you to like.
-- **#150 release post for 2026-12-15:** posted Dec 15 8:05 AM ET. Announces bakaran's /tmp cleanup fix and the Admin Panel tab click fix near #142. #147 and #149 liked. New release baseline.
-- **#149 fregatte (Dec 14 1:10 AM ET):** thanked Vincent for #148 and offered to beta test on the Mudi 7. No reply needed since #148 already said he may DM them. A thank-you to like.
-- **#145 release post for 2026-12-13:** posted Dec 13 ~11:20 AM ET as a reply to #129. It announces the fixes for #132 and #133/#140, adds Mesh Guest and IoT, asks Pro4TLZZ for his firmware and asks Bartman for the ttyd error.
-- **#146 Pro4TLZZ:** on 4.11.0 beta7 too and will test soon, which answers the #134 firmware question. No reply needed.
-- **#144 fregatte:** PCIe ASPM policy control (Mudi 7 and others). Vincent answered in #148: it's in the backlog and he may DM fregatte for logs. Next big feature is Lock Down mode.
+- **#175 avkdm (Dec 21):** downgrade to 4.11.2 OP25 worked, settings kept. No reply needed; to like.
+- **#173 Vincent:** answered #172 avkdm (safe to downgrade 4.11.5 to 4.11.2 OP25 with Keep Settings).
+- **#171 gfondeur (Dec 20):** agrees with #170. No reply needed; to like.
+- **#170 TCDemo777 (Dec 20):** compliment on the project. No reply needed; to like.
+- **#169 release post for 2026-12-19:** posted Dec 20 ~11:10 AM ET with four screenshots (Overview, Set Thresholds, Choose Monitored Checks, Notification Events) and the @alans12 SSH and @Bartman stale update lines. New release baseline.
+- **#167 Vincent (Dec 19):** replied to #166; Celsius/Fahrenheit is part of localization.
+- **#164 Vincent (Dec 19):** asked brewie how GPS was enabled; answered by #165.
+- **#161 bakaran (Dec 18):** load balancing fix works. To like.
+- **#160 release post for 2026-12-18:** answers #157/#158.
 
-## Released in 2026-12-19 (1eed79b, not yet announced)
+## Released in 2026-12-20 (7c76235, not yet announced)
 
-Also includes commit 75932e1 (2026-12-18_12:35).
+- **Admin Panel "Unknown error occurred" on GL 4.3 (Beryl MT1300):** a retry added to GL's own ubus connect while the toolkit page is on, removed when it's turned off.
+- **Blank Web Terminal on the Flint 4:** uses whichever login the router has (firmware that keeps login only in `/usr/bin`); an existing setup is repaired at startup and by Router Health's check; a missing login shows as down.
+- **README:** Router Health screenshots updated to this release.
+- **Release post:** draft B offered in the Dec 20 bedtime readout, waits on Vincent's yes.
 
-- **#154 alans12, SSH shown down when disabled on purpose:** Router Health no longer reads SSH switched off in GL's Admin Access as down (75932e1).
-- **#151 Bartman (also #154), stale update notice after updating:** an update already installed no longer shows as available, and Check Router Health Now checks again (75932e1).
-- **Persistence retry (75932e1):** retries what a firmware update removed and couldn't put back (1 min, 5 min, 15 min, 1 h, then every 6 h and when the internet comes up; stops after 10 days).
-- **Router Health (1eed79b):** a Monitor switch per check (Set Thresholds, and Choose Monitored Checks for the rest), a Forecast per free-space check instead of one Early warning, Notification Events grouped like Health Checks with Bypass renamed Ignore Schedule, the Admin Panel's Router Health in five tabs with gear slide-outs, and the Notifications menu and tab in one order.
-- **Release post:** draft B offered in the Dec 19 bedtime readout, waits on Vincent's yes.
+## Shipped in 2026-12-19 (announced in #169)
+
+- **#154 alans12:** Router Health no longer reads SSH switched off in GL's Admin Access as down.
+- **#151 Bartman:** an update already installed no longer shows as available; Check Router Health Now checks again.
+- **Persistence retry:** retries what a firmware update removed and couldn't put back (1 min, 5 min, 15 min, 1 h, then every 6 h and on internet up; stops after 10 days).
+- **Router Health:** Monitor switch per check, Forecast per free-space check, Notification Events grouped with Bypass renamed Ignore Schedule, Admin Panel Router Health in five tabs with gear slide-outs.
 
 ## Shipped in 2026-12-18 (announced in #160)
 
-- **Beta to beta persistence:** the toolkit is restored after an update to another build of the same firmware version.
-- **Admin Panel page and OpenSpeedTest:** restored after any flash that removed them.
-- **After the Firmware Update screen:** says what was flashed and lists only what wasn't restored.
-- **#157 / #158 bakaran, Multi WAN load balancing:** Router Health now reads internet up with load balancing on.
+- Beta to beta persistence; Admin Panel page and OpenSpeedTest restored after any flash; After the Firmware Update screen lists only what wasn't restored; #157 / #158 bakaran Multi WAN load balancing reads internet up.
 
 ## Shipped in 2026-12-15 (announced in #150)
 
-- **bakaran PM, /tmp/.glfw.* leftovers from Router Health scheduled checks:** headless runs now get an EXIT trap that runs `_scratch_cleanup` (~line 1528), and `rh_check` calls `_stale_session_sweep` first to clear folders left by earlier runs. Test: `scratch_cleanup`.
-- **Near #142 alans12, Admin Panel tab click during Apply or Send Test:** the clicked tab now opens when the action finishes and the result message stays up (`pickTab` / `afterBusy`, page code ~line 14858). Test: `webui_tab_during_action`. The exact greyed-out view in #142 still wasn't reproduced.
+- bakaran PM /tmp/.glfw.* leftovers cleaned; Admin Panel tab click during Apply or Send Test (near #142).
 
 ## Shipped in 2026-12-13 (announced in #145)
 
-- **#132 alans12, Firmware Update read failed after a successful flash (Flint 2):** whether a flash took is now judged by version and build number, and a Last Update wrongly marked failed is checked again.
-- **Build date ordering:** with the same version, the build date decides which build is newer, so a nightly or beta isn't called older.
-- **#140 alans12 (folds in #133), Router Health only showed after a page refresh:** the Admin Panel now reloads once by itself after a toolkit update or any change to GL's menu.
-- **Newest copy fix:** with a newer copy beside an older installed one, the page runs the newer copy (the "Unknown screen" side of #133).
-- **Install question at startup:** it now knows which copy is installed, and replacing a newer one defaults to No.
-- **Mesh Guest and IoT:** new screen (Network and VPN Tools, option 5) with Restore Mesh Link.
+- #132 Firmware Update read failed after a successful flash; build date ordering; #140 / #133 Router Health only after refresh; newest copy fix; install question at startup; Mesh Guest and IoT screen.
 
 ---
 
-## Ideas and historical context (before #160)
+## Ideas and historical context (before #169)
 
-- **#142 / #143 alans12 (MT6000, 4.11.4): test button on Router Health Notification Events.** Kept as an idea. The greyed-out rows in #142 cleared after changing pages (#143). A related Admin Panel bug (tab click during Apply or Send Test ignored and status blanked) shipped in 2026-12-15 and was announced in #150; the exact greyed-out view wasn't reproduced. The morning draft was never posted and was closed as superseded by #145. Options if wanted: (1) a Send Test per event on the Notification Events tab (`_ws_health_events` ~line 25070) through `rh_push` (~line 28691), showing sent or held (recommended); (2) one synthetic event through the whole checker path; (3) a note pointing to Send Test Notification.
-- **#134 Pro4TLZZ: Ethernet Port page in Access Point mode (Flint 4 SFP+ as LAN).** Tested fine on Vincent's Flint 4 beta7, and Pro4TLZZ is on beta7 too (#146). Possible tidy-up: update the comment above `_aps_pages` (~line 27900) that calls a role change on an access point untested.
-- **#106** cpu-link exclusion hid the WAN port on a Flint 2: likely fixed by the 2026-10-22 release.
-- **#123 / #124** fregatte: firmware update didn't take on Mudi 7; the 2026-12-11 release adds experimental A/B updater support.
-- **#127** Tailor: asked for a purge of GL cloud components (GoodCloud, AstroWarp); not started.
-- **#128** Bartman: see Open above.
+- **#142 / #143 alans12: test button on Router Health Notification Events.** Options if wanted: (1) a Send Test per event on the Notification Events tab through `rh_push` (recommended); (2) one synthetic event through the whole checker path; (3) a note pointing to Send Test Notification.
+- **#134 Pro4TLZZ:** Ethernet Port page in Access Point mode (Flint 4 SFP+ as LAN) tested fine on beta7. Possible tidy-up of the comment above `_aps_pages` calling it untested.
+- **#106** cpu-link exclusion hid the WAN port on a Flint 2: likely fixed by 2026-10-22.
+- **#123 / #124** fregatte: Mudi 7 firmware update; 2026-12-11 added experimental A/B updater support.
+- **#127** Tailor: purge of GL cloud components (GoodCloud, AstroWarp); not started.

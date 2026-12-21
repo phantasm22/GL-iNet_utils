@@ -4,6 +4,55 @@ All notable changes to the GL.iNet Utilities toolkit. Newest first. Versions
 match the `# Version:` line in the script — `YYYY-MM-DD`, or `YYYY-MM-DD_HH:MM`
 for multiple releases on the same day.
 
+## 2026-12-21
+### Bug Fixes
+#### Access Point Support
+- Checking the VPN servers' LAN access no longer writes a scratch file into Access Point Support's
+  backup folder on every check. That folder is kept through firmware updates and lives on the
+  router's flash, so a firmware update at that moment could keep the scratch file.
+
+#### Admin Panel Page
+- The page no longer fails with "The router didn't answer - Invalid params" when several rows are
+  ticked (Delete Selected for AdGuardHome backups or packages) or when a value has a symbol such as
+  @ ? & = + ! $ % in it (adding an SSH key, a password, a URL). GL's web server only lets letters,
+  digits and a few marks through to a page that hasn't set its own rules, so it turned those
+  requests away before the toolkit saw them. The page now gives GL its own rules: any single line
+  of text, which the toolkit still checks itself. An existing page is updated when the toolkit
+  starts.
+- The page no longer reads SERVICE DOWN on a router whose Admin Panel is set to other ports
+  (Security > Admin Access), and turning it on there no longer waits over a minute and
+  then says it failed while the page works. The toolkit checked the page on plain HTTP port 80
+  only; it now checks on the ports GL actually uses. The Admin Panel URL it shows, and the GL
+  login address AdGuardHome's Direct UI Access screen mentions, use them too, and are the HTTPS
+  address when GL's Force HTTPS is on.
+- When the page can't be turned on, the Details now show only real errors from the Admin Panel's web
+  server since that attempt, or say none were logged. They used to show its last three log lines,
+  which were often routine notes (a login, a page request) that looked like the cause.
+
+#### Remote LAN Access
+- The check for sessions a change could cut off now counts browser sessions on the ports the Admin
+  Panel actually uses. With its ports moved (Security > Admin Access), a browser session over a VPN
+  wasn't seen, so a change to that VPN's LAN access had no automatic undo for it.
+
+#### Router Health
+- The Beryl (MT1300) and other routers whose only temperature sensor isn't a thermal zone now show
+  their Temperature, the same reading the Fan Control screen shows, instead of NO SENSOR.
+- The Services row on the Overview is read when the screen opens, so a service that stopped since
+  the last scheduled check shows DOWN straight away. Internet and the update checks still come from
+  the last check.
+
+#### System Tweaks
+- Toolkit Management's Update row, in the menu and on the page, uses Router Health's hourly update
+  check when the toolkit couldn't check itself (offline when it started, or the page opened before
+  any check), instead of showing UNKNOWN while Router Health says UP TO DATE.
+- Zram Swap and LibreSpeed show Persistence ENABLED when they'll come back after a firmware update:
+  the firmware keeps every file in /etc/config by itself, so their settings no longer need their
+  own line in the keep list to count.
+- The Web Terminal picks HTTPS by itself when the Admin Panel forces HTTPS (it read a LuCI setting
+  instead of GL's), its button uses the terminal's own port, and on an Admin Panel opened over https
+  a plain-HTTP terminal opens in its own tab instead of an empty window (the browser blocks it inside
+  the page).
+
 ## 2026-12-20
 ### Bug Fixes
 #### Admin Panel Page

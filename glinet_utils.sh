@@ -2,7 +2,7 @@
 # GL.iNet Router Toolkit
 # Author: phantasm22
 # License: GPL-3.0
-# Version: 2026-12-20
+# Version: 2026-12-21
 #
 # ── Versioning (bump the line above before every push to GitHub) ─────────────
 # The self-updater compares this value as a plain string (test's \> operator),
@@ -5504,7 +5504,7 @@ What it does
 Reach the AdGuardHome dashboard directly, bypassing the GL.iNet admin login.
 
   • ON:  the dashboard is served at http://${lan_ip}:${ui_port}
-  • OFF: port ${ui_port} redirects to port 80 (the standard GL.iNet login)
+  • OFF: port ${ui_port} redirects to the standard GL.iNet login
 
 Web UI Login
 ────────────
@@ -5748,7 +5748,7 @@ manage_agh_direct_access() {
                 else
                     print_centered_header "Disable AdGuardHome Direct UI Access"
                     print_warning "The dashboard at ${CYAN}http://$lan_ipaddr:$ui_port${RESET}${YELLOW} will close"
-                    print_info "It returns behind the GL.iNet login at ${CYAN}http://$lan_ipaddr/${RESET}${BLUE};\nits own login is kept but bypassed"
+                    print_info "It returns behind the GL.iNet login at ${CYAN}$(gl_web_base "$lan_ipaddr")/${RESET}${BLUE};\nits own login is kept but bypassed"
                     printf "Disable Direct UI Access? [y/N]: "
                 fi
                 read -r confirm
@@ -7038,10 +7038,17 @@ _zram_pkg_installed() { pkg_is_installed zram-swap || [ -f /etc/init.d/zram ]; }
 _zram_builtin() { _pkg_runs_from_rom /etc/init.d/zram && _pkg_rom_names | grep -qx zram-swap; }
 _zram_enabled()       { [ -f /etc/init.d/zram ] && /etc/init.d/zram enabled 2>/dev/null; }
 _zram_service_up()    { grep -q zram /proc/swaps 2>/dev/null; }   # not swapon -s: no PATH needed
+# a path a firmware update keeps: listed in the keep list, or a /etc/config file - OpenWrt's own keep list (base-files'
+# keep.d) keeps all of /etc/config. Zram Swap and LibreSpeed read DISABLED on the Flint 4 with their package in GL's
+# reinstall list and their config kept that way (fleet truth, 2026-12-20)
+_fw_keeps() {   # <path> <keep list file>
+    grep -qFx "$1" "$2" 2>/dev/null && return 0
+    case "$1" in /etc/config/*) grep -qsxE '/etc/config/?' "${FW_KEEPD:-/lib/upgrade/keep.d}"/* ;; *) return 1 ;; esac
+}
 _zram_persist_is_on() {
     local p c; c=$(_glpersist_keepconf)
     grep -qxF zram-swap "$(_lazlist)" 2>/dev/null || return 1
-    for p in $(_zram_paths); do grep -qFx "$p" "$c" 2>/dev/null || return 1; done
+    for p in $(_zram_paths); do _fw_keeps "$p" "$c" || return 1; done
     return 0
 }
 
@@ -9734,6 +9741,10 @@ Important UX Notes:
 • Security: The service is bound to the 'LAN' interface by default. 
   It is not accessible from the WAN (Internet) unless you manually 
   open Port 7681 in the firewall.
+• HTTPS: when the Admin Panel forces HTTPS (Security > Admin Access), the
+  terminal uses HTTPS too. A plain-HTTP terminal can't show inside an Admin
+  Panel opened over https - the browser blocks it - so there the button opens
+  the terminal in its own tab.
 • Persistence (reboot): terminal settings are stored in UCI (/etc/config/ttyd),
   so they survive a reboot.
 • Persistence (firmware update): a firmware upgrade wipes the Web-UI button.
@@ -10100,6 +10111,7 @@ EOF
 # glwebui_prov_ttyd <app.js> [proto] - append the Web-UI Terminal button IIFE.
 # The http->https rewrite is scoped to THIS block (built in a temp, then appended)
 # so it can never touch another injector sharing the bundle.
+_ttyd_port() { local p; p=$(uci -q get ttyd.@ttyd[0].port 2>/dev/null); case "$p" in ''|*[!0-9]*) p=7681 ;; esac; printf '%s' "$p"; }
 glwebui_prov_ttyd() {
     _iti_js="$1"; _iti_proto="${2:-http}"
     [ -n "$_iti_js" ] || return 1
@@ -10156,6 +10168,10 @@ glwebui_prov_ttyd() {
     wrapper.onclick = () => {
       if(document.getElementById('term-modal')) return;
       const host = window.location.hostname;
+      // An Admin Panel opened over https can't show a plain-http terminal inside it: the browser blocks it as mixed
+      // content and the window opened blank (2026-12-21). Open it in its own tab instead, where it works.
+      const ownUrl = 'http://' + host + ':7681/';
+      if (window.location.protocol === 'https:' && ownUrl.indexOf('https:') !== 0) { window.open(ownUrl, '_blank'); return; }
       const aliasEl = document.querySelector('.alias span');
       const hostLabel = (aliasEl && aliasEl.innerText.trim())
                         ? aliasEl.innerText.trim().toLowerCase()
@@ -10303,6 +10319,7 @@ glwebui_prov_ttyd() {
 })();
 EOF
     [ "$_iti_proto" = "https" ] && sed -i 's|http://|https://|g' "$_iti_tmp"
+    sed -i "s|:7681/|:$(_ttyd_port)/|g" "$_iti_tmp"   # ttyd's own port (its config), not always the default
     cat "$_iti_tmp" >> "$_iti_js"
     rm -f "$_iti_tmp"
 }
@@ -11021,7 +11038,7 @@ _ttyd_enable_flow() {
     fi
     if grep -q "option ssl '1'" /etc/config/ttyd 2>/dev/null; then proto=https
     elif [ -f /etc/config/ttyd ]; then proto=http
-    elif [ "$(uci -q get uhttpd.main.redirect_https 2>/dev/null)" = 1 ]; then
+    elif gl_force_https || [ -z "$(gl_web_ports | cut -d' ' -f1)" ]; then   # GL's own settings (not LuCI's uhttpd)
         print_info "The Admin Panel forces HTTPS, so the terminal will use HTTPS"
         proto=https
     else
@@ -11041,7 +11058,7 @@ _ttyd_enable_flow() {
         print_success "Web Terminal enabled"
         if [ "$proto" = https ]; then
             ip=$(get_lan_ip)
-            print_warning "HTTPS terminal: visit ${CYAN}https://${ip}:7681${RESET} once and accept the\ncertificate, or the embedded terminal stays blank."
+            print_warning "HTTPS terminal: visit ${CYAN}https://${ip}:$(_ttyd_port)${RESET} once and accept the\ncertificate, or the embedded terminal stays blank."
         fi
     else
         _ttyd_service_failure_report
@@ -12495,6 +12512,8 @@ line marks your installed version (everything above it is new to
 you), and updating replaces it in place and restarts it. The heading reads
 "View Change Log" when you are already up to date. The update checks
 free space first and changes nothing if there isn't enough.
+The Update status is the toolkit's own check when it starts; when that
+couldn't run (no internet then), Router Health's hourly check is used.
 {web}
 On this page, the circular arrow at the Status card's top right checks
 GitHub for a newer version again, and Persistence is a switch in the
@@ -12535,7 +12554,8 @@ screens as pages, using the same words and checks as these menus. The Admin
 Panel's login protects it, and it follows the Admin Panel's light or dark theme.
 Disable removes the group and the pages, and counts as "no" to the startup offer
 until the next update. With the toolkit installed, the page comes back after a
-firmware update. Shown as
+firmware update. It works on whichever ports the Admin Panel uses (Security >
+Admin Access), HTTPS only included. Shown as
 NOT SUPPORTED on firmware whose Admin Panel can't host it.
 HELPEOF
 }
@@ -13092,6 +13112,13 @@ manage_toolkit() {
         local update_display update_label local_ver
         local_ver="$(grep -m1 '^# Version:' "$SCRIPT_PATH" | awk '{print $3}' | tr -d '\r')"
         [ -z "$local_ver" ] && local_ver="unknown"
+        # this start couldn't check (offline then): Router Health's hourly check may know - the page's Toolkit tab
+        # reads the same (CLI-web parity, 2026-12-21)
+        case "${UPDATE_STATUS:-unknown}" in available|current) ;; *)
+            _tku=$(sed -n 's/^tk_new=//p' "$(_rh_file updates)" 2>/dev/null | head -1)
+            if [ -n "$_tku" ]; then REMOTE_VERSION=$_tku
+                if [ "$_tku" \> "$local_ver" ]; then UPDATE_STATUS=available; else UPDATE_STATUS=current; fi; fi; unset _tku ;;
+        esac
         case "${UPDATE_STATUS:-unknown}" in
             available) update_display="${YELLOW}AVAILABLE${RESET} (${REMOTE_VERSION})"; update_label="View Change Log & Update" ;;
             current)   update_display="${GREEN}UP TO DATE${RESET}";                     update_label="View Change Log" ;;
@@ -13218,6 +13245,7 @@ manage_toolkit() {
 # words the menus show (the shared feature model + glu_api). It follows the Admin Panel's theme and colours.
 # Every file is written from here - the one script stays the whole toolkit.
 WEBUI_RPC=/usr/lib/oui-httpd/rpc/glutils                  # the /rpc bridge (Lua)
+WEBUI_VALIDATOR=/usr/share/gl-validator.d/glutils.lua      # GL's /rpc argument rules for that bridge
 WEBUI_PAGE=/www/glu/gl_home.html                          # the page (gl_home.html = GL's folder index name)
 WEBUI_MENU_DIR=/usr/share/oui/menu.d                     # one menu entry per screen: glutils-<id>.json
 WEBUI_VIEW_DIR=/www/views                                 # one view per screen: gl-sdk4-ui-glutils-<id>.common.js.gz
@@ -13244,21 +13272,46 @@ webui_supported() {   # GL's plugin menu, its /rpc modules and its nginx drop-in
 # still counts - Disable stays on offer and nothing offers to add it; the startup refresh fills the entries in
 webui_installed() { [ -f "$WEBUI_RPC" ] && [ -f "$WEBUI_PAGE" ]; }
 _webui_complete() {   # every screen THIS build has: an entry + a view
-    local id; webui_installed || return 1
+    local id; webui_installed && [ -f "$WEBUI_VALIDATOR" ] || return 1   # a page from before GL's rules file: rewrite
     for id in $(_webui_screen_ids); do [ -f "$WEBUI_MENU_DIR/glutils-$id.json" ] && [ -f "$WEBUI_VIEW_DIR/gl-sdk4-ui-glutils-$id.common.js.gz" ] || return 1; done
 }
 # every file the Admin Panel page owns (and the single entry the first version wrote), for Disable
 _webui_files() {
-    local id; echo "$WEBUI_RPC $WEBUI_PAGE $WEBUI_NGINX $WEBUI_LIVE $WEBUI_BUILD $WEBUI_MENU_DIR/glutils.json $WEBUI_VIEW_DIR/gl-sdk4-ui-glutils.common.js.gz"
+    local id; echo "$WEBUI_RPC $WEBUI_VALIDATOR $WEBUI_PAGE $WEBUI_NGINX $WEBUI_LIVE $WEBUI_BUILD $WEBUI_MENU_DIR/glutils.json $WEBUI_VIEW_DIR/gl-sdk4-ui-glutils.common.js.gz"
     for id in $(_webui_screen_ids); do echo "$WEBUI_MENU_DIR/glutils-$id.json $WEBUI_VIEW_DIR/gl-sdk4-ui-glutils-$id.common.js.gz"; done
 }
-webui_url() { printf 'http://%s/glu/' "$(get_lan_ip)"; }
+# GL's web server ports as GL's Admin Access page (Security > Admin Access > Local Access Control) writes them into its
+# nginx config: "<http> <https>", empty where that one is off. GL's default is both, 80 and 443, but a router can
+# serve HTTPS only or move either port - and the page's check asked http://127.0.0.1/glu/ only, so an HTTPS-only
+# router read SERVICE DOWN with its page working and turning the page on waited, then said it failed (a forum
+# report, 2026-12-21). GL's own code reads its HTTPS port from the same file.
+GL_NGINX_CONF=${GL_NGINX_CONF:-/etc/nginx/conf.d/gl.conf}
+gl_web_ports() {
+    local p
+    [ -f "$GL_NGINX_CONF" ] && p=$(awk '{ sub(/#.*/, "") } $1 == "listen" {
+            v = $2; sub(/;$/, "", v); sub(/.*:/, "", v); if (v !~ /^[0-9]+$/) next
+            if ($0 ~ /[ \t]ssl[ \t;]/) { if (s == "") s = v } else if (h == "") h = v }
+        END { print h " " s }' "$GL_NGINX_CONF" 2>/dev/null)
+    case "$p" in ""|" ") echo "80 443" ;; *) echo "$p" ;; esac
+}
+# the address GL's Admin Panel answers on for <host>: HTTPS when plain HTTP is off or GL's Force HTTPS is on;
+# the port only when it isn't the scheme's default
+gl_force_https() { [ "$(uci -q get oui-httpd.main.redirect_https 2>/dev/null)" = 1 ]; }   # GL's Force HTTPS switch
+gl_web_base() {
+    local p h s; p=$(gl_web_ports); h=${p% *}; s=${p#* }
+    if [ -n "$h" ] && { [ -z "$s" ] || ! gl_force_https; }; then
+        if [ "$h" = 80 ]; then printf 'http://%s' "$1"; else printf 'http://%s:%s' "$1" "$h"; fi
+    elif [ "$s" = 443 ]; then printf 'https://%s' "$1"
+    else printf 'https://%s:%s' "$1" "$s"; fi
+}
+webui_url() { printf '%s/glu/' "$(gl_web_base "$(get_lan_ip)")"; }
 # the page answers locally (oui-access lets 127.0.0.1 through without the HTTPS redirect). It must be OUR page:
 # for a path it doesn't have, GL's nginx answers 127.0.0.1 with its own Admin Panel index (200 OK), so "it
 # answered" alone said the page was still there after every removal (2026-10-19) - look for the page's marker.
 # grep reads the WHOLE page (-c, not -q): a grep that stops at the first match leaves busybox wget blocked on the
 # closed pipe until its 5 s timeout, and every screen showing the page's state paused (60 ms vs 5,060 ms on .8.1)
-_webui_serving() { [ "$(wget -q -T 5 -O - http://127.0.0.1/glu/ 2>/dev/null | grep -c 'name="application-name" content="glinet-utils"')" -gt 0 ]; }
+# Asks on every port GL serves (plain HTTP first; HTTPS with GL's own self-signed certificate, so not checked).
+_webui_serving() { local p h s; p=$(gl_web_ports); h=${p% *}; s=${p#* }; { [ -n "$h" ] && [ "$(wget -q -T 5 -O - "http://127.0.0.1:$h/glu/" 2>/dev/null </dev/null | grep -c 'name="application-name" content="glinet-utils"')" -gt 0 ]; } || { [ -n "$s" ] && [ "$(wget -q -T 5 --no-check-certificate -O - "https://127.0.0.1:$s/glu/" 2>/dev/null </dev/null | grep -c 'name="application-name" content="glinet-utils"')" -gt 0 ]; }; }
 # a copy of the toolkit that the page can run: installed, or a saved file that isn't in /tmp
 _webui_toolkit_ok() {
     toolkit_is_installed && return 0
@@ -13271,6 +13324,39 @@ webui_state() {   # NOT_SUPPORTED | DISABLED | ENABLED | SERVICE_DOWN (installed
     if _webui_serving; then echo ENABLED; else echo SERVICE_DOWN; fi
 }
 
+# GL's /rpc checks every string argument of a module without rules of its own against a default pattern: letters,
+# digits and ". -_:#/" only. A comma failed it - ticking two or more rows (backups, packages) sends them comma-joined -
+# and so would a password or URL with @ ? & = + ! $ %: "The router didn't answer - Invalid params" (a forum
+# report, 2026-12-21). GL reads a module's own rules from /usr/share/gl-validator.d/<module>.lua: the page's names stay
+# strict (the bridge's id_ok), values may be any single-line text up to 2 KB (the bridge's args_ok checks them again,
+# and the toolkit checks each value it uses). Written with the page, removed with it.
+_webui_write_validator() {
+    mkdir -p "$(dirname "$WEBUI_VALIDATOR")" || return 1
+    cat << 'GLUVAL' > "$WEBUI_VALIDATOR"
+-- GL.iNet Router Toolkit (glinet_utils): GL's /rpc argument rules for its Admin Panel page's module (glutils).
+-- Written and removed with the page; the module checks every value again.
+local id = "^[a-z_][a-z0-9_]*$"
+local opt = "^[a-z0-9_]*$"
+local function text(v)
+    if type(v) == "number" or type(v) == "boolean" then return true end
+    return type(v) == "string" and #v <= 2048 and not v:find("[%z\r\n]")
+end
+-- a form's values (args): GL looks each value's rule up by its key, so this is a TABLE that answers every key with
+-- the one-line text rule. Not a function: GL 4.3 checks a table value by indexing its rule, and indexing a function
+-- crashed the request ("The connection to the router dropped" - 2026-12-21, Beryl MT1300). The module checks the
+-- keys, their number and each value's length again (args_ok).
+local args = setmetatable({}, { __index = function() return "^[^%z\r\n]*$" end })
+return {
+    get_status = { feature = id, tab = opt },
+    get_help = { feature = id }, get_helps = { feature = id },
+    do_action = { feature = id, action = id },
+    get_screen = { screen = id, tab = opt, args = args },
+    do_act = { screen = id, tab = opt, action = id, args = args },
+    job_poll = { id = id }, job_stop = { id = id },
+    job_input = { id = id, text = text },
+}
+GLUVAL
+}
 _webui_write_rpc() {   # <lua list of toolkit paths>
     mkdir -p "$(dirname "$WEBUI_RPC")"
     cat << 'GLULUA' | sed "s#@GLU_PATHS@#$1#" > "$WEBUI_RPC"
@@ -16950,10 +17036,22 @@ _webui_ubus_unfix() { _webui_ubus_patched || return 0; _webui_ubus_put 'index($0
 WEBUI_DEP=luci-lib-nixio
 _webui_dep_ok() { lua -e 'require "nixio"' >/dev/null 2>&1; }
 _webui_dep_install() { _webui_dep_ok || install_package "$WEBUI_DEP"; }   # on screen: index update + install, or its failure report
+# A failed enable's Details: what the Admin Panel's web server logged as a real problem since <byte mark> (its log's
+# size before the attempt) - [error] or worse, last 3. Not GL's [notice] lines (a login, every /rpc call): shown as
+# Details they read like the cause and weren't (a forum report, 2026-12-21). Not GL's own missing-file lines either
+# (its theme's .css.gz, every page load) - unless the missing file is the toolkit page's. Says so when there's none.
+WEBUI_NGX_LOG=${WEBUI_NGX_LOG:-/var/log/nginx/error.log}
+_webui_ngx_mark() { wc -c < "$WEBUI_NGX_LOG" 2>/dev/null | tr -d ' ' || echo 0; }
+_webui_ngx_errors() {   # [byte mark]
+    local e sz; sz=$(_webui_ngx_mark); [ "${1:-0}" -le "${sz:-0}" ] 2>/dev/null || set -- 0   # rotated: read it all
+    e=$(tail -c +"$(( ${1:-0} + 1 ))" "$WEBUI_NGX_LOG" 2>/dev/null \
+        | awk '/\[(error|crit|alert|emerg)\]/ && !(/open\(\) "\/www\// && !/\/www\/glu\//)' | tail -3)
+    printf '%s' "${e:-No errors logged by the Admin Panel web server}"
+}
 webui_enable() {   # write every file, reload, verify the page is served; 0 only when it is
     local i=0
     webui_supported && _webui_toolkit_ok || return 1
-    _webui_write_rpc "$(_webui_paths)" && _webui_write_page && _webui_write_sampler && _webui_write_view && _webui_write_menu && _webui_write_nginx || return 1
+    _webui_write_rpc "$(_webui_paths)" && _webui_write_validator && _webui_write_page && _webui_write_sampler && _webui_write_view && _webui_write_menu && _webui_write_nginx || return 1
     if ! _webui_nginx_reload; then rm -f "$WEBUI_NGINX"; return 1; fi
     _webui_ubus_fix                                                   # GL 4.3: the page's runs mustn't break GL's own calls
     md5sum < "$(_webui_sampler_src)" | cut -c1-32 > "$WEBUI_BUILD"   # which toolkit wrote these files
@@ -16984,11 +17082,11 @@ webui_toggle() {
             if ! _webui_toolkit_ok; then
                 print_error "The Admin Panel page needs a saved copy of the toolkit - install it first (option 1)"
             elif ! _webui_dep_install; then :   # install_package reported why
-            elif spin_run "Adding the toolkit to the Admin Panel" webui_enable; then
+            elif _wm=$(_webui_ngx_mark); spin_run "Adding the toolkit to the Admin Panel" webui_enable; then
                 print_success "Admin Panel page enabled"
                 print_info "Choose Router Toolkit in the Admin Panel menu, or open $(webui_url)"
             else
-                fail_report "The Admin Panel page did not come up" "$(tail -3 /var/log/nginx/error.log 2>/dev/null)" \
+                fail_report "The Admin Panel page did not come up" "$(_webui_ngx_errors "$_wm")" \
                     "Check that the Admin Panel itself loads, then retry"
             fi ;;
     esac
@@ -17081,10 +17179,10 @@ check_webui_prompt() {
             print_info "Skipped - add it later in System Tweaks → Toolkit Management" ;;
         *)
             if ! _webui_dep_install; then print_info "Add it later in System Tweaks → Toolkit Management"
-            elif spin_run "Adding the toolkit to the Admin Panel" webui_enable; then
+            elif _wm=$(_webui_ngx_mark); spin_run "Adding the toolkit to the Admin Panel" webui_enable; then
                 print_success "Admin Panel page enabled - choose Router Toolkit in the Admin Panel menu"
             else
-                fail_report "The Admin Panel page did not come up" "$(tail -3 /var/log/nginx/error.log 2>/dev/null)" \
+                fail_report "The Admin Panel page did not come up" "$(_webui_ngx_errors "$_wm")" \
                     "Add it later via System Tweaks → Toolkit Management"
             fi ;;
     esac
@@ -18111,13 +18209,15 @@ guard_my_source() { # source IP of the session running this script
 }
 
 guard_sessions() { # -> ip|svc  for every live management session
-    netstat -tn 2>/dev/null | awk '
+    # the Admin Panel's ports are the ones GL serves (gl_web_ports): a router with them moved (8080, 8443...) had its
+    # browser sessions missed, so a change that cuts them armed no revert (2026-12-21)
+    netstat -tn 2>/dev/null | awk -v web=" $(gl_web_ports) " '
         /ESTABLISHED/ {
             lport = $4; sub(/.*:/, "", lport)          # local port
             rip   = $5; sub(/:[^:]*$/, "", rip)        # foreign ip, strip :port
             svc = ""
             if (lport == "22") svc = "ssh"
-            else if (lport == "80" || lport == "443") svc = "http"
+            else if (lport != "" && index(web, " " lport " ")) svc = "http"
             if (svc != "" && rip ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) print rip "|" svc
         }' | sort -u
 }
@@ -22442,7 +22542,7 @@ _ls_service_up()    { { netstat -ltn 2>/dev/null || ss -ltn 2>/dev/null; } | gre
 _ls_persist_is_on() {
     local p c; c=$(_glpersist_keepconf)
     grep -qxF librespeed-go "$(_lazlist)" 2>/dev/null || return 1
-    for p in $(_ls_paths); do grep -qFx "$p" "$c" 2>/dev/null || return 1; done
+    for p in $(_ls_paths); do _fw_keeps "$p" "$c" || return 1; done
     return 0
 }
 
@@ -26324,6 +26424,9 @@ _ws_tweaks_toolkit() {
     ws_row "Running from" "$SCRIPT_PATH"
     ws_row Version "$ver"
     remote=$(cat "$f" 2>/dev/null)
+    # not checked here yet: Router Health's hourly check already knows (it read UP TO DATE while this said "not
+    # checked yet" on every router - the fleet truth check, 2026-12-20)
+    [ -n "$remote" ] || remote=$(sed -n 's/^tk_new=//p' "$(_rh_file updates)" 2>/dev/null | head -1)
     if [ -z "$remote" ]; then upd=unknown
     elif [ "$remote" \> "$ver" ]; then upd=available; else upd=current; fi
     case "$upd" in available) ws_row Update AVAILABLE yellow "" "$remote" ;; current) ws_row Update "UP TO DATE" green ;; *) ws_row Update UNKNOWN grey "" "not checked yet" ;; esac
@@ -27827,14 +27930,24 @@ rhc_disks() {   # every disk that can fill: "<mount> <free kB> <size kB>" - the 
 }
 rhc_storage_size() { df -k /overlay 2>/dev/null | awk 'NR > 1 { a = $(NF-4); if ($NF == "/overlay") { o = a } } END { print (o != "" ? o : a) }'; }
 rhc_storage() { df -k /overlay 2>/dev/null | awk 'NR > 1 { a = $(NF-2); if ($NF == "/overlay") { o = a } } END { print (o != "" ? o : a) }'; }
-rhc_temp() {   # the hottest thermal zone, milli-degrees C; nothing when the router has no sensor (Mango 2, Beryl OG)
-    local z t m=""
+rhc_temp() {   # the hottest thermal zone, milli-degrees C; nothing when the router has no sensor (Mango 2)
+    local z t m="" p=""
     for z in "${RHC_SYS:-/sys}"/class/thermal/thermal_zone*/temp; do
         [ -f "$z" ] || continue; read -r t 2>/dev/null < "$z"   # (2> before <: busybox otherwise reports a vanished file)
         case "$t" in ''|*[!0-9]*) continue ;; esac
         [ "$t" -gt 0 ] || continue
         { [ -z "$m" ] || [ "$t" -gt "$m" ]; } && m=$t
     done
+    # no thermal zone (the Beryl OG): the sensor the fan screen reads (get_cpu_temp) - GL's hardware table's own
+    # sensor, else a hwmon one. Router Health read NO SENSOR while the fan screen read 71 C (fleet truth, 2026-12-20)
+    if [ -z "$m" ]; then
+        [ -f "${RHC_PROC:-/proc}/gl-hw-info/temperature" ] && read -r p 2>/dev/null < "${RHC_PROC:-/proc}/gl-hw-info/temperature"
+        for z in ${p:+"$p"} "${RHC_SYS:-/sys}"/class/hwmon/hwmon*/temp*_input; do
+            [ -f "$z" ] || continue; read -r t 2>/dev/null < "$z"
+            case "$t" in ''|*[!0-9]*) continue ;; esac
+            [ "$t" -ge 1000 ] && { m=$t; break; }
+        done
+    fi
     printf '%s' "$m"
 }
 rhc_label() { case "$1" in wan) echo WAN ;; secondwan) echo WAN2 ;; wwan) echo Repeater ;; tethering) echo Tethering ;; modem*) echo Cellular ;; *) echo "$1" ;; esac; }
@@ -28277,6 +28390,9 @@ rh_persisted() { grep -qxF "$RH_DIR" "${GLPERSIST_KEEPCONF:-/etc/sysupgrade.conf
 rh_rows() {   # a subshell: one render's loaded values never leak into the next
   (
     _rh_load config C; _rh_load state S; _rh_load updates U; _rh_upd_live
+    # Services read live (a few pidof/uci reads): a service stopped between checks showed OK until the next scheduled
+    # check (fleet truth, 2026-12-20). The slow readings (internet, updates) stay the check's, with its time
+    if [ -n "${RHS_at:-}" ]; then v=$(rhc_services); RHS_svc_run=${v%%|*}; RHS_svc_down=${v#*|}; fi
     now=${RH_NOW:-$(date +%s)}
     # System
     # Memory = the worse of available and (with swap) headroom; a trend reaching Critical within the warning time is LOW,
@@ -28727,22 +28843,25 @@ _aps_nat_want() {   # "<section>|<subnet>|<label>" for each server this firmware
     return 0
 }
 _aps_nat_ok() { [ "$(_apsu get "firewall.$1")" = nat ] && [ "$(_apsu get "firewall.$1.src_ip")" = "$2" ]; }
+# the wanted rules are read from a variable, never a work file: one in the backup folder (kept through a firmware
+# update, on flash) was written at every check and caught by a backup listing mid-check (the push gate, 2026-12-21)
 _aps_nat_all_ok() {   # every server's rule in place
-    local s n l r=0
-    _aps_nat_want > "$(_aps_dir)/.nat.$$"
-    while IFS='|' read -r s n l; do [ -n "$s" ] && ! _aps_nat_ok "$s" "$n" && r=1; done < "$(_aps_dir)/.nat.$$"
-    rm -f "$(_aps_dir)/.nat.$$"; return $r
+    local s n l r=0 w; w=$(_aps_nat_want)
+    while IFS='|' read -r s n l; do [ -n "$s" ] && ! _aps_nat_ok "$s" "$n" && r=1; done << EOF
+$w
+EOF
+    return $r
 }
 _aps_nat_on() {   # -> 0 changed, 1 already in place
-    local s n l ch=1
-    _aps_nat_want > "$(_aps_dir)/.nat.$$"
+    local s n l ch=1 w; w=$(_aps_nat_want)
     while IFS='|' read -r s n l; do
         [ -n "$s" ] || continue; _aps_nat_ok "$s" "$n" && continue
         _apsu delete "firewall.$s"; _apsu set "firewall.$s=nat"; _apsu set "firewall.$s.name=glinet_utils AP: $l LAN access"
         _apsu set "firewall.$s.src=lan"; _apsu set "firewall.$s.src_ip=$n"; _apsu set "firewall.$s.target=MASQUERADE"
         _apsu set "firewall.$s.proto=all"; ch=0
-    done < "$(_aps_dir)/.nat.$$"
-    rm -f "$(_aps_dir)/.nat.$$"
+    done << EOF
+$w
+EOF
     [ "$ch" = 0 ] && _apsu commit firewall && _aps_svc firewall reload
     return $ch
 }

@@ -2,16 +2,24 @@
 
 Written by the gl-forums readout from the GL.iNet forum thread for this toolkit.
 These are research notes, not a plan: Vincent decides what gets built.
-Code references point at `glinet_utils.sh` release 2026-12-20 (commit 7c76235, current `main`) unless noted. Older notes cite 0ed7104 or b0a724d line numbers, which may have moved.
+Code references point at `glinet_utils.sh` release 2026-12-20 (commit 7c76235) unless noted; current `main` is 2026-12-21 (2dc4d45). Older notes cite 0ed7104 or b0a724d line numbers, which may have moved.
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-21 bedtime readout (EST)
+Last updated: 2026-12-22 morning readout (EST)
 Last post read: #181
 Release baseline: #169 (2026-12-19 release post, Dec 20 ~11:10 AM ET, with four Router Health screenshots). Only posts after it are open items. Older items below are carried backlog.
-Release 2026-12-20 (7c76235) is on GitHub `main` but not yet announced on the forum. `main` was still 7c76235 at 9:48 PM ET Dec 21.
-**Vincent's decision (Dec 21 3:49 PM ET):** hold all separate drafts (#174 skywizard, #176 Bartman, the 2026-12-20 release post). Once the next release is on `main`, answer everything in one combined release post: 2026-12-20 fixes, the Bartman #176 fix, the skywizard #174 answer and the twistedddx #178/#181 custom web port fix.
+Releases 2026-12-20 (7c76235) and 2026-12-21 (2dc4d45, current `main`) are on GitHub but not yet announced on the forum.
+**Vincent's decision (Dec 21 3:49 PM ET):** hold all separate drafts (#174 skywizard, #176 Bartman, the 2026-12-20 release post) and answer everything in one combined release post. That post (2026-12-20 + 2026-12-21 fixes, Bartman #176, skywizard #174, twistedddx #178/#181) was drafted Dec 22 morning and waits on Vincent's yes. Not posted.
 
 ## Open
+
+## Morning Dec 22 - 2026-12-21 on `main`, combined release post drafted
+
+- **Release:** 2026-12-21 pushed to GitHub `main` (2dc4d45): Admin Panel "Invalid params" fix (Delete Selected, adding an SSH key) for Bartman #176; Admin Panel on custom GL web ports and the Web Terminal following Force HTTPS for twistedddx #178/#181; Beryl temperature sensor and more. See Released in 2026-12-21 below.
+- **Forum:** nothing new after #181. **PMs:** none new since gfondeur Dec 21.
+- **Replies:** one combined release post drafted (A), waiting on Vincent's yes. Not posted.
+- **Build session, low priority bugs:** (1) a page shows no result when the job start reply is lost; (2) AdGuard Home shows not supported for about 4 min after boot.
+- **Build session, test router:** Flint 2 on 8.1 is stuck on 4.11.5 with no WAN link (firmware side, not the toolkit). Waiting on Vincent in the build session.
 
 ## Bedtime Dec 21 - #177 to #181, combined release post pending
 
@@ -38,15 +46,15 @@ Release 2026-12-20 (7c76235) is on GitHub `main` but not yet announced on the fo
 - **Release:** 2026-12-20 pushed to GitHub `main` (7c76235): Admin Panel "Unknown error occurred" retry on GL 4.3 (Beryl MT1300) and the blank Web Terminal fix on the Flint 4. See Released in 2026-12-20 below. Not announced on the forum yet; draft B offered.
 - **Build session evening:** Router Health truth layer checks across five routers; two real toolkit bugs logged as known.
 
-## #178 / #181 - twistedddx: Admin Panel shows down at install on custom GL web ports - FIX IN PENDING RELEASE
+## #178 / #181 - twistedddx: Admin Panel shows down at install on custom GL web ports - FIXED IN 2026-12-21
 
 - **Report (#178, Dec 21 6:35 PM ET):** Flint 4 on 4.11.0 beta7. At install the Admin Panel page check reports down and the install fails, though the pages load. #179 Vincent asked for port info and diagnostics.
 - **Follow up (#181, 8:32 PM ET):** GL's web ports were moved off 80/443 with Force HTTPS on. Install still says the page did not come up.
-- **Fix (build session, in the release being pushed Dec 21 night):** `gl_web_ports` reads GL's real ports; the page check tries HTTP on his port, then HTTPS; the panel URL uses the HTTPS port; no 30 s wait on failure.
+- **Fix (shipped in 2026-12-21, 2dc4d45):** `gl_web_ports` reads GL's real ports; the page check tries HTTP on his port, then HTTPS; the panel URL uses the HTTPS port; no 30 s wait on failure.
 - **Not yet checked:** the exact combo (both ports custom + Force HTTPS) on a real router.
 - **Reply:** in the combined release post.
 
-## #176 - Bartman: error deleting AdGuardHome backups - FIX IN PROGRESS (Vincent)
+## #176 - Bartman: error deleting AdGuardHome backups - FIXED IN 2026-12-21
 
 - **Report (#176, Dec 21 10:51 AM ET):** deleting AdGuardHome backups fails with an error. A screenshot is attached but couldn't be read from the cloud, so the error text and whether it was the terminal menu or the Admin Panel are unknown.
 - **Code (7c76235):**
@@ -57,7 +65,7 @@ Release 2026-12-20 (7c76235) is on GitHub `main` but not yet announced on the fo
   1. Admin Panel `bk` argument format doesn't match what the page sends (separator mismatch): log the raw `bk` value and accept comma, space or newline separators.
   2. Stale menu map file: `/tmp/agh_del_map` left from an earlier run points at backups that no longer exist. Clear it at the start of `delete_agh_backups` and check each entry still exists.
   3. Surface rm failures: drop the `2>/dev/null` in `bk_delete` (or capture stderr) and report which file failed and why.
-- **Status:** Vincent is working on a fix (Dec 21). #180 told Bartman a fix is ready for the next release and to delete backups one at a time meanwhile. Separate draft B dropped; the fix goes in the combined release post.
+- **Status:** shipped in 2026-12-21 (2dc4d45) as the Admin Panel "Invalid params" fix: several ticked rows or a value with a symbol (Delete Selected, adding an SSH key) no longer fail; the page gives GL's web server its own rules for its values. So it was the Admin Panel path (option 1 territory). #180 told Bartman a fix was coming. Announced in the combined release post once Vincent approves it.
 
 ## #174 - skywizard: toolkit on a Flint 4 mesh node - ANSWER IN COMBINED RELEASE POST
 
@@ -128,6 +136,14 @@ Release 2026-12-20 (7c76235) is on GitHub `main` but not yet announced on the fo
 - **#164 Vincent (Dec 19):** asked brewie how GPS was enabled; answered by #165.
 - **#161 bakaran (Dec 18):** load balancing fix works. To like.
 - **#160 release post for 2026-12-18:** answers #157/#158.
+
+## Released in 2026-12-21 (2dc4d45, current `main`, not yet announced)
+
+- **#176 Bartman:** Admin Panel no longer fails with "Invalid params" when several rows are ticked or a value has a symbol (Delete Selected, adding an SSH key).
+- **#178 / #181 twistedddx:** the page works when GL's Admin Panel is on other ports (it read service down and enabling it said it failed); a failed enable shows only real web server errors.
+- **Web Terminal:** follows GL's Force HTTPS, uses its own port and opens in its own tab on an https Admin Panel.
+- **Also:** Remote LAN Access counts browser sessions on the Admin Panel's real ports; Router Health reads the Beryl's temperature sensor and the Services row live; Toolkit Management's Update row uses Router Health's check when the toolkit couldn't check; Zram Swap and LibreSpeed Persistence count /etc/config as kept; Access Point Support writes no scratch file into its backup folder.
+- **Release post:** combined with 2026-12-20, drafted Dec 22 morning, waiting on Vincent's yes.
 
 ## Released in 2026-12-20 (7c76235, not yet announced)
 

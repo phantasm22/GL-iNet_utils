@@ -65,7 +65,7 @@ Releases 2026-12-20 (7c76235) and 2026-12-21 (2dc4d45, current `main`) are on Gi
   1. Admin Panel `bk` argument format doesn't match what the page sends (separator mismatch): log the raw `bk` value and accept comma, space or newline separators.
   2. Stale menu map file: `/tmp/agh_del_map` left from an earlier run points at backups that no longer exist. Clear it at the start of `delete_agh_backups` and check each entry still exists.
   3. Surface rm failures: drop the `2>/dev/null` in `bk_delete` (or capture stderr) and report which file failed and why.
-- **Status:** shipped in 2026-12-21 (2dc4d45) as the Admin Panel "Invalid params" fix: several ticked rows or a value with a symbol (Delete Selected, adding an SSH key) no longer fail; the page gives GL's web server its own rules for its values. So it was the Admin Panel path (option 1 territory). #180 told Bartman a fix was coming. Announced in the combined release post once Vincent approves it.
+- **Status:** shipped in 2026-12-21 (2dc4d45) as the Admin Panel "Invalid params" fix: several ticked rows or a value with a symbol (Delete Selected, adding an SSH key) no longer fail; the page gives GL's web server its own rules for its values. This likely covers Bartman's error (the screenshot is still unread, so unconfirmed). #180 told Bartman a fix was coming. Announced in the combined release post once Vincent approves it.
 
 ## #174 - skywizard: toolkit on a Flint 4 mesh node - ANSWER IN COMBINED RELEASE POST
 

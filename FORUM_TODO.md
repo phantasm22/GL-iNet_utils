@@ -5,12 +5,21 @@ These are research notes, not a plan: Vincent decides what gets built.
 Code references point at `glinet_utils.sh` release 2026-12-20 (commit 7c76235, current `main`) unless noted. Older notes cite 0ed7104 or b0a724d line numbers, which may have moved.
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-21 midday readout (EST)
-Last post read: #176
+Last updated: 2026-12-21 bedtime readout (EST)
+Last post read: #181
 Release baseline: #169 (2026-12-19 release post, Dec 20 ~11:10 AM ET, with four Router Health screenshots). Only posts after it are open items. Older items below are carried backlog.
-Release 2026-12-20 (7c76235) is on GitHub `main` but not yet announced on the forum. Release post draft B (Dec 20 bedtime readout) waits on Vincent's yes.
+Release 2026-12-20 (7c76235) is on GitHub `main` but not yet announced on the forum. `main` was still 7c76235 at 9:48 PM ET Dec 21.
+**Vincent's decision (Dec 21 3:49 PM ET):** hold all separate drafts (#174 skywizard, #176 Bartman, the 2026-12-20 release post). Once the next release is on `main`, answer everything in one combined release post: 2026-12-20 fixes, the Bartman #176 fix, the skywizard #174 answer and the twistedddx #178/#181 custom web port fix.
 
 ## Open
+
+## Bedtime Dec 21 - #177 to #181, combined release post pending
+
+- **Forum:** #177 skywizard switched to the toolkit and prefers Kitty over the Web Terminal (no reply needed). #178 twistedddx (6:35 PM ET, Flint 4 4.11.0 beta7): Admin Panel shows down at install and the install fails though the pages load. #179 Vincent asked for port info and diagnostics. #180 Vincent told Bartman a fix for #176 is ready for the next release and to delete backups one at a time meanwhile. #181 twistedddx (8:32 PM ET) confirms GL's web ports moved off 80/443 with Force HTTPS; install still says the page did not come up. See #178 / #181 below.
+- **Build session:** pushing the next release (custom GL web ports + Force HTTPS fix for twistedddx, Admin Panel URL, no 30 s fail wait; both test routers passed suites). Not on `main` at 9:48 PM ET. Its own backlog: lockout guard misses web sessions on custom ports; Web Terminal blank when the panel is opened over HTTPS; failure Details shows routine log lines; installer service port setting.
+- **Replies:** none offered. One combined release post gets drafted once the new release lands (see Vincent's decision above).
+- **PMs:** none new since gfondeur Dec 21.
+- **New backlog (Vincent, Dec 21 5:04 PM ET):** web only router stats module with charts. See Router stats module below.
 
 ## Midday Dec 21 - #176 Bartman can't delete AdGuardHome backups
 
@@ -29,7 +38,15 @@ Release 2026-12-20 (7c76235) is on GitHub `main` but not yet announced on the fo
 - **Release:** 2026-12-20 pushed to GitHub `main` (7c76235): Admin Panel "Unknown error occurred" retry on GL 4.3 (Beryl MT1300) and the blank Web Terminal fix on the Flint 4. See Released in 2026-12-20 below. Not announced on the forum yet; draft B offered.
 - **Build session evening:** Router Health truth layer checks across five routers; two real toolkit bugs logged as known.
 
-## #176 - Bartman: error deleting AdGuardHome backups - OPEN (error text unknown)
+## #178 / #181 - twistedddx: Admin Panel shows down at install on custom GL web ports - FIX IN PENDING RELEASE
+
+- **Report (#178, Dec 21 6:35 PM ET):** Flint 4 on 4.11.0 beta7. At install the Admin Panel page check reports down and the install fails, though the pages load. #179 Vincent asked for port info and diagnostics.
+- **Follow up (#181, 8:32 PM ET):** GL's web ports were moved off 80/443 with Force HTTPS on. Install still says the page did not come up.
+- **Fix (build session, in the release being pushed Dec 21 night):** `gl_web_ports` reads GL's real ports; the page check tries HTTP on his port, then HTTPS; the panel URL uses the HTTPS port; no 30 s wait on failure.
+- **Not yet checked:** the exact combo (both ports custom + Force HTTPS) on a real router.
+- **Reply:** in the combined release post.
+
+## #176 - Bartman: error deleting AdGuardHome backups - FIX IN PROGRESS (Vincent)
 
 - **Report (#176, Dec 21 10:51 AM ET):** deleting AdGuardHome backups fails with an error. A screenshot is attached but couldn't be read from the cloud, so the error text and whether it was the terminal menu or the Admin Panel are unknown.
 - **Code (7c76235):**
@@ -40,12 +57,12 @@ Release 2026-12-20 (7c76235) is on GitHub `main` but not yet announced on the fo
   1. Admin Panel `bk` argument format doesn't match what the page sends (separator mismatch): log the raw `bk` value and accept comma, space or newline separators.
   2. Stale menu map file: `/tmp/agh_del_map` left from an earlier run points at backups that no longer exist. Clear it at the start of `delete_agh_backups` and check each entry still exists.
   3. Surface rm failures: drop the `2>/dev/null` in `bk_delete` (or capture stderr) and report which file failed and why.
-- **Status:** unconfirmed until Bartman's error text is known. Draft B asks for it (waits on Vincent's yes).
+- **Status:** Vincent is working on a fix (Dec 21). #180 told Bartman a fix is ready for the next release and to delete backups one at a time meanwhile. Separate draft B dropped; the fix goes in the combined release post.
 
-## #174 - skywizard: toolkit on a Flint 4 mesh node - REPLY PENDING
+## #174 - skywizard: toolkit on a Flint 4 mesh node - ANSWER IN COMBINED RELEASE POST
 
-- **Question (#174, Dec 21):** can the toolkit run on a Flint 4 mesh node and show the main router's data? Edited later: installed it on the node and likes it (AdGuard Home beta update, backup).
-- **Reply:** revised draft A offered (Dec 21 morning, re-offered midday), waits on Vincent's yes.
+- **Question (#174, Dec 21):** can the toolkit run on a Flint 4 mesh node and show the main router's data? Edited later: installed it on the node and likes it (AdGuard Home beta update, backup). #177: switched to the toolkit, prefers Kitty over the Web Terminal.
+- **Reply:** separate draft A on hold (Vincent, Dec 21 3:49 PM ET); answered in the combined release post.
 
 ## #163 - Galenjohn: Wi-Fi radio output (Tx) power control - ON HOLD (feasibility test)
 
@@ -83,6 +100,13 @@ Release 2026-12-20 (7c76235) is on GitHub `main` but not yet announced on the fo
 
 - Couldn't reproduce. #145 asked for the exact error and `apk info` output; never supplied.
 
+## Router stats module with charts - BACKLOG (Vincent, Dec 21 5:04 PM ET)
+
+- **Ask:** a router stats module with graphs, web only (Admin Panel), plugin like; skips the terminal (maybe just an on/off and history length in the menu).
+- **Design sketch:** the router samples CPU, temps, memory, WAN, Wi-Fi clients and per device traffic (Router Health data + nlbwmon) into a rolling history (RAM for short history, eMMC/USB for long, sparse writes on NOR flash). Served over the Admin Panel websocket as JSON; the browser draws it with bundled uPlot (no CDN). Optional Prometheus export later.
+- **When:** scope with the build session after the Bartman release.
+- **Related idea:** open source DPI instead of GL's (netifyd local only, nDPI/ntopng heavy, nlbwmon light).
+
 ## Other carried backlog
 
 - **#142 / #143 alans12:** test button on Router Health Notification Events (see Ideas below).
@@ -92,6 +116,9 @@ Release 2026-12-20 (7c76235) is on GitHub `main` but not yet announced on the fo
 
 ## Done
 
+- **#180 Vincent (Dec 21):** told Bartman #176 a fix is ready for the next release; delete backups one at a time meanwhile.
+- **#179 Vincent (Dec 21):** answered #178 twistedddx, asked for port info and diagnostics.
+- **#177 skywizard (Dec 21):** switched to the toolkit, prefers Kitty over the Web Terminal. No reply needed.
 - **#175 avkdm (Dec 21):** downgrade to 4.11.2 OP25 worked, settings kept. No reply needed; to like.
 - **#173 Vincent:** answered #172 avkdm (safe to downgrade 4.11.5 to 4.11.2 OP25 with Keep Settings).
 - **#171 gfondeur (Dec 20):** agrees with #170. No reply needed; to like.
@@ -107,7 +134,7 @@ Release 2026-12-20 (7c76235) is on GitHub `main` but not yet announced on the fo
 - **Admin Panel "Unknown error occurred" on GL 4.3 (Beryl MT1300):** a retry added to GL's own ubus connect while the toolkit page is on, removed when it's turned off.
 - **Blank Web Terminal on the Flint 4:** uses whichever login the router has (firmware that keeps login only in `/usr/bin`); an existing setup is repaired at startup and by Router Health's check; a missing login shows as down.
 - **README:** Router Health screenshots updated to this release.
-- **Release post:** draft B offered in the Dec 20 bedtime readout, waits on Vincent's yes.
+- **Release post:** separate draft B on hold; announced in the combined release post with the next release (Vincent, Dec 21 3:49 PM ET).
 
 ## Shipped in 2026-12-19 (announced in #169)
 

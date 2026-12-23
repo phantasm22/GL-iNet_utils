@@ -2,7 +2,7 @@
 # GL.iNet Router Toolkit
 # Author: phantasm22
 # License: GPL-3.0
-# Version: 2026-12-21
+# Version: 2026-12-23
 #
 # ── Versioning (bump the line above before every push to GitHub) ─────────────
 # The self-updater compares this value as a plain string (test's \> operator),
@@ -221,6 +221,10 @@
 #   them; past Warn the direction word - LOW (storage, memory: less is worse) or HIGH (temperature:
 #   more is worse) - yellow; past Critical, CRITICAL red; the reading itself goes in the bracket
 #   ("LOW (39M free)", "HIGH (88°C)"). A reading the router can't take is NO SENSOR, grey.
+#   A HEALTH-CHECK LIST (2026-12-23, Router Health's checks - Choose Monitored Checks, menu and page): every row is the
+#   check's RESULT, a coloured status word; a plain fact (a mode, an uplink's name) goes in its bracket, never in the
+#   value ("Network mode: OK (Access Point)", "WAN failover: OK (WAN)"). "-" only before the first check. The e2e
+#   (router_health_monitor) fails a check row with a fact value.
 #   Not status values, but fixed here so they stay put: explanatory FOOTNOTES under a table
 #   are grey (de-emphasised prose, not a state); a COMMAND the user copies (iperf3 -c ...) is
 #   cyan like a URL; a key hint that EXPOSES sensitive data ([*] Reveal / Hide on Hardware
@@ -5860,7 +5864,7 @@ STATUS: AdGuardHome reads ENABLED (running), DISABLED (you turned it off) or
    On a router whose firmware has no AdGuardHome it reads NOT SUPPORTED, with no
    actions; outside Router mode (Access Point, a mesh node) it reads NOT
    AVAILABLE, as GL.iNet's Admin Panel hides AdGuard Home there too; if its
-   startup script is missing it reads MISSING, and Reset to Factory Settings
+   startup script is missing it reads ERROR, and Reset to Factory Settings
    restores it.
 
 SERVICE: {item1} follows the state - Enable or Disable the daemon,
@@ -6647,7 +6651,7 @@ get_agh_stats() {
 
 # The Control Center when AdGuardHome can't run (menu rule 1 - never a dead end): STATUS says why, one
 # warning, and the one thing that can help. Not in this firmware at all -> NOT SUPPORTED, Back only.
-# In /rom but its startup script is missing (the start-up repair was cancelled or failed) -> MISSING, and
+# In /rom but its startup script is missing (the start-up repair was cancelled or failed) -> ERROR, and
 # Reset to Factory Settings restores it from /rom.
 # -----------------------------
 # Shared feature model (the menus AND the Web UI)
@@ -6731,7 +6735,7 @@ agh_life() {
         down)        AGH_WORD="SERVICE DOWN";  AGH_TONE=red ;;
         unsupported) AGH_WORD="NOT SUPPORTED"; AGH_TONE=grey ;;
         notmode)     AGH_WORD="NOT AVAILABLE"; AGH_TONE=grey;   AGH_NOTE="Router mode only" ;;
-        missing)     AGH_WORD="MISSING";       AGH_TONE=red;    AGH_NOTE="startup script" ;;
+        missing)     AGH_WORD="ERROR";         AGH_TONE=red;    AGH_NOTE="missing startup script" ;;
         *)           AGH_WORD="DISABLED";      AGH_TONE=grey ;;
     esac
 }
@@ -6830,7 +6834,7 @@ _agh_unavailable_screen() {
         else _cli_notice "warning|$(agh_presence_msg unsupported)"; fi
         printf " %b\n" "${CYAN}STATUS${RESET}"
         if [ "$AGH_DISABLED" = 2 ]; then
-            printf "   AdGuardHome:  %b\n\n" "$(_row_value "AdGuardHome|$(agh_life missing; echo "$AGH_WORD|$AGH_TONE|")")"
+            printf "   AdGuardHome:  %b\n\n" "$(_row_value "AdGuardHome|$(agh_life missing; echo "$AGH_WORD|$AGH_TONE|$AGH_NOTE")")"
             agh_action_text factory_reset; printf "%s%s%s\n" "$N1" "$NSEP" "$A_LABEL"
             printf "%s%sMain Menu\n" "$N0" "$NSEP"
             printf "%s Help\n" "$NQ"
@@ -11284,6 +11288,18 @@ _pkg_feeds_complete() {
         [ -e "$d/$f" ] || return 1
     done
 }
+# zram is on only once its swap is in use. Its kernel module can load a moment after the install returns: started
+# before it, zram found no /dev/zram0 and stayed off (Flint 4, firmware update 2026-12-22). kmodloader loads what
+# /etc/modules.d lists and isn't loaded yet; then zram is started and waited for, a few times. -> 0 swap on
+_glpersist_zram_up() {
+    local i=0 k="${KMODLOADER:-/sbin/kmodloader}"
+    while ! _zram_service_up; do
+        [ -x "$k" ] && "$k" >/dev/null 2>&1
+        _zram_start_service && return 0
+        i=$((i + 1)); [ "$i" -ge "${GLPERSIST_ZRAM_TRIES:-6}" ] && { logger -t glinet_persist "zram swap didn't come on"; return 1; }
+        sleep "${GLPERSIST_ZRAM_WAIT:-5}"
+    done
+}
 # _glpersist_pkg_one <package> - put one package on the re-install list back; prints its report line
 _glpersist_pkg_one() {
     local p="$1"
@@ -11302,6 +11318,8 @@ _glpersist_pkg_one() {
                 then { "$svc" stop; "$svc" disable; } >/dev/null 2>&1
                 else { "$svc" enable; "$svc" start; } >/dev/null 2>&1; fi
             done
+        [ "$p" = zram-swap ] && ! grep -qxF "$p|/etc/init.d/zram|off" "${GLPERSIST_DIR:-/etc/glinet_utils/persist}/pkg_services" 2>/dev/null \
+            && _glpersist_zram_up
         printf 'pkg|%s|ok\n' "$p"; logger -t glinet_persist "re-installed $p"
     # say WHY: the new firmware's feed doesn't offer it (dropped / renamed), or it's there but won't install
     elif _pkg_in_feed "$( [ "$p" = stress ] && _stress_backend || echo "$p")"; then printf 'pkg|%s|fail|install\n' "$p"; logger -t glinet_persist "could not re-install $p"
@@ -16421,12 +16439,13 @@ const gen = {
     }
   },
   // a job start whose answer was lost: read the tab until the router answers - the read carries the job while it runs
-  // (followed as usual) or, once it's over, its result. The start is never sent again (the job may have run)
+  // (followed as usual) or, once it's over, its result. The start is never sent again (the job may have run). A quick
+  // job's result went out with the lost answer, so this read asks for it again (result: 1)
   async resume() {
     gen.mine = SCREEN + "_" + (gen.tab || "");   // the router's id for this tab's job: its end re-reads the tab
     for (let i = 0; i < 40; i++) {
       try {
-        const st = await rpc("get_screen", { screen: SCREEN, tab: gen.tab || "" }, true, 8000);
+        const st = await rpc("get_screen", { screen: SCREEN, tab: gen.tab || "", args: { result: 1 } }, true, 8000);
         if (st.ok === false) return banner(st.message);
         if (st.message || !(st.job && st.job.quiet)) banner(st.message);   // a quiet job still running keeps "- working"
         gen.render(st);
@@ -22319,7 +22338,9 @@ aps_turn_back_on_screen() {
     [ -n "$(nm_ap_items)" ] || { print_info "Nothing to turn back on"; press_any_key; return 0; }
     s=$(nm_ap_since)
     printf " %bTurned off by GL.iNet at the switch to Access Point mode%b%s\n" "$CYAN" "$RESET" "${s:+ ($s)}"
-    nm_ap_items | while IFS='|' read -r k nm was; do [ -n "$k" ] && printf "   %-24s %bwas %s%b\n" "$nm:" "$GREY" "$was" "$RESET"; done
+    nm_ap_items | while IFS='|' read -r k nm was; do [ -n "$k" ] || continue
+        if _nm_failed ap "$k"; then printf "   %-24s %bNOT RESTORED%b\n" "$nm:" "$RED" "$RESET"
+        else printf "   %-24s %bwas %s%b\n" "$nm:" "$GREY" "$was" "$RESET"; fi; done
     printf "\nTurn these back on? [Y/n]: "; read -r a; printf "\n"
     case "$a" in
         0) print_info "No change"; press_any_key; return 0 ;;
@@ -24819,8 +24840,14 @@ _ws_quiet_failed() {   # <job dir> - it ended badly: a non-zero exit, or an erro
 }
 _ws_quiet_result() {   # <job dir> - once, after a quiet Apply ends: its last result line as the screen's message, the
     local d="$1" n tone text   # others as its details (an error leads when there is one)
-    [ -f "$d/quiet" ] && [ -f "$d/rc" ] && [ ! -f "$d/shown" ] || return 0
-    : > "$d/shown"
+    [ -f "$d/quiet" ] && [ -f "$d/rc" ] && [ "$_WS_QR" != "$d" ] || return 0   # (_WS_QR: shown in this drawing already)
+    # once - except to the page recovering from a lost start answer (its resume asks with result=1): a quick job ends
+    # while its start's answer is being drawn, so that lost answer carried the result (Save a New Backup, 2026-12-22).
+    # It gets the result again for 2 minutes after the job ended; any other read never sees it twice
+    if [ -f "$d/shown" ]; then
+        [ "$(ws_args result)" = 1 ] && [ $(( $(date +%s) - $(date -r "$d/rc" +%s 2>/dev/null || echo 0) )) -le 120 ] || return 0
+    fi
+    : > "$d/shown"; _WS_QR=$d
     ws msgjob "$(basename "$d")"   # the banner's Details opens this job's log
     _ws_result_reload "$d"          # with its result, every ending (done, stopped, failed)
     n=$(_ws_quiet_lines "$d")
@@ -24852,7 +24879,7 @@ _ws_body() {   # <screen> <tab> -> spec lines for that screen; sets WS_TAB to th
     [ "$(printf '%s\n' "$tabs" | grep -c .)" -gt 1 ] && printf '%s\n' "$tabs" | while IFS="$WS_T" read -r _i _n _h; do
         ws tab "$_i" "$_n" "$(_ws_known "_wl_${s}_$_i" && "_wl_${s}_$_i")"; done
     ws tabsel "$t"
-    WS_RESULTS=""
+    WS_RESULTS=""; _WS_QR=""
     _ws_quiet_result "$WS_JOBS/${s}_$t"
     "_ws_${s}_${t}"
     ws_end
@@ -25476,7 +25503,8 @@ _ws_health_overview() {   # read-only, like the menu's screen above its items: w
     # back in Router mode: what GL turned off for Access Point mode, restored in one go (the menu's Restore Settings)
     if [ -n "$(nm_items)" ]; then
         ws_card "Restore Settings"
-        nm_items | while IFS='|' read -r k nm was; do [ -n "$k" ] && ws_row "$nm" "was $was" grey; done
+        nm_items | while IFS='|' read -r k nm was; do [ -n "$k" ] || continue
+            if _nm_failed router "$k"; then ws_row "$nm" "NOT RESTORED" red; else ws_row "$nm" "was $was" grey; fi; done
         l=$(nm_vpnc_note | sed 's/\\n/ /g'); [ -n "$l" ] && ws_note "$l"
         ws_act restore "Restore Settings" primary "" "" job
         ws_act forget Forget "" "Forget these settings?" "The settings stay as they are and this offer goes" ""
@@ -26156,7 +26184,8 @@ _ws_tweaks_aps() {
     if [ -n "$(nm_ap_items)" ]; then   # the menu's Turn Back On
         ws_card "Turn Back On"
         ws_note "Turned off by GL.iNet at the switch to Access Point mode$(s=$(nm_ap_since); [ -n "$s" ] && printf ' (%s)' "$s")"
-        nm_ap_items | while IFS='|' read -r k nm was; do [ -n "$k" ] && ws_row "$nm" "was $was" grey; done
+        nm_ap_items | while IFS='|' read -r k nm was; do [ -n "$k" ] || continue
+            if _nm_failed ap "$k"; then ws_row "$nm" "NOT RESTORED" red; else ws_row "$nm" "was $was" grey; fi; done
         ws_act turnback "Turn Back On" primary "" "" job
         ws_act forget Forget "" "Forget these settings?" "They stay off and this offer goes" ""
         ws_end
@@ -28094,14 +28123,21 @@ rh_mon_rows() {
     done
     if [ "$RHS_net" = up ]; then echo "Connectivity||net|Internet|UP|green|$RHS_net_via${RHS_net_ms:+, $RHS_net_ms ms}|0"
     elif [ "$RHS_net" = down ]; then echo "Connectivity||net|Internet|DOWN|red||0"; else echo "Connectivity||net|Internet|-|fact||0"; fi
-    if [ -n "$RHS_net_via" ] && [ "$RHS_net_via" = "$(_rhc_lan_via 2>/dev/null)" ]; then echo "Connectivity||fail|WAN failover|-|fact|no uplinks of its own|0"   # an access point / node
-    elif [ -n "$RHS_net_via" ]; then echo "Connectivity||fail|WAN failover|$RHS_net_via|fact|active uplink|0"; else echo "Connectivity||fail|WAN failover|-|fact||0"; fi
+    # WAN failover reads as its check does (2026-12-23): FAILED OVER while the internet is off the preferred uplink (an open
+    # failover), OK on it; an access point / node has no uplinks of its own to fail over between
+    if [ "$(nm_mode 2>/dev/null)" != router ] || { [ -n "$RHS_net_via" ] && [ "$RHS_net_via" = "$(_rhc_lan_via 2>/dev/null)" ]; }; then
+        echo "Connectivity||fail|WAN failover|NOT AVAILABLE|grey|Router mode only|1"
+    elif [ "$RHS_net" = down ]; then echo "Connectivity||fail|WAN failover|UNKNOWN|grey|internet down|0"
+    elif [ "$RHS_net" = up ] && awk -F'|' '$2 == "failover" && $4 == "" { f = 1 } END { exit !f }' "$(_rh_ev)" 2>/dev/null; then
+        echo "Connectivity||fail|WAN failover|FAILED OVER|yellow|$RHS_net_via|0"
+    elif [ "$RHS_net" = up ]; then echo "Connectivity||fail|WAN failover|OK|green|$RHS_net_via|0"
+    else echo "Connectivity||fail|WAN failover|-|fact||0"; fi
     case "$RHU_fw" in update) echo "Updates||fw|Firmware|UPDATE AVAILABLE|yellow|$RHU_fw_new|0" ;; current) echo "Updates||fw|Firmware|UP TO DATE|green|$RHU_fw_cur|0" ;;
         none) echo "Updates||fw|Firmware|NONE|grey|no $RHU_fw_chan builds|0" ;; *) echo "Updates||fw|Firmware|-|fact||0" ;; esac
     case "$RHU_np" in '') echo "Updates||plost|Persistence|-|fact||0" ;; 0) echo "Updates||plost|Persistence|NONE|green||0" ;;
         1) echo "Updates||plost|Persistence|1 ITEM|yellow|lost on update|0" ;; *) echo "Updates||plost|Persistence|$RHU_np ITEMS|yellow|lost on update|0" ;; esac
     case "$RHU_agh" in update) echo "Updates||agh|AdGuardHome|UPDATE AVAILABLE|yellow|$RHU_agh_new|0" ;; current) echo "Updates||agh|AdGuardHome|UP TO DATE|green|$RHU_agh_cur|0" ;;
-        unsupported) echo "Updates||agh|AdGuardHome|OFF|grey|not on this firmware|1" ;; *) echo "Updates||agh|AdGuardHome|-|fact||0" ;; esac
+        unsupported|notmode|missing) agh_life "$RHU_agh"; echo "Updates||agh|AdGuardHome|$AGH_WORD|$AGH_TONE|$AGH_NOTE|1" ;; *) echo "Updates||agh|AdGuardHome|-|fact||0" ;; esac
     case "$RHU_tk" in update) echo "Updates||tk|Toolkit|UPDATE AVAILABLE|yellow|$RHU_tk_new|0" ;; current) echo "Updates||tk|Toolkit|UP TO DATE|green|$RHU_tk_cur|0" ;;
         *) echo "Updates||tk|Toolkit|-|fact||0" ;; esac
     case "${RHS_unexp:-0}" in 0) echo "System||boot|Unexpected reboots|NONE|green||0" ;;
@@ -28109,9 +28145,7 @@ rh_mon_rows() {
     k=$(awk -F'|' '$2 ~ /^oom:/ { n++; l = $1 } END { print n + 0, l + 0 }' "$(_rh_ev)" 2>/dev/null); set -- ${k:-0 0}
     case "$1" in 0) echo "System||oom|Out of memory|OK|green|no kills|0" ;;
         1) echo "System||oom|Out of memory|1 KILL|yellow|$(_rh_date "$2" %Y-%m-%d)|0" ;; *) echo "System||oom|Out of memory|$1 KILLS|yellow|last $(_rh_date "$2" %Y-%m-%d)|0" ;; esac
-    if [ "$(nm_mode 2>/dev/null)" = router ]; then echo "System||nmode|Router mode|ROUTER|fact||0"
-    else case "$(uci -q get glconfig.general.mode 2>/dev/null)" in ap) v="ACCESS POINT" ;; agent|mesh) v="MESH NODE" ;; wds) v=WDS ;; relay) v=EXTENDER ;; *) v=OTHER ;; esac
-         echo "System||nmode|Router mode|$v|fact||0"; fi
+    _nh=$(nm_health 2>/dev/null); _nt=${_nh#*|}; echo "System||nmode|Network mode|${_nh%%|*}|${_nt%%|*}|${_nt#*|}|0"
   )
 }
 # what's monitored, per group (Health Checks' MONITORED rows and the page's Checks card): "<group>|<value>|<tone>|<why>" -
@@ -28382,7 +28416,7 @@ _rh_upd_row() {   # <label> <state> <current> <new> - AdGuardHome / Toolkit
     case "$2" in
         current)     echo "upd|0|$1|UP TO DATE|green|$3" ;;
         update)      echo "upd|0|$1|UPDATE AVAILABLE|yellow|$4" ;;
-        unsupported) echo "upd|0|$1|NOT SUPPORTED|grey|" ;;
+        unsupported|notmode|missing) agh_life "$2"; echo "upd|0|$1|$AGH_WORD|$AGH_TONE|$AGH_NOTE" ;;   # AdGuardHome only: its own screen's words
         *)           echo "upd|0|$1|-|fact|" ;;
     esac
 }
@@ -28434,6 +28468,7 @@ rh_rows() {   # a subshell: one render's loaded values never leak into the next
         1) echo "sys|0|Last boot|UNEXPECTED|yellow|$(_rh_time "$RHS_unexp_since")" ;;
         *) echo "sys|0|Last boot|$RHS_unexp UNEXPECTED|yellow|"; echo "sys|1|Since|$(_rh_time "$RHS_unexp_since")|fact|" ;;
     esac; fi
+    rh_mon nmode && { _nh=$(nm_health 2>/dev/null); _nt=${_nh#*|}; echo "sys|0|Network mode|${_nh%%|*}|${_nt%%|*}|${_nt#*|}"; }
     # Internet: the overall row, then every uplink in GL's Multi-WAN list (none while Internet isn't monitored)
     if ! rh_mon net; then RHS_up=""
     elif [ "$RHS_net" = up ]; then echo "net|0|Internet|UP|green|$RHS_net_via${RHS_net_ms:+, $RHS_net_ms ms}"
@@ -28511,7 +28546,8 @@ rh_tk_latest() {   # the released toolkit's version line - curl fetches only the
         | grep -m1 '^# Version:' | awk '{ print $3 }' | tr -d '\r'
 }
 rh_updates() {
-    local f cur lat; f="$(_rh_file updates).$$"; mkdir -p "$(_rh_run)" "${FW_TMP:-/tmp/.glfw}"   # FW_TMP first: the steps below run side by side
+    local f cur lat t0; f="$(_rh_file updates).$$"; mkdir -p "$(_rh_run)" "${FW_TMP:-/tmp/.glfw}"   # FW_TMP first: the steps below run side by side
+    t0=$(date +%s)   # when this reading began (at=): a persistence restore that finished after it makes it stale
     # four independent checks side by side (separate files: the catalogue, AdGuardHome's feed, the toolkit's version
     # line, the at-risk scan), joined in a fixed order
     (   _fw_cur; _fw_catalog >/dev/null 2>&1; _fw_update_state      # Firmware Update's own state
@@ -28524,7 +28560,7 @@ rh_updates() {
             AGH_UPD_FILE="$RH_DIR/.agh_upd"; rm -f "$AGH_UPD_FILE"; agh_update_state
             case "$AGH_UPD" in AVAILABLE) echo agh=update ;; UPTODATE) echo agh=current ;; *) echo agh=unknown ;; esac
             echo "agh_cur=v$(_agh_cur_ver)"; echo "agh_new=v$AGH_UPD_VER"
-        else echo agh=unsupported; fi
+        else echo "agh=$(agh_presence)"; fi   # notmode / missing / unsupported: the row says which (agh_life's words)
     ) > "$f.2" &
     (   cur=$(grep -m1 '^# Version:' "$SCRIPT_PATH" 2>/dev/null | awk '{ print $3 }' | tr -d '\r'); lat=$(rh_tk_latest)
         if [ -z "$lat" ]; then echo tk=unknown; elif [ "$lat" \> "$cur" ]; then echo tk=update; else echo tk=current; fi
@@ -28534,7 +28570,16 @@ rh_updates() {
         echo "np=$(awk -F'|' '$1 == "Packages" { n += split($2, a, ", "); next } NF { n++ } END { print n + 0 }' "${FW_TMP:-/tmp/.glfw}/risk.keep" 2>/dev/null)"
     ) > "$f.4" &
     wait
-    cat "$f.1" "$f.2" "$f.3" "$f.4" > "$f" 2>/dev/null; rm -f "$f.1" "$f.2" "$f.3" "$f.4"; mv "$f" "$(_rh_file updates)"
+    { cat "$f.1" "$f.2" "$f.3" "$f.4"; echo "at=$t0"; } > "$f" 2>/dev/null; rm -f "$f.1" "$f.2" "$f.3" "$f.4"; mv "$f" "$(_rh_file updates)"
+}
+# true when persistence finished a restore at or after the updates reading began (its report's done line vs the
+# reading's at=): the reading saw the router before what persistence puts back (Access Point Support's AdGuardHome
+# page) was there. A restore still running (no done line) waits for its end; a reading with no at= (an older toolkit's)
+# counts as before it
+_rh_upd_before_restore() {
+    local done at; done=$(sed -n 's/^done|\([0-9]*\)$/\1/p' "$GLPERSIST_REPORT" 2>/dev/null | tail -1); [ -n "$done" ] || return 1
+    at=$(sed -n 's/^at=\([0-9]*\)$/\1/p' "$(_rh_file updates)" 2>/dev/null | tail -1)
+    [ "${at:-0}" -le "$done" ]
 }
 
 # ---- one health check: the state file rh_rows reads, plus Event History ----
@@ -28565,12 +28610,13 @@ nm_tick() {   # toolkit start, every Router Health check and the Router Health p
     if [ "$(nm_mode)" != router ]; then
         [ -d "$s" ] && [ ! -f "$d/away" ] && date +%s > "$d/away"
         [ -f "$d/ap_since" ] || date +%s > "$d/ap_since"   # this stay (Turn Back On's offer is per stay)
+        _nm_fail_clear router
         return 0
     fi
-    rm -f "$d/ap_since" "$d/ap_done"
+    rm -f "$d/ap_since" "$d/ap_done"; _nm_fail_clear ap
     if [ -f "$d/away" ]; then
         [ -n "$(nm_items)" ] && return 0      # an offer is open: the copy stays as it was
-        rm -f "$d/away"                       # nothing to restore (or done): copying resumes
+        rm -f "$d/away"; _nm_fail_clear router   # nothing to restore (or done): copying resumes
     fi
     mkdir -p "$s"; chmod 700 "$s" 2>/dev/null    # it holds the repeater's Wi-Fi key, like /etc/config: root only
     for f in $(_nm_files); do
@@ -28640,6 +28686,30 @@ nm_notice() {   # Router Health's banner (menu + page), while there's something 
     local n; n=$(nm_items | grep -c .); [ "$n" -gt 0 ] || return 0
     echo "info|Back in Router mode: $n setting$([ "$n" = 1 ] || echo s) GL.iNet turned off can be restored"
 }
+# What Restore Settings (router) or Turn Back On (ap) couldn't bring back: "<router|ap>|<key>" lines. The item stays
+# offered until it's back (it leaves the list by itself), Forget, or the next mode change
+_nm_fail_f() { printf '%s' "$(_nm_dir)/failed"; }
+_nm_fail_add() { mkdir -p "$(_nm_dir)" && echo "$1|$2" >> "$(_nm_fail_f)"; }
+_nm_fail_clear() { [ -f "$(_nm_fail_f)" ] && sed -i "/^$1|/d" "$(_nm_fail_f)"; return 0; }
+_nm_failed() { grep -qxF "$1|$2" "$(_nm_fail_f)" 2>/dev/null; }   # <router|ap> <key>
+_nm_mode_name() {   # the mode in GL.iNet's words, for a bracket
+    case "$(nm_mode)" in router) echo Router ;; ap) echo "Access Point" ;; agent|mesh) echo "mesh node" ;; wds) echo WDS ;;
+        relay) echo Extender ;; *) nm_mode ;; esac
+}
+# Router Health's Network mode check (Vincent 2026-12-23: a health row says how the check reads, not which mode it is):
+# "<word>|<tone>|<note>" - OK (the mode); N TO RESTORE while settings GL.iNet turned off can be put back (Restore
+# Settings in Router mode, Turn Back On on an access point); ERROR when one that was put back didn't come back
+nm_health() {
+    local w i n f c
+    if [ "$(nm_mode)" = router ]; then w=router; i=$(nm_items); else w=ap; i=$(nm_ap_items); fi
+    n=$(printf '%s\n' "$i" | grep -c .)
+    [ "$n" -gt 0 ] || { echo "OK|green|$(_nm_mode_name)"; return 0; }
+    f=$(printf '%s\n' "$i" | while IFS='|' read -r k nm was; do [ -n "$k" ] && _nm_failed "$w" "$k" && printf '%s\n' "${nm% (*}"; done)
+    c=$(printf '%s\n' "$f" | grep -c .)
+    if [ "$c" = 1 ]; then echo "ERROR|red|$f not restored"
+    elif [ "$c" -gt 1 ]; then echo "ERROR|red|$c settings not restored"
+    else echo "$n TO RESTORE|yellow|$(_nm_mode_name)"; fi
+}
 _nm_gl() { ubus call gl-session call "{\"module\":\"$1\",\"func\":\"$2\",\"params\":${3:-{\}}}" >/dev/null 2>&1 </dev/null; }   # GL's own route
 _nm_bool() { [ "$1" = 1 ] && echo true || echo false; }
 _nm_copy_sec() {   # <config> <section>: the section's block from the copy, appended to the live file (named sections only)
@@ -28697,26 +28767,29 @@ nm_restore_one() {   # <key> -> 0 once it's verified back (not on the call's say
         *) return 1 ;;
     esac
 }
-nm_restore_all() {   # every item, in order; one that fails is named and the rest still run -> 0 when all came back
-    local k nm was bad=0 ok=0
+nm_restore_all() {   # every item, in order; one that fails is named and the rest still run -> 0 when all came back.
+    local k nm was bad=0 ok=0   # one that didn't come back stays offered (Network mode reads ERROR) until it's back or Forget
+    _nm_fail_clear router
     nm_items > /tmp/.nm_items.$$
     while IFS='|' read -r k nm was; do
         [ -n "$k" ] || continue
         if spin_run "Restoring $nm" nm_restore_one "$k"; then ok=$((ok + 1))
-        else bad=$((bad + 1)); print_error "$nm didn't come back - turn it on in GL.iNet's Admin Panel"; fi
+        else bad=$((bad + 1)); _nm_fail_add router "$k"; print_error "$nm didn't come back - turn it on in GL.iNet's Admin Panel"; fi
     done < /tmp/.nm_items.$$
     rm -f /tmp/.nm_items.$$
-    nm_forget
+    [ "$bad" = 0 ] && nm_forget
     [ "$ok" -gt 0 ] && print_success "Restored $ok setting$([ "$ok" = 1 ] || echo s)"
-    [ "$bad" = 0 ]
+    [ "$bad" = 0 ] || { print_info "What didn't come back stays in Restore Settings: Forget removes it"; return 1; }
 }
-nm_forget() { rm -f "$(_nm_dir)/away"; nm_tick; }   # the offer goes; the copy follows Router mode again
+nm_forget() { rm -f "$(_nm_dir)/away"; _nm_fail_clear router; nm_tick; }   # the offer goes; the copy follows Router mode again
 # the Restore Settings screen's list (menu): what GL turned off and when
 nm_list() {
     local k nm was
     printf " %bTurned off by GL.iNet for Access Point mode%b%s\n" "$CYAN" "$RESET" "$(s=$(nm_since); [ -n "$s" ] && printf ' (%s)' "$s")"
     nm_items | while IFS='|' read -r k nm was; do
-        [ -n "$k" ] || continue; printf "   %-24s %bwas %s%b\n" "$nm:" "$GREY" "$was" "$RESET"
+        [ -n "$k" ] || continue
+        if _nm_failed router "$k"; then printf "   %-24s %bNOT RESTORED%b\n" "$nm:" "$RED" "$RESET"
+        else printf "   %-24s %bwas %s%b\n" "$nm:" "$GREY" "$was" "$RESET"; fi
     done
 }
 nm_restore_screen() {   # Router Health -> Restore Settings
@@ -28953,6 +29026,23 @@ _aps_ts_off() {
     if [ -f "$d/orig/ts.sh" ]; then grep -q 'glinet_utils AP' "$s" 2>/dev/null && cat "$d/orig/ts.sh" > "$s"; rm -f "$d/orig/ts.sh"; fi
     _aps_nginx_hup
 }
+# GL's own gl_tailscale stops Tailscale outside Router mode. A firmware update puts GL's file back and it runs at boot,
+# before persistence patches it again, so Tailscale stayed off on an access point after every update (2026-12-22). A
+# copy GL's network hook started just BEFORE the patch still stops it afterwards (12.248: patched 21:27:14 with
+# Tailscale running, stopped at 21:27:22), so the check waits until no gl_tailscale is running, then starts Tailscale
+# the way GL's hook does - only when it's on in GL and isn't running. In the background, one at a time; every sync
+_aps_ts_start() {
+    [ -n "${APS_NOSVC:-}" ] && return 0
+    [ "$(_apsu get tailscale.settings.enabled)" = 1 ] || return 0
+    _proc_running tailscaled && ! _proc_running gl_tailscale && return 0
+    local l="${APS_TS_LOCK:-/tmp/.glu-aps-ts}"
+    mkdir "$l" 2>/dev/null || return 0
+    ( i=0; while _proc_running gl_tailscale && [ "$i" -lt 90 ]; do sleep 3; i=$((i + 3)); done; sleep 3
+      if [ "$(_apsu get tailscale.settings.enabled)" = 1 ] && ! _proc_running tailscaled && ! _proc_running gl_tailscale; then
+          logger -t glinet_utils "Access Point Support: Tailscale was off - started"; "$(_aps_ts_sh)" restart
+      fi; rmdir "$l" ) >/dev/null 2>&1 &
+    return 0
+}
 # GL's rpc modules are loaded by GL's nginx: a changed one is read after a HUP of its master
 _aps_nginx_hup() { [ -n "${APS_NOSVC:-}" ] && return 0; local p; p=$(cat /var/run/nginx.pid 2>/dev/null); [ -n "$p" ] && kill -HUP "$p" 2>/dev/null; return 0; }
 
@@ -29149,7 +29239,7 @@ $vs
 " in *"
 $v
 "*) ;; *) _aps_rehide "$v" ;; esac; done   # no longer on the list
-        _aps_nat_on; _aps_dns_on; _aps_ts_on
+        _aps_nat_on; _aps_dns_on; _aps_ts_on; _aps_ts_patched && _aps_ts_start
         if aps_vlan_on; then _aps_vlan_apply; else _aps_vlan_undo; fi
         _aps_lanpage_on
         # the chosen fixed address comes back at each switch to Access Point mode (only on the subnet it belongs to);
@@ -29231,20 +29321,21 @@ nm_ap_items() {
     _nm_svc_items | grep -E '^(agh|wgs|ovs|ts|zt)\|'
     return 0
 }
-nm_ap_done() { cat "$(_nm_dir)/ap_since" > "$(_nm_dir)/ap_done" 2>/dev/null; }   # this stay's offer is answered
+nm_ap_done() { cat "$(_nm_dir)/ap_since" > "$(_nm_dir)/ap_done" 2>/dev/null; _nm_fail_clear ap; }   # this stay's offer is answered
 nm_ap_since() { local a; a=$(cat "$(_nm_dir)/ap_since" 2>/dev/null); [ -n "$a" ] && _rh_time "$a"; }
 aps_turn_back_on() {   # every item; one that fails is named, the rest still run -> 0 when all came back
-    local k nm was bad=0 ok=0
+    local k nm was bad=0 ok=0   # one that didn't come back stays offered (Network mode reads ERROR) until it's back or Forget
+    _nm_fail_clear ap
     nm_ap_items > /tmp/.aps_items.$$
     while IFS='|' read -r k nm was; do
         [ -n "$k" ] || continue
         if spin_run "Turning $nm back on" nm_restore_one "$k"; then ok=$((ok + 1))
-        else bad=$((bad + 1)); print_error "$nm didn't come back - turn it on in GL.iNet's Admin Panel"; fi
+        else bad=$((bad + 1)); _nm_fail_add ap "$k"; print_error "$nm didn't come back - turn it on in GL.iNet's Admin Panel"; fi
     done < /tmp/.aps_items.$$
     rm -f /tmp/.aps_items.$$
-    nm_ap_done
+    [ "$bad" = 0 ] && nm_ap_done
     [ "$ok" -gt 0 ] && print_success "Turned $ok setting$([ "$ok" = 1 ] || echo s) back on"
-    [ "$bad" = 0 ]
+    [ "$bad" = 0 ] || { print_info "What didn't come back stays in Turn Back On: Forget removes it"; return 1; }
 }
 rh_check() {   # a subshell: the loaded config / previous state never leak
   (
@@ -29266,8 +29357,12 @@ rh_check() {   # a subshell: the loaded config / previous state never leak
     ( rhc_uplinks > "$t/up"; v=$(rhc_via); [ -n "$v" ] && rhc_ping_ms > "$t/ms"
       [ "$v" = "$(_rhc_lan_via)" ] && [ ! -s "$t/ms" ] && v=""      # an AP / node: UP only when the internet answers
       printf '%s' "$v" > "$t/via" ) &
-    # hourly, or now for Check Router Health Now (RH_FORCE_UPD=1: what you ask for is checked, not an hour-old answer)
-    { [ "$(_rh_age "$(_rh_file updates)" "$now")" -ge 3600 ] || [ -n "${RH_FORCE_UPD:-}" ]; } && ( rh_updates ) &
+    # hourly, or now for Check Router Health Now (RH_FORCE_UPD=1: what you ask for is checked, not an hour-old answer),
+    # or when persistence finished a restore after the last reading began: the first check after a firmware update reads
+    # before what persistence puts back is there (AdGuardHome read NOT SUPPORTED on an Access Point until the next
+    # hourly reading, 2026-12-22)
+    { [ "$(_rh_age "$(_rh_file updates)" "$now")" -ge 3600 ] || [ -n "${RH_FORCE_UPD:-}" ] || _rh_upd_before_restore; } \
+        && ( rh_updates ) &
     mem=$(rhc_mem); swp=$(rhc_swap); swt=$(rhc_swaptotal); mtot=$(rhc_memtotal); sto=$(rhc_storage); stot=$(rhc_storage_size); dsk=$(rhc_disks); tmp=$(rhc_temp)
     wait
     svc=$(cat "$t/svc" 2>/dev/null); up=$(cat "$t/up" 2>/dev/null); via=$(cat "$t/via" 2>/dev/null); ms=$(cat "$t/ms" 2>/dev/null); rm -rf "$t"
@@ -29352,6 +29447,9 @@ rh_check() {   # a subshell: the loaded config / previous state never leak
         # back in Router mode with settings GL turned off: one event per stay away (its start is the key)
         nm_tick; aps_sync >/dev/null 2>&1; _nma=$(cat "$(_nm_dir)/away" 2>/dev/null); _nmn=$(nm_items | grep -c .)
         [ -n "$_nma" ] && [ "$_nmn" -gt 0 ] && rh_mon nmode && echo "$now|nmode:$_nma|Back in Router mode ($_nmn setting$([ "$_nmn" = 1 ] || echo s) to restore)"
+        # Access Point mode: what GL turned off that works there (Turn Back On) - one event per stay too (2026-12-23)
+        _nma=$(cat "$(_nm_dir)/ap_since" 2>/dev/null); _nmn=$(nm_ap_items | grep -c .)
+        [ -n "$_nma" ] && [ "$_nmn" -gt 0 ] && rh_mon nmode && echo "$now|nmode:ap$_nma|Access Point mode ($_nmn setting$([ "$_nmn" = 1 ] || echo s) to turn back on)"
     } > "$r/once"
     res="NOT SENT"; [ "$RHC_notify" = 1 ] && res=""
     # events: "start|key|event|end|result" - open the new conditions, close the ended ones, add each one-off once
@@ -29694,7 +29792,7 @@ rh_events_list() {   # grouped like Health Checks (2026-12-18): Resources, Servi
     printf '%s\n' "mem|Memory low or critical|Resources" "sto|Storage low or critical|Resources" "tmp|Temperature high or critical|Resources" \
         "svc|Service down / back|Services" "net|Internet down / back|Connectivity" "fail|WAN failover|Connectivity" \
         "fw|Firmware update|Updates" "plost|Persistence lost|Updates" "agh|AdGuardHome update|Updates" "tk|Toolkit update|Updates" \
-        "boot|Unexpected reboot|System" "oom|Out of memory|System" "nmode|Back in Router mode|System"
+        "boot|Unexpected reboot|System" "oom|Out of memory|System" "nmode|Network mode settings to restore|System"
 }
 rh_svc_monitored() { rh_svc_list | awk -F'|' -v off=" $(rh_svc_unmonitored) " '$4 != "off" && !index(off, " " $1 " ") { n++ } END { print n + 0 }'; }   # how many
 rh_ev_unmonitored() {   # -> the event kinds whose checks are ALL off (Set Thresholds / Choose Monitored Checks): they can't happen
@@ -29853,7 +29951,7 @@ rh_choose_page() {   # <staged "k=v ..."> [kinds that can't happen] - the table,
 }
 _rh_ev_why() { case "$1" in mem) echo "Memory isn't" ;; tmp) echo "Temperature isn't" ;; sto) echo "No disk is" ;; svc) echo "No service is" ;;
     net) echo "Internet isn't" ;; fail) echo "WAN failover isn't" ;; fw) echo "Firmware isn't" ;; plost) echo "Persistence isn't" ;;
-    agh) echo "AdGuardHome isn't" ;; tk) echo "Toolkit isn't" ;; boot) echo "Unexpected reboots aren't" ;; oom) echo "Out of memory isn't" ;; *) echo "Router mode isn't" ;; esac; }
+    agh) echo "AdGuardHome isn't" ;; tk) echo "Toolkit isn't" ;; boot) echo "Unexpected reboots aren't" ;; oom) echo "Out of memory isn't" ;; *) echo "Network mode isn't" ;; esac; }
 rh_choose_events() {
     local st="" k c n t v ch uw
     uw=$(rh_ev_unmonitored)
@@ -29903,7 +30001,8 @@ The groups
 • Connectivity - Internet down / back, and WAN failover.
 • Updates - Firmware, Persistence (what an update would remove), AdGuardHome
   and the toolkit.
-• System - Unexpected reboots, Out of memory, and back in Router mode.
+• System - Unexpected reboots, Out of memory, and Network mode: settings GL.iNet
+  turned off at a mode switch that can be restored.
 {cli}
 
 Keys
@@ -30821,8 +30920,11 @@ the Restore Settings card on Overview.
 {/web}
 Only what was on before and is off now is turned back on; anything changed since
 stays as it is. VPN client tunnels are
-listed but turned back on in GL.iNet's VPN Client page. The switch back is also
-an event (Back in Router mode) that can send a notification.
+listed but turned back on in GL.iNet's VPN Client page. One that doesn't come
+back stays offered - Network mode reads ERROR - until it's back or you Forget it.
+Router Health's Network mode reads N TO RESTORE while there's something to
+restore, here and on an access point (Turn Back On), and it's an event (Network
+mode settings to restore) that can send a notification.
 {cli}
 • The main menu shows one line when something needs a look. Updates alone leave it
   once you open any screen, and come back only when there's a new one (or after a

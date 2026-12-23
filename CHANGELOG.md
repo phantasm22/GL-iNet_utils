@@ -4,6 +4,52 @@ All notable changes to the GL.iNet Utilities toolkit. Newest first. Versions
 match the `# Version:` line in the script — `YYYY-MM-DD`, or `YYYY-MM-DD_HH:MM`
 for multiple releases on the same day.
 
+## 2026-12-23
+### What's New
+#### Router Health
+- The Router mode check is now Network mode, and it reads like every other check: OK with the
+  mode in brackets, such as OK (Access Point); 3 TO RESTORE in yellow while settings GL.iNet
+  turned off at a mode switch can be put back; ERROR in red when one that was put back didn't
+  come back. It used to show only the mode's name. Overview's System card shows it too.
+- It counts what can be turned back on in Access Point mode as well (Access Point Support's Turn
+  Back On), and that sends its notification like Back in Router mode does. The event is now
+  called Network mode settings to restore.
+- WAN failover reads OK with the uplink in use while the internet is on the preferred one,
+  FAILED OVER when it moved to a backup, UNKNOWN (internet down), or NOT AVAILABLE (Router mode
+  only) on an access point or mesh node. It used to show only the uplink's name.
+- A setting that didn't come back from Restore Settings (or Access Point Support's Turn Back On)
+  stays offered, marked NOT RESTORED, until it's back or you Forget it. It used to be dropped
+  from the list after one try.
+
+### Bug Fixes
+#### Admin Panel Page
+- A change whose answer was lost on the way to the browser (a network restart, a weak Wi-Fi link)
+  now still ends with its result line, such as "Backup ... completed". The page used to stop
+  saying "working" and show nothing: a quick change finished while that answer was being sent,
+  and the result line went with it.
+
+#### Router Health
+- After a firmware update, the Updates readings are checked again once persistence has finished
+  putting things back. The first check ran before that, so on a router in Access Point mode
+  AdGuardHome read NOT SUPPORTED until the next hourly check.
+- AdGuardHome's update row says why it can't be checked, in the same words as the AdGuardHome
+  screen: NOT AVAILABLE (Router mode only) in Access Point mode or on a mesh node, ERROR (missing
+  startup script), or NOT SUPPORTED when the firmware has no AdGuardHome. It used to read NOT
+  SUPPORTED for all three.
+
+#### AdGuardHome
+- A missing startup script reads ERROR (missing startup script) instead of MISSING, in red.
+
+#### Access Point Support
+- Tailscale comes back on after a firmware update in Access Point mode. The update put back
+  GL.iNet's own Tailscale script, which turned Tailscale off at startup before persistence fixed
+  it again, so it stayed off until it was turned on by hand.
+
+#### Zram Swap
+- Zram swap comes back on after a firmware update. It was sometimes started a moment before its
+  kernel module loaded, and then stayed off. The module is now loaded first, and the swap is
+  checked until it is on.
+
 ## 2026-12-21
 ### Bug Fixes
 #### Access Point Support

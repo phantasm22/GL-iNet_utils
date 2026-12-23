@@ -2,7 +2,7 @@
 # GL.iNet Router Toolkit
 # Author: phantasm22
 # License: GPL-3.0
-# Version: 2026-12-23
+# Version: 2026-12-23_19:05
 #
 # ── Versioning (bump the line above before every push to GitHub) ─────────────
 # The self-updater compares this value as a plain string (test's \> operator),
@@ -1519,7 +1519,8 @@ PKG_SIZE_CACHE="/tmp/.glinet_pkgsizes.$$"
 # copy (.agh_prerestore) - after a crash mid-restore that is the only original. Startup and the fleet guard.
 _stale_session_sweep() {
     local _f _p
-    for _f in /tmp/.glinet_pkgsizes.* /tmp/.glinet_fwarch.* /tmp/.agh_cfgreads.* /tmp/.agh_update_check.* /tmp/.glfw.* /tmp/.glnet-op.*; do
+    for _f in /tmp/.glinet_pkgsizes.* /tmp/.glinet_fwarch.* /tmp/.gl-changelog.* /tmp/.gl-cl-render.* /tmp/rla_detect_trace.* \
+              /tmp/.agh_cfgreads.* /tmp/.agh_update_check.* /tmp/.glfw.* /tmp/.glnet-op.*; do
         [ -e "$_f" ] || continue; [ -d "/proc/${_f##*.}" ] || rm -rf "$_f"
     done
     for _f in /tmp/.fw_keeplist.*.* /tmp/.fw_keepsize.*; do [ -e "$_f" ] || continue; _p=${_f#/tmp/.fw_keep*.}; [ -d "/proc/${_p%%.*}" ] || rm -f "$_f"; done
@@ -1551,7 +1552,8 @@ _session_cleanup() {
     # every other per-session scratch file (most are removed after use; this catches an interrupted one).
     # Not /tmp/.agh_prerestore.$$ - that's the undo copy while a restore runs
     rm -f "$SPIN_LOG" /tmp/.agh_cfgreads."$$" /tmp/.agh_update_check."$$" /tmp/.nl_ifset_verify."$$" /tmp/.probe."$$" \
-          /tmp/.glpage."$$" /tmp/.dsw."$$".* /tmp/.rlm."$$".* /tmp/.rlam."$$".* /tmp/.apkkb."$$" /tmp/.apkfp."$$".* 2>/dev/null
+          /tmp/.glpage."$$" /tmp/.dsw."$$".* /tmp/.rlm."$$".* /tmp/.rlam."$$".* /tmp/.apkkb."$$" /tmp/.apkfp."$$".* \
+          /tmp/.gl-changelog."$$" /tmp/.gl-cl-render."$$" /tmp/rla_detect_trace."$$" 2>/dev/null
     rm -rf /tmp/.glfw."$$" 2>/dev/null
 }
 
@@ -4023,6 +4025,23 @@ _agh_cfg_ok_for() {
     rm -rf "$d"; return $rc
 }
 
+# Why AdGuardHome binary $1 can't use config $2 -> "<WORD>|<detail>", or nothing when it can (or when the check itself
+# can't run - never a made-up fault). A newer AdGuardHome's config = INCOMPATIBLE (version too new) (Vincent 2026-12-22:
+# "Add version too new" - "too new" alone could read as the file's date); anything else it can't read = ERROR. 2026-12-23: after a firmware downgrade GL keeps a config.yaml written by a newer AdGuardHome, the
+# firmware's older one refuses it ("unknown current schema version 34") and doesn't start, while Config read OK.
+# On a COPY, judged by the output (see _agh_cfg_ok_for).
+_agh_cfg_why() {
+    local d=/tmp/.agh_cfgwhy
+    [ -x "$1" ] && [ -f "$2" ] || return 0
+    rm -rf "$d"; mkdir -p "$d" && cp "$2" "$d/c.yaml" 2>/dev/null || { rm -rf "$d"; return 0; }
+    "$1" --glinet --no-check-update -c "$d/c.yaml" -w "$d" --check-config >"$d/out" 2>&1
+    if grep -q "configuration file is ok" "$d/out"; then :
+    elif grep -q "unknown current schema version" "$d/out"; then echo "INCOMPATIBLE|version too new"
+    elif grep -qiE "yaml|config|schema|unknown" "$d/out"; then echo "ERROR|AdGuardHome can't read it"
+    fi
+    rm -rf "$d"; return 0
+}
+
 # Update persistence = the binary, init script and config.yaml are all on the sysupgrade keep list
 _agh_updates_persist() {
     local e
@@ -4116,6 +4135,12 @@ _agh_persist_row() {
 _agh_persist_disp() { _row_value "Persistence|$(_agh_persist_row)"; }
 # config.yaml missing: what the red Config row means and the two ways back (menu: its items; page: its tab / button)
 _agh_config_notice() {
+    # a config.yaml written by a newer AdGuardHome (Config INCOMPATIBLE): the two ways back (Vincent 2026-12-23)
+    if [ "${agh_config_missing:-0}" != 1 ] && [ "${agh_config_bad%%|*}" = INCOMPATIBLE ]; then
+        if [ "$1" = web ]; then printf '%s\n' "error|AdGuardHome Config is INCOMPATIBLE: Update AdGuardHome, or restore a backup from before\nthe update on the Backup & Recovery tab"
+        else printf '%s\n' "error|AdGuardHome Config is INCOMPATIBLE: Update AdGuardHome (option 1), or restore a backup from\nbefore the update in Backup & Recovery Suite (option 4)"; fi
+        return 0
+    fi
     [ "${agh_config_missing:-0}" = 1 ] || return 0
     if [ "$1" = web ]; then printf '%s\n' "error|AdGuardHome Config is missing: the Backup & Recovery tab restores a backup, or Reset to\nFactory Settings starts over"
     else printf '%s\n' "error|AdGuardHome Config is missing: Backup & Recovery Suite (option 4) restores a backup,\nor Reset to Factory Settings (option CL) starts over"; fi
@@ -4167,7 +4192,7 @@ _agh_bk_info() {   # <ts> -> "version|channel|schema" ("-" = unknown: older back
 # if the build can't read it nothing changes) -> back up config.yaml -> install with the previous
 # build held -> start + verify, rolling back on failure -> firmware-risk check. "recover" = Control
 # Center item 1 when the installed build can't read config.yaml (reinstall + start).
-_agh_channel_switch() {   # <beta|release> [recover]
+_agh_channel_switch() {   # <beta|release> [recover|update]  (update = recover when a newer AdGuardHome wrote config.yaml)
     local feed="$1" mode="${2:-}" name arch conf ts ver url c start=0 new rc cur older
     [ "$feed" = beta ] && name=Beta || name=Stable
     new="$(dirname "$(_agh_bin)")/.AdGuardHome.new"
@@ -4190,11 +4215,13 @@ _agh_channel_switch() {   # <beta|release> [recover]
     # an OLDER build (a Beta feed still on the pre-release of the stable already installed): allowed - only the
     # build's own config check decides (one schema_version, no older build reads a newer one) - but said up front
     cur=$(_agh_cur_ver); older=""
-    [ "$mode" != recover ] && [ -n "$cur" ] && _agh_ver_newer "$ver" "$cur" && older=$cur
+    case "$mode" in recover|update) ;; *) [ -n "$cur" ] && _agh_ver_newer "$ver" "$cur" && older=$cur ;; esac
     [ -n "$older" ] && print_info "The $name channel's current build (v$ver) is older than the installed v$older"
     case "$mode:$feed" in
         recover:*) print_info "The installed v$(_agh_cur_ver) can't read this config.yaml. Reinstall AdGuard's current\nstable release (v$ver), or restore a backup in Backup & Recovery instead."
                    printf "Reinstall AdGuardHome v%s? [y/N]: " "$ver" ;;
+        update:*)  print_info "A newer AdGuardHome wrote this config.yaml, so the installed v$(_agh_cur_ver) can't read it. Update to\nAdGuard's current stable release (v$ver), or restore a backup from before the update in\nBackup & Recovery."
+                   printf "Update AdGuardHome to v%s? [y/N]: " "$ver" ;;
         *:beta)    print_warning "Beta builds are AdGuard's pre-release versions and can be less stable"
                    print_info "config.yaml is backed up first. Beta (v$ver) upgrades it to a format GL.iNet's\nfirmware build (v$(_agh_rom_ver)) can't read - AdGuard's stable builds can."
                    printf "Switch to the Beta channel? [y/N]: " ;;
@@ -4231,7 +4258,7 @@ _agh_channel_switch() {   # <beta|release> [recover]
     fi
     print_success "config.yaml backed up"
     is_agh_running && start=1
-    [ "$mode" = recover ] && start=1                     # recovering a SERVICE DOWN: bring it up
+    case "$mode" in recover|update) start=1 ;; esac      # recovering a SERVICE DOWN: bring it up
     _agh_stop_or_refuse || { rm -f "$new"; press_any_key; return; }
     _agh_install_build "$new" "$ts" "$conf" "$start"; rc=$?
     case "$rc" in
@@ -4244,7 +4271,8 @@ _agh_channel_switch() {   # <beta|release> [recover]
            press_any_key; return ;;
     esac
     rm -f "$(bk_dir agh)/.prebeta_ts" 2>/dev/null          # retired: switches keep config.yaml now
-    if [ "$mode" = recover ]; then print_success "AdGuardHome reinstalled (v$ver) and running"
+    if [ "$mode" = update ]; then print_success "AdGuardHome updated (v$ver) and running"
+    elif [ "$mode" = recover ]; then print_success "AdGuardHome reinstalled (v$ver) and running"
     else print_success "Switched to the $name channel (v$ver)"; fi
     [ "$start" = 1 ] || print_info "AdGuardHome is disabled: the $name build starts when enabled"
     _agh_fw_prompt
@@ -5868,9 +5896,11 @@ STATUS: AdGuardHome reads ENABLED (running), DISABLED (you turned it off) or
    restores it.
 
 SERVICE: {item1} follows the state - Enable or Disable the daemon,
-   Restart it when it is switched on but not running, or Recover Configuration
-   when config.yaml is missing (restore a backup, or reset to factory defaults
-   if there is none).
+   Restart it when it is switched on but not running, Update AdGuardHome
+   when a newer AdGuardHome wrote config.yaml (Config INCOMPATIBLE),
+   Reinstall it when the installed one can't read config.yaml, or Recover
+   Configuration when config.yaml is missing (restore a backup, or reset to
+   factory defaults if there is none).
 {cli}
    Everyday restarts live under Logs & Maintenance.
 
@@ -6576,7 +6606,11 @@ get_agh_stats() {
     # can't open, edits won't persist - so flag it for the Control Center to surface loudly
     # instead of showing a healthy Run + a misleading "0 lists / N rules".
     agh_config_missing=0; [ -f "$AGH_CONFIG" ] || agh_config_missing=1
+    # switched on but not running: is it the config this AdGuardHome can't read? (only then - the check runs the binary)
+    agh_config_bad=""
+    [ "$agh_config_missing" = 0 ] && [ "$agh_state" = down ] && agh_config_bad=$(_agh_cfg_why "$(_agh_bin)" "$AGH_CONFIG")
     agh_config_disp="${GREEN}OK${RESET}"; [ "$agh_config_missing" = 1 ] && agh_config_disp="${RED}MISSING${RESET}"
+    [ -n "$agh_config_bad" ] && agh_config_disp="${RED}${agh_config_bad%%|*}${RESET} (${agh_config_bad#*|})"
     # The dashboard address, only meaningful with Direct UI Access on (shown only while running)
     agh_ui_url=""
     if agh_direct_on && [ "$agh_config_missing" = 0 ]; then
@@ -6747,7 +6781,9 @@ agh_rows() {
     printf '%s|%s|%s|%s\n' "AdGuardHome" "$AGH_WORD" "$AGH_TONE" "$AGH_NOTE"
     # DISABLED hides Config - unless config.yaml is missing: a broken state is never hidden
     if [ "$agh_state" != off ] || [ "$agh_config_missing" = 1 ]; then
-        if [ "$agh_config_missing" = 1 ]; then echo "Config|MISSING|red|"; else echo "Config|OK|green|"; fi
+        if [ "$agh_config_missing" = 1 ]; then echo "Config|MISSING|red|"
+        elif [ -n "${agh_config_bad:-}" ]; then echo "Config|${agh_config_bad%%|*}|red|${agh_config_bad#*|}"
+        else echo "Config|OK|green|"; fi
     fi
     # Direct UI Access is kept while AdGuardHome isn't running: grey then (it applies once it runs) - the
     # kept-setting rule. The dashboard's own address is live, so it shows only while AdGuardHome runs.
@@ -6787,6 +6823,7 @@ agh_status_rows() {
 # config (e.g. after a firmware update)
 agh_primary_action() {
     if [ "$agh_config_missing" = 1 ]; then echo recover
+    elif [ "$agh_state" = down ] && [ "${agh_config_bad%%|*}" = INCOMPATIBLE ]; then echo update   # a newer AGH wrote it
     elif [ "$agh_state" = down ] && ! _agh_reads_cfg "$(_agh_bin)" "$(_agh_config_path)"; then echo reinstall
     elif [ "$agh_state" = down ]; then echo restart
     elif [ "$agh_state" = off ];  then echo enable
@@ -6806,6 +6843,7 @@ agh_action_text() {   # <action> -> A_LABEL A_WARN A_ASK A_PROG A_DONE A_FAIL A_
         restart) A_LABEL="Restart AdGuardHome"; A_PROG="Restarting AdGuardHome"; A_DONE="AdGuardHome restarted"
                  A_FAIL="AdGuardHome did not start"; A_FIX="A bad config.yaml is the usual cause - check it, then retry" ;;
         reinstall)     A_LABEL="Reinstall AdGuardHome";     A_WEB="it downloads and swaps the AdGuardHome binary step by step" ;;
+        update)        A_LABEL="Update AdGuardHome";        A_WEB="it downloads and swaps the AdGuardHome binary step by step" ;;
         recover)       A_LABEL="Recover Configuration";     A_WEB="it walks through restoring a backup or a factory reset" ;;
         factory_reset) A_LABEL="Reset to Factory Settings"; A_WEB="it rebuilds AdGuardHome from the firmware's own copy step by step" ;;
         *) return 1 ;;
@@ -6916,6 +6954,7 @@ agh_control_center() {
                    recover) agh_recover_config ;;
                    restart) agh_service_recover_start ;;
                    reinstall) printf "\n"; _agh_channel_switch release recover ;;
+                   update)    printf "\n"; _agh_channel_switch release update ;;
                    *)       agh_service_control ;;
                esac ;;
             2) manage_agh_lists ;;
@@ -7951,6 +7990,16 @@ netlimit_conf_del()   {
     [ -s "$NETLIMIT_CONF" ] || rm -f "$NETLIMIT_CONF"
 }
 netlimit_any_limited() { netlimit_conf_list | awk -F'|' '($2+0)>0||($3+0)>0{n++} END{exit !n}'; }
+# Startup (menu and every --api call, so a router used only from the Admin Panel page gets it too): a limiter set up
+# by an older toolkit - no ifup hook, or a hook from before the wait for GL's QoS restart (2026-12-23) - gets its
+# service, hook and minute check written again. Shaping keeps running (no restart). Silent, idempotent, cheap.
+_netlimit_heal() {
+    netlimit_any_limited 2>/dev/null || return 0
+    [ -x "${NETLIMIT_HOTPLUG:-/etc/hotplug.d/iface/60-netlimit}" ] \
+        && grep -qF 96-gleqos "${NETLIMIT_HOTPLUG:-/etc/hotplug.d/iface/60-netlimit}" 2>/dev/null && return 0
+    { netlimit_service_write; "$NETLIMIT_INIT" enable; netlimit_cron_sync; netlimit_persist_sync; } >/dev/null 2>&1
+    return 0
+}
 # The shaping engine: written into the boot service (which runs without the toolkit) AND loaded by the toolkit
 # (_nlx_load), so both apply, clear and judge a limit the same way. Three rules live here and nowhere else:
 #  1. An access point (GL Access Point mode) bridges its LAN to the main router through the old WAN port, so br-lan
@@ -8099,6 +8148,8 @@ reapply() {
 # wrong device after a switch to or from Access Point mode.
 verify() {
     local d eg ing
+    # GL's QoS restart is pending or running (it deletes the bridges' queues): the hotplug's wait runs verify after it
+    ps w 2>/dev/null | grep -qE '[g]l_eqos (delay_restart|restart|start|stop)' && return 0
     _rows | while IFS='|' read -r iface dl ul webui persist; do
         [ -n "$iface" ] || continue
         case "$dl" in ''|*[!0-9]*) dl=0 ;; esac; case "$ul" in ''|*[!0-9]*) ul=0 ;; esac
@@ -8127,8 +8178,16 @@ INITEOF
 # glinet_utils). Covers a bridge that appears after the boot script ran and a network reload that
 # rebuilt it. Runs whether or not the netlimit service is enabled, so it also survives the service's
 # boot link being lost in a firmware update.
+# GL's own QoS hook (96-gleqos) restarts gl_eqos 12 s after an ifup of lan or guest, and that restart deletes every
+# queue on the LAN, guest and IoT bridges - this limiter's too. So after one, wait for GL's restart to finish (at most
+# a minute), then put back whatever it removed - not a minute later from cron.
 [ "$ACTION" = ifup ] || exit 0
 [ -f /etc/netlimit.conf ] && [ -x /etc/init.d/netlimit ] || exit 0
+case "$INTERFACE" in lan|guest)
+    [ -f /etc/hotplug.d/iface/96-gleqos ] && ( sleep 2; n=0
+        while ps w 2>/dev/null | grep -q '[g]l_eqos' && [ "$n" -lt 60 ]; do sleep 1; n=$((n+1)); done
+        /etc/init.d/netlimit verify ) </dev/null >/dev/null 2>&1 & ;;
+esac
 for dev in "$DEVICE" $(ubus call "network.interface.$INTERFACE" status </dev/null 2>/dev/null | jsonfilter -e '@.l3_device' -e '@.device' 2>/dev/null); do
     [ -n "$dev" ] || continue
     grep -q "^$dev|" /etc/netlimit.conf 2>/dev/null || continue
@@ -17955,8 +18014,29 @@ rla_access() {
 
 # ---- addresses --------------------------------------------------------------
 rla_tunnel_ip()  { ip -4 addr show "$1" 2>/dev/null | sed -n 's#.*inet \([0-9.]*\)/.*#\1#p' | head -1; }
-rla_lan_ip()     { uci -q get network.lan.ipaddr 2>/dev/null; }
-rla_lan_cidr()   { local ip; ip=$(rla_lan_ip); [ -n "$ip" ] && printf '%s.0/24' "${ip%.*}"; }
+# This router's LAN, LIVE (2026-12-23): in GL's Access Point mode the LAN is a DHCP client of the main router, and
+# network.lan.ipaddr keeps the old static address (Remote LAN Access showed "This LAN 192.168.2.0/24" on an access
+# point really at 192.168.12.157). The live address + mask from netifd, else the stored address (with its own prefix
+# or netmask); /24 only when nothing says otherwise.
+rla_lan_live()   { ubus call network.interface.lan status </dev/null 2>/dev/null | jsonfilter -e '@["ipv4-address"][0].address' -e '@["ipv4-address"][0].mask' 2>/dev/null | tr '\n' ' '; }
+_rla_mask_len()  { local o n=0 IFS=.; for o in $1; do case "$o" in 255) n=$((n+8)) ;; 254) n=$((n+7)) ;; 252) n=$((n+6)) ;; 248) n=$((n+5)) ;;
+                       240) n=$((n+4)) ;; 224) n=$((n+3)) ;; 192) n=$((n+2)) ;; 128) n=$((n+1)) ;; esac; done; echo "$n"; }
+_rla_lan_addr()  {   # -> "address prefix"
+    local a m; set -- $(rla_lan_live); a=$1; m=$2
+    if [ -z "$a" ]; then
+        a=$(uci -q get network.lan.ipaddr 2>/dev/null); set -- $a; a=$1   # (a list keeps its first)
+        case "$a" in */*) m=${a#*/}; a=${a%%/*} ;; *) m=$(uci -q get network.lan.netmask 2>/dev/null); [ -n "$m" ] && m=$(_rla_mask_len "$m") ;; esac
+    fi
+    case "$m" in ''|*[!0-9]*) m=24 ;; esac; [ "$m" -le 32 ] || m=24
+    [ -n "$a" ] && echo "$a $m"
+}
+rla_lan_ip()     { local r; r=$(_rla_lan_addr) && [ -n "$r" ] && printf '%s' "${r% *}"; }
+rla_lan_cidr()   {
+    local r a m i n; r=$(_rla_lan_addr); [ -n "$r" ] || return 0; a=${r% *}; m=${r#* }
+    i=$(guard_ip2int "$a") || return 0; [ -n "$i" ] || return 0
+    n=$(( i & (0xFFFFFFFF ^ ((1 << (32 - m)) - 1)) ))
+    printf '%d.%d.%d.%d/%s' $((n >> 24 & 255)) $((n >> 16 & 255)) $((n >> 8 & 255)) $((n & 255)) "$m"
+}
 
 # peer's tunnel IP (the far router's tunnel address)
 rla_peer_tunnel_ip() {
@@ -17967,10 +18047,12 @@ rla_peer_tunnel_ip() {
     # "topology subnet" which does not, so fall back to .1 of the subnet.
     peer=$(ip -4 addr show "$iface" 2>/dev/null | sed -n 's#.*peer \([0-9.]*\).*#\1#p' | head -1)
     [ -n "$peer" ] && { printf '%s' "$peer"; return 0; }
-    if [ "$role" = client ]; then
+    # either case (2026-12-23): the MTU screens pass "Client", Remote LAN Access "client" - a "Client" fell through to
+    # the server branch, found no peer, and the MTU screen read a connected OpenVPN client as DISCONNECTED
+    case "$role" in [Cc]lient)
         printf '%s.1' "${own%.*}"
-        return 0
-    fi
+        return 0 ;;
+    esac
     # server: first connected peer (see rla_peers for the full list)
     case "$type" in
         WireGuard)
@@ -25275,6 +25357,8 @@ _ws_agh_status() {   # the Control Center's STATUS + item 1 (the same model as t
     fi
     if [ -n "$act" ] && agh_action_text "$act"; then
         case "$act" in   # the menus' step-by-step recoveries: a confirmed job each, or the two ways back
+            update)    ws_act update "$A_LABEL" danger "Update AdGuardHome?" \
+                           "A newer AdGuardHome wrote this config.yaml: this downloads AdGuard's current stable release (config.yaml is backed up first). Restoring a backup from before the update on the Backup & Recovery tab is the other way back." job ;;
             reinstall) ws_act reinstall "$A_LABEL" danger "Reinstall AdGuardHome?" \
                            "The installed version can't read this config.yaml: this downloads AdGuard's current stable release (config.yaml is backed up first). Restoring a backup on the Backup & Recovery tab is the other way back." job ;;
             recover)   : ;;   # the card's notice says what's wrong and the two ways back (_agh_config_notice)
@@ -25290,9 +25374,10 @@ _ws_agh_status() {   # the Control Center's STATUS + item 1 (the same model as t
         "This restores GL.iNet's AdGuardHome (binary, config.yaml, startup script) from /rom - your lists and settings go" job
         ws_field enable "Turn AdGuardHome on afterwards" check 1 "" ""; }
 }
-_wj_agh_status() {   # reset | factory_reset | reinstall - the dialog was the confirmation
+_wj_agh_status() {   # reset | factory_reset | reinstall | update - the dialog was the confirmation
     case "$1" in
         reinstall) AGH_ANS_GO=y AGH_ANS_KEEP=y _agh_channel_switch release recover ;;
+        update)    AGH_ANS_GO=y AGH_ANS_KEEP=y _agh_channel_switch release update ;;
         *) if [ "$(ws_args enable)" = 0 ]; then printf 'y\nn\n' | sub_confirm_factory_reset
            else printf 'y\ny\n' | sub_confirm_factory_reset; fi ;;
     esac
@@ -27882,7 +27967,7 @@ glu_api() {
                     done
                     printf '}}\n' ;;
         action\|agh)
-            case "$3" in enable|disable|restart|reinstall|recover|factory_reset) : ;;
+            case "$3" in enable|disable|restart|reinstall|update|recover|factory_reset) : ;;
                 *) printf '{"ok":false,"message":%s}\n' "$(_api_message error "Unknown action")"; return 2 ;; esac
             _api_agh_action "$3" "$([ "$4" = --confirmed ] && echo 1 || echo 0)"; printf '\n' ;;
         maint\|*) _api_maint "$2" "$3" ;;
@@ -28004,7 +28089,11 @@ rhc_port_link() {   # <WAN|WAN2> -> up | down: the physical port's link (Hardwar
     [ -n "$r" ] || { echo up; return 0; }   # port not found: never claim "no cable"
     case "$(hwnet_state "$r")" in down*) echo down ;; *) echo up ;; esac
 }
-# every uplink, in screen order: "Label|state|detail" - state up | offline | nocable | nonet | nodev. A WAN2 whose
+# a network device switched off (ifdown, or a WAN turned off in GL's Admin Panel): its IFF_UP flag is clear, so its
+# carrier says nothing about the cable (2026-12-23: an ifdown WAN read "no cable" with the cable in). An unplugged
+# cable leaves the device up with no carrier.
+rhc_dev_off() { local f; f=$(cat "${RHC_SYS:-/sys}/class/net/$1/flags" 2>/dev/null); [ -n "$f" ] && [ $(( f & 1 )) = 0 ]; }
+# every uplink, in screen order: "Label|state|detail" - state up | offline | off | nocable | nonet | nodev. A WAN2 whose
 # port is used for LAN isn't listed (it isn't an uplink until it's set as a WAN).
 rhc_uplinks() {
     local dump mem o m U A I l d RHC_MWAN3=""   # (local: rhc_online, called from here, still sees it)
@@ -28024,6 +28113,7 @@ rhc_uplinks() {
                 wan|secondwan)
                     d=$(uci -q get "network.$m.device"); [ -n "$d" ] || d=$(uci -q get "network.$m.ifname")
                     if [ -z "$I" ] || [ -z "$d" ]; then :   # its port is used for LAN: not an uplink until it's set as a WAN
+                    elif rhc_dev_off "$d"; then echo "$l|off|"   # switched off: the cable can't be read
                     elif [ "$(rhc_port_link "$l")" = down ]; then echo "$l|nocable|"
                     else echo "$l|offline|"; fi ;;
                 wwan) echo "$l|nonet|" ;;
@@ -28479,6 +28569,7 @@ rh_rows() {   # a subshell: one render's loaded values never leak into the next
         case "$s" in
             up)      echo "net|1|$n|UP|green|$d" ;;
             offline) echo "net|1|$n|DOWN|red|no internet" ;;
+            off)     echo "net|1|$n|DOWN|grey|" ;;
             nocable) echo "net|1|$n|DOWN|grey|no cable" ;;
             nonet)   echo "net|1|$n|DISCONNECTED|grey|no network" ;;
             nodev)   echo "net|1|$n|DISCONNECTED|grey|no device" ;;
@@ -28531,12 +28622,18 @@ rh_rows() {   # a subshell: one render's loaded values never leak into the next
 rh_updates_forget() { [ -n "${RH_DIR:-}" ] && rm -f "$(_rh_file updates)" 2>/dev/null; return 0; }   # the next check (or Check Now) fetches again
 # the cached results against what's installed NOW (forum #151/#154): an update this router already has reads UP TO DATE,
 # even before the hourly check runs again - an update from the menu, the page or by hand
+# - and an UP TO DATE shows the version installed now, not the one the check saw (a build installed by hand since then;
+# one older than the latest reads UPDATE AVAILABLE again)
 _rh_upd_live() {
     local v
-    if [ "$RHU_tk" = update ]; then v=$(grep -m1 '^# Version:' "$SCRIPT_PATH" 2>/dev/null | awk '{ print $3 }' | tr -d '\r')
-        [ -n "$v" ] && ! [ "$RHU_tk_new" \> "$v" ] && { RHU_tk=current; RHU_tk_cur=$v; }; fi
-    if [ "$RHU_agh" = update ]; then v=$(_agh_cur_ver 2>/dev/null)
-        [ -n "$v" ] && ! _agh_ver_newer "$v" "$RHU_agh_new" && { RHU_agh=current; RHU_agh_cur=v${v#v}; }; fi
+    case "$RHU_tk" in update|current) v=$(grep -m1 '^# Version:' "$SCRIPT_PATH" 2>/dev/null | awk '{ print $3 }' | tr -d '\r')
+        if [ -n "$v" ] && [ -n "${RHU_tk_new:-}" ]; then
+            if [ "$RHU_tk_new" \> "$v" ]; then RHU_tk=update; else RHU_tk=current; RHU_tk_cur=$v; fi
+        elif [ -n "$v" ] && [ "$RHU_tk" = current ]; then RHU_tk_cur=$v; fi ;; esac
+    case "$RHU_agh" in update|current) v=$(_agh_cur_ver 2>/dev/null)
+        if [ -n "$v" ] && [ -n "${RHU_agh_new#v}" ]; then
+            if _agh_ver_newer "$v" "$RHU_agh_new"; then RHU_agh=update; else RHU_agh=current; RHU_agh_cur=v${v#v}; fi
+        elif [ -n "$v" ] && [ "$RHU_agh" = current ]; then RHU_agh_cur=v${v#v}; fi ;; esac
     return 0
 }
 rh_tk_latest() {   # the released toolkit's version line - curl fetches only the first 4 KB (the whole script is ~1 MB); GL's
@@ -31412,7 +31509,7 @@ if [ -n "${__GL_HEADLESS:-}" ]; then
         # cron (every 5 minutes while something is pending) / the hotplug hook ("wan"): short network waits - the next
         # try is never far off
         --persist-retry) PKG_WAIT=120; GLPERSIST_NET_TRIES=2; GLPERSIST_NET_WAIT=15; _glpersist_retry_run "$2"; exit 0 ;;
-        --api) shift; glu_api "$@"; _r=$?; _ab_keep_sync 2>/dev/null; exit $_r ;;
+        --api) shift; glu_api "$@"; _r=$?; _ab_keep_sync 2>/dev/null; _netlimit_heal; exit $_r ;;
         # the Admin Panel page AND the add-ons in GL's own pages, as at an interactive start (an update from the page
         # runs this: without the second, the add-ons kept the old code until the toolkit was next started)
         --webui-refresh) _webui_refresh_if_stale; _r=$?; _glwebui_refresh_if_stale; exit $_r ;;
@@ -31465,13 +31562,12 @@ fi
 
 # Self-heal persistence set up by older versions (silent, idempotent):
 #  - packages on the re-install list move to glinet_persist (the old one-shot hook never survived an update)
-#  - a limiter service without the ifup hook / minute check is regenerated - shaping keeps running (no restart)
+#  - a limiter service without the ifup hook / minute check is regenerated - shaping keeps running (no restart); so is
+#    one whose hook predates the wait for GL's QoS restart (2026-12-23: limits gone up to a minute after each boot)
 if [ -s /etc/lazarus.list ] && ! { [ -x "$GLPERSIST_INIT" ] && grep -qxF /etc/lazarus.list /etc/sysupgrade.conf 2>/dev/null; }; then
     _glpersist_pkgs_sync >/dev/null 2>&1
 fi
-if netlimit_any_limited 2>/dev/null && [ ! -x "${NETLIMIT_HOTPLUG:-/etc/hotplug.d/iface/60-netlimit}" ]; then
-    { netlimit_service_write; "$NETLIMIT_INIT" enable; netlimit_cron_sync; netlimit_persist_sync; } >/dev/null 2>&1
-fi
+_netlimit_heal
 #  - the limiter's minute check outlived the limiter (GL keeps crontabs across an update; the limiter
 #    wasn't set to persist) - drop the orphan line
 if [ ! -x "${NETLIMIT_INIT:-/etc/init.d/netlimit}" ] && grep -qF '/etc/init.d/netlimit verify' /etc/crontabs/root 2>/dev/null; then

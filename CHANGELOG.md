@@ -4,6 +4,35 @@ All notable changes to the GL.iNet Utilities toolkit. Newest first. Versions
 match the `# Version:` line in the script — `YYYY-MM-DD`, or `YYYY-MM-DD_HH:MM`
 for multiple releases on the same day.
 
+## 2026-12-23_19:05
+### Bug Fixes
+#### Router Health
+- A WAN that was switched off (with the cable still plugged in) read DOWN (no cable): it now
+  reads DOWN, since the cable can't be read while the port is off.
+- The Toolkit and AdGuardHome update rows showed the version the last hourly update check saw: they
+  now show the version installed now, and a version older than the latest reads UPDATE AVAILABLE.
+#### Bandwidth Limiter
+- Guest and IoT limits (and the LAN's) no longer go missing for up to a minute after a reboot or a
+  network restart: GL.iNet's own QoS restarts 12 seconds after the LAN or guest network comes up and
+  removes them, and the limiter now puts them back as soon as it finishes.
+#### AdGuardHome
+- After a firmware downgrade, Config read OK while AdGuardHome couldn't start because the older
+  AdGuardHome can't read a config written by a newer one: Config now reads INCOMPATIBLE (version too
+  new), or ERROR (AdGuardHome can't read it), whenever AdGuardHome is on but not running. With
+  INCOMPATIBLE, item 1 is Update AdGuardHome (AdGuard's current stable release, which reads it), and
+  the screen says the other way back: restore a backup from before the update.
+#### Remote LAN Access
+- On a router in Access Point mode, This LAN and This router showed the router's old LAN (for
+  example 192.168.2.0/24) instead of the one it's really on: they now show the router's current
+  address, and a LAN that isn't a /24 shows its real size, which the overlap check uses too.
+#### VPN MTU Optimizer
+- A connected OpenVPN client read DISCONNECTED (in the menu and on the Admin Panel page): it now
+  reads CONNECTED, as it does on Remote LAN Access.
+#### Toolkit-wide
+- The Change Log viewer and Remote LAN Access's detection left a scratch file in the router's RAM
+  (up to about 175 KB) each time the toolkit ran: they're now removed when it exits, and any left
+  behind by an earlier version are cleared at startup.
+
 ## 2026-12-23
 ### What's New
 #### Router Health

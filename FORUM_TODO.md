@@ -5,13 +5,18 @@ These are research notes, not a plan: Vincent decides what gets built.
 Code references point at `glinet_utils.sh` release 2026-12-20 (commit 7c76235) unless noted; current `main` is 2026-12-21 (2dc4d45). Older notes cite 0ed7104 or b0a724d line numbers, which may have moved.
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-22 morning readout (EST)
-Last post read: #181
+Last updated: 2026-12-22 bedtime readout (EST)
+Last post read: #183
 Release baseline: #169 (2026-12-19 release post, Dec 20 ~11:10 AM ET, with four Router Health screenshots). Only posts after it are open items. Older items below are carried backlog.
 Releases 2026-12-20 (7c76235) and 2026-12-21 (2dc4d45, current `main`) are on GitHub but not yet announced on the forum.
 **Vincent's decision (Dec 21 3:49 PM ET):** hold all separate drafts (#174 skywizard, #176 Bartman, the 2026-12-20 release post) and answer everything in one combined release post. That post (2026-12-20 + 2026-12-21 fixes, Bartman #176, skywizard #174, twistedddx #178/#181) was drafted Dec 22 morning and waits on Vincent's yes. Not posted.
 
 ## Open
+
+## Bedtime Dec 22 - brewie #183 GPSD Manager design
+
+- **Forum:** no new posts after #183 and no new PMs as of the bedtime readout.
+- **#183 brewie (Dec 22 11:50 AM ET):** long GPSD Manager design for the X3000 Spitz (untested code). Added to the brewie GPS item below. Reply draft offered at midday, not posted.
 
 ## Morning Dec 22 - 2026-12-21 on `main`, combined release post drafted
 
@@ -81,7 +86,7 @@ Releases 2026-12-20 (7c76235) and 2026-12-21 (2dc4d45, current `main`) are on Gi
 - **Reading the result:** if US raises the max, build a Wi-Fi Country option (write `wireless.<radio>.country`, reload, keep via `_glpersist_keep_add`). If not, answer Galenjohn by pointing to GL's TX Power setting.
 - **Reply:** held until the test result.
 
-## #162 / #165 / #168 - brewie: GPS on X3000 Spitz that survives firmware updates - OPEN
+## #162 / #165 / #168 / #183 - brewie: GPS on X3000 Spitz that survives firmware updates - OPEN
 
 - **Method (#165):** modem `AT+QGPSCFG="autogps",1` then `AT+QGPS=1` (stored in modem NVRAM, survives reboot; survival across a flash unconfirmed). gpsd with UCI `gpsd.core`: `device=/dev/mhi_LOOPBACK`, `listen_globally=1` (port 2947), `enabled=1`.
 - **Confirmed working (#168):** 3D fix in `cgps`, feed into Home Assistant's GPSD integration.
@@ -91,6 +96,9 @@ Releases 2026-12-20 (7c76235) and 2026-12-21 (2dc4d45, current `main`) are on Gi
   2. B: persistence only (lazarus list plus keep `/etc/config/gpsd`) for hand-built setups.
   3. C: A plus a reapply step in `_glpersist_reapply_all` that reruns `AT+QGPS=1` if the modem setting is lost after a flash.
 - **Needs:** a Spitz tester (brewie likely). Vincent didn't want the #168 reply draft (Dec 19).
+- **#183 (Dec 22 11:50 AM ET), GPSD Manager proposal (untested code):** a GPSD Manager submenu with source pick, service control, diagnostics and config. gpsd local only by default, LAN access opt in through an explicit firewall rule, never WAN. AT commands go through the modem control path, never to `/dev/mhi_LOOPBACK`. USB GPS later, with only one source active at a time.
+- **Repo:** no GPS code yet (checked Dec 22).
+- **Recommendation (Dec 22):** option A reshaped to his phase 1: Spitz only, local only by default. Still needs a Spitz tester. Reply draft offered at midday Dec 22, not posted.
 
 ## #166 / #147 / #153 - gfondeur: Celsius or Fahrenheit choice - PLANNED
 

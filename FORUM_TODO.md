@@ -5,25 +5,26 @@ These are research notes, not a plan: Vincent decides what gets built.
 Code references point at `glinet_utils.sh` release 2026-12-20 (commit 7c76235) unless noted; current `main` is 2026-12-23_19:05 (00d9b14). Older notes cite 0ed7104 or b0a724d line numbers, which may have moved.
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-24 morning readout (EST)
-Last post read: #184
-Release baseline: #182 (2026-12-21 release post, Dec 22 8:15 AM ET, the combined post below). Only posts after it are open items. Older items below are carried backlog.
-Releases 2026-12-23 (5fd35b1) and 2026-12-23_19:05 (00d9b14, current `main`) are on GitHub; the forum post for both is being drafted, not posted.
+Last updated: 2026-12-24 midday readout (EST)
+Last post read: #186
+Release baseline: #186 (2026-12-23_19:05 release post, also covers 2026-12-23, Dec 24 10:14 AM ET). Only posts after it are open items. Older items below are carried backlog.
+No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current `main` and was announced in #186.
 **Vincent's decision (Dec 21 3:49 PM ET):** hold all separate drafts (#174 skywizard, #176 Bartman, the 2026-12-20 release post) and answer everything in one combined release post. That post (2026-12-20 + 2026-12-21 fixes, Bartman #176, skywizard #174, twistedddx #178/#181) was posted as #182 on Dec 22.
 
 ## Open
 
+## Midday Dec 24 - #185 / #186 posted, brewie reply drafted
+
+- **Forum:** #185 Vincent (Dec 24 10:11 AM ET) said yes to #184 TCDemo777. #186 Vincent (10:14 AM ET) posted the 2026-12-23_19:05 release post, which also covers 2026-12-23. New release baseline. No posts after #186 and no new PMs as of 12:48 PM ET.
+- **#183 brewie:** off hold. A reply is drafted and waits on Vincent's yes; not posted. See the brewie GPS item below.
+- **Build session:** nothing new to start. The brewie GPS work waits on brewie's answers.
+
 ## Morning Dec 24 - #184 TCDemo777, two releases on `main`
 
-- **Forum:** one new post. #184 TCDemo777 (Dec 24 5:37 AM ET): likes the native AdGuardHome updater and asks to add it to their RouterPilot project, with credit and a GitHub link. Waiting on Vincent's answer. No code work needed. See #184 below.
-- **Releases:** 2026-12-23 (5fd35b1) and 2026-12-23_19:05 (00d9b14) are on `main`. One forum post for both is being drafted, not posted. See Released in 2026-12-23 and 2026-12-23_19:05 below.
+- **Forum:** one new post. #184 TCDemo777 (Dec 24 5:37 AM ET): likes the native AdGuardHome updater and asks to add it to their RouterPilot project, with credit and a GitHub link. Answered yes in #185 at midday; settled, see Done.
+- **Releases:** 2026-12-23 (5fd35b1) and 2026-12-23_19:05 (00d9b14) are on `main`. One forum post for both was drafted, then posted as #186. See Released in 2026-12-23 and 2026-12-23_19:05 below.
 - **Fixed by these releases:** the build session's low priority bug "a page shows no result when the job start reply is lost" (2026-12-23, Admin Panel). See Morning Dec 22.
-- **#183 brewie:** stays on hold (Vincent, Dec 23); the reply isn't re-offered each readout.
-
-## #184 - TCDemo777: reuse the native AdGuardHome updater in RouterPilot - WAITING ON VINCENT
-
-- **Ask (#184, Dec 24 5:37 AM ET):** permission to add the native AdGuardHome updater (beta versions too) to their RouterPilot project, with credit and a GitHub link.
-- **Status:** Vincent's call. No code work needed.
+- **#183 brewie:** stays on hold (Vincent, Dec 23); the reply isn't re-offered each readout. (Taken off hold Dec 24, see Midday Dec 24.)
 
 ## Bedtime Dec 22 - brewie #183 GPSD Manager design
 
@@ -98,7 +99,7 @@ Releases 2026-12-23 (5fd35b1) and 2026-12-23_19:05 (00d9b14, current `main`) are
 - **Reading the result:** if US raises the max, build a Wi-Fi Country option (write `wireless.<radio>.country`, reload, keep via `_glpersist_keep_add`). If not, answer Galenjohn by pointing to GL's TX Power setting.
 - **Reply:** held until the test result.
 
-## #162 / #165 / #168 / #183 - brewie: GPS on X3000 Spitz that survives firmware updates - OPEN (#183 reply ON HOLD)
+## #162 / #165 / #168 / #183 - brewie: GPS on X3000 Spitz that survives firmware updates - OPEN (#183 reply DRAFTED, waiting on Vincent)
 
 - **Method (#165):** modem `AT+QGPSCFG="autogps",1` then `AT+QGPS=1` (stored in modem NVRAM, survives reboot; survival across a flash unconfirmed). gpsd with UCI `gpsd.core`: `device=/dev/mhi_LOOPBACK`, `listen_globally=1` (port 2947), `enabled=1`.
 - **Confirmed working (#168):** 3D fix in `cgps`, feed into Home Assistant's GPSD integration.
@@ -110,7 +111,9 @@ Releases 2026-12-23 (5fd35b1) and 2026-12-23_19:05 (00d9b14, current `main`) are
 - **Needs:** a Spitz tester (brewie likely). Vincent didn't want the #168 reply draft (Dec 19).
 - **#183 (Dec 22 11:50 AM ET), GPSD Manager proposal (untested code):** a GPSD Manager submenu with source pick, service control, diagnostics and config. gpsd local only by default, LAN access opt in through an explicit firewall rule, never WAN. AT commands go through the modem control path, never to `/dev/mhi_LOOPBACK`. USB GPS later, with only one source active at a time.
 - **Repo:** no GPS code yet (checked Dec 22).
-- **Recommendation (Dec 22):** option A reshaped to his phase 1: Spitz only, local only by default. Still needs a Spitz tester. Reply draft offered at midday Dec 22, not posted. Vincent put the #183 reply on hold (Dec 23 12:02 AM ET).
+- **Recommendation (Dec 22):** option A reshaped to his phase 1: Spitz only, local only by default. Still needs a Spitz tester. Reply draft offered at midday Dec 22, not posted. Vincent put the #183 reply on hold (Dec 23 12:02 AM ET), then took it off hold Dec 24.
+- **#183 reply (drafted Dec 24, waits on Vincent's yes, not posted):** proposes brewie's phase 1 only: internal GPS, gpsd, local only, survives a firmware update. brewie tests, since Vincent has no X3000. Asks brewie for the output of two read only commands and whether GPS stays on in the modem after a flash.
+- **Build session:** nothing to start until brewie answers.
 
 ## #166 / #147 / #153 - gfondeur: Celsius or Fahrenheit choice - PLANNED
 
@@ -144,6 +147,8 @@ Releases 2026-12-23 (5fd35b1) and 2026-12-23_19:05 (00d9b14, current `main`) are
 
 ## Done
 
+- **#186 release post for 2026-12-23_19:05 (Dec 24 10:14 AM ET):** also covers 2026-12-23. New release baseline.
+- **#185 Vincent (Dec 24 10:11 AM ET):** said yes to #184 TCDemo777 reusing the native AdGuardHome updater in RouterPilot. #184 liked. Settled, nothing to build.
 - **#182 release post for 2026-12-21 (Dec 22):** the combined post for 2026-12-20 and 2026-12-21 (Bartman #176, skywizard #174, twistedddx #178/#181). New release baseline.
 - **#180 Vincent (Dec 21):** told Bartman #176 a fix is ready for the next release; delete backups one at a time meanwhile.
 - **#179 Vincent (Dec 21):** answered #178 twistedddx, asked for port info and diagnostics.
@@ -158,7 +163,7 @@ Releases 2026-12-23 (5fd35b1) and 2026-12-23_19:05 (00d9b14, current `main`) are
 - **#161 bakaran (Dec 18):** load balancing fix works. To like.
 - **#160 release post for 2026-12-18:** answers #157/#158.
 
-## Released in 2026-12-23_19:05 (00d9b14, current `main`, not yet announced)
+## Released in 2026-12-23_19:05 (00d9b14, current `main`, announced in #186)
 
 - **Router Health:** a WAN switched off with the cable still in reads DOWN (it read DOWN (no cable)); the Toolkit and AdGuardHome update rows show the version installed now, and an older one reads UPDATE AVAILABLE.
 - **Bandwidth Limiter:** guest, IoT and LAN limits come back as soon as GL.iNet's own QoS restart removes them (it took up to a minute).
@@ -166,16 +171,16 @@ Releases 2026-12-23 (5fd35b1) and 2026-12-23_19:05 (00d9b14, current `main`) are
 - **Remote LAN Access:** shows the router's current LAN in Access Point mode, and a LAN's real size.
 - **VPN MTU Optimizer:** a connected OpenVPN client reads CONNECTED (it read DISCONNECTED).
 - **Toolkit wide:** the Change Log viewer and Remote LAN Access's detection no longer leave a scratch file in RAM; old ones are cleared at startup.
-- **Release post:** combined with 2026-12-23, being drafted, not posted.
+- **Release post:** combined with 2026-12-23, posted as #186 on Dec 24.
 
-## Released in 2026-12-23 (5fd35b1, not yet announced)
+## Released in 2026-12-23 (5fd35b1, announced in #186)
 
 - **Router Health:** Router mode check is now Network mode (OK, N TO RESTORE, ERROR), also counts Access Point Support's Turn Back On; WAN failover reads OK / FAILED OVER / UNKNOWN / NOT AVAILABLE; a setting that didn't come back stays offered as NOT RESTORED; Updates rechecked once persistence finishes after a firmware update; AdGuardHome update row uses the AdGuardHome screen's words.
 - **Admin Panel page:** a change whose answer was lost on the way to the browser still ends with its result line (build session low priority bug (1), see Morning Dec 22).
 - **AdGuardHome:** a missing startup script reads ERROR (missing startup script).
 - **Access Point Support:** Tailscale comes back on after a firmware update in Access Point mode.
 - **Zram Swap:** comes back on after a firmware update.
-- **Release post:** combined with 2026-12-23_19:05, being drafted, not posted.
+- **Release post:** combined with 2026-12-23_19:05, posted as #186 on Dec 24.
 
 ## Released in 2026-12-21 (2dc4d45, announced in #182)
 

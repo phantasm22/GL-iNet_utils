@@ -2,16 +2,28 @@
 
 Written by the gl-forums readout from the GL.iNet forum thread for this toolkit.
 These are research notes, not a plan: Vincent decides what gets built.
-Code references point at `glinet_utils.sh` release 2026-12-20 (commit 7c76235) unless noted; current `main` is 2026-12-21 (2dc4d45). Older notes cite 0ed7104 or b0a724d line numbers, which may have moved.
+Code references point at `glinet_utils.sh` release 2026-12-20 (commit 7c76235) unless noted; current `main` is 2026-12-23_19:05 (00d9b14). Older notes cite 0ed7104 or b0a724d line numbers, which may have moved.
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-22 bedtime readout (EST)
-Last post read: #183
-Release baseline: #169 (2026-12-19 release post, Dec 20 ~11:10 AM ET, with four Router Health screenshots). Only posts after it are open items. Older items below are carried backlog.
-Releases 2026-12-20 (7c76235) and 2026-12-21 (2dc4d45, current `main`) are on GitHub but not yet announced on the forum.
-**Vincent's decision (Dec 21 3:49 PM ET):** hold all separate drafts (#174 skywizard, #176 Bartman, the 2026-12-20 release post) and answer everything in one combined release post. That post (2026-12-20 + 2026-12-21 fixes, Bartman #176, skywizard #174, twistedddx #178/#181) was drafted Dec 22 morning and waits on Vincent's yes. Not posted.
+Last updated: 2026-12-24 morning readout (EST)
+Last post read: #184
+Release baseline: #182 (2026-12-21 release post, Dec 22 8:15 AM ET, the combined post below). Only posts after it are open items. Older items below are carried backlog.
+Releases 2026-12-23 (5fd35b1) and 2026-12-23_19:05 (00d9b14, current `main`) are on GitHub; the forum post for both is being drafted, not posted.
+**Vincent's decision (Dec 21 3:49 PM ET):** hold all separate drafts (#174 skywizard, #176 Bartman, the 2026-12-20 release post) and answer everything in one combined release post. That post (2026-12-20 + 2026-12-21 fixes, Bartman #176, skywizard #174, twistedddx #178/#181) was posted as #182 on Dec 22.
 
 ## Open
+
+## Morning Dec 24 - #184 TCDemo777, two releases on `main`
+
+- **Forum:** one new post. #184 TCDemo777 (Dec 24 5:37 AM ET): likes the native AdGuardHome updater and asks to add it to their RouterPilot project, with credit and a GitHub link. Waiting on Vincent's answer. No code work needed. See #184 below.
+- **Releases:** 2026-12-23 (5fd35b1) and 2026-12-23_19:05 (00d9b14) are on `main`. One forum post for both is being drafted, not posted. See Released in 2026-12-23 and 2026-12-23_19:05 below.
+- **Fixed by these releases:** the build session's low priority bug "a page shows no result when the job start reply is lost" (2026-12-23, Admin Panel). See Morning Dec 22.
+- **#183 brewie:** stays on hold (Vincent, Dec 23); the reply isn't re-offered each readout.
+
+## #184 - TCDemo777: reuse the native AdGuardHome updater in RouterPilot - WAITING ON VINCENT
+
+- **Ask (#184, Dec 24 5:37 AM ET):** permission to add the native AdGuardHome updater (beta versions too) to their RouterPilot project, with credit and a GitHub link.
+- **Status:** Vincent's call. No code work needed.
 
 ## Bedtime Dec 22 - brewie #183 GPSD Manager design
 
@@ -23,7 +35,7 @@ Releases 2026-12-20 (7c76235) and 2026-12-21 (2dc4d45, current `main`) are on Gi
 - **Release:** 2026-12-21 pushed to GitHub `main` (2dc4d45): Admin Panel "Invalid params" fix (Delete Selected, adding an SSH key) for Bartman #176; Admin Panel on custom GL web ports and the Web Terminal following Force HTTPS for twistedddx #178/#181; Beryl temperature sensor and more. See Released in 2026-12-21 below.
 - **Forum:** nothing new after #181. **PMs:** none new since gfondeur Dec 21.
 - **Replies:** one combined release post drafted (A), waiting on Vincent's yes. Not posted.
-- **Build session, low priority bugs:** (1) a page shows no result when the job start reply is lost; (2) AdGuard Home shows not supported for about 4 min after boot.
+- **Build session, low priority bugs:** (1) a page shows no result when the job start reply is lost - FIXED IN 2026-12-23 (Admin Panel: a change whose answer was lost on the way to the browser still ends with its result line); (2) AdGuard Home shows not supported for about 4 min after boot. 2026-12-23 rechecks the Updates readings after persistence finishes following a firmware update (AdGuardHome read NOT SUPPORTED until the next hourly check); not marked fixed, since the bug was seen after a plain boot.
 - **Build session, test router:** Flint 2 on 8.1 is stuck on 4.11.5 with no WAN link (firmware side, not the toolkit). Waiting on Vincent in the build session.
 
 ## Bedtime Dec 21 - #177 to #181, combined release post pending
@@ -86,7 +98,7 @@ Releases 2026-12-20 (7c76235) and 2026-12-21 (2dc4d45, current `main`) are on Gi
 - **Reading the result:** if US raises the max, build a Wi-Fi Country option (write `wireless.<radio>.country`, reload, keep via `_glpersist_keep_add`). If not, answer Galenjohn by pointing to GL's TX Power setting.
 - **Reply:** held until the test result.
 
-## #162 / #165 / #168 / #183 - brewie: GPS on X3000 Spitz that survives firmware updates - OPEN
+## #162 / #165 / #168 / #183 - brewie: GPS on X3000 Spitz that survives firmware updates - OPEN (#183 reply ON HOLD)
 
 - **Method (#165):** modem `AT+QGPSCFG="autogps",1` then `AT+QGPS=1` (stored in modem NVRAM, survives reboot; survival across a flash unconfirmed). gpsd with UCI `gpsd.core`: `device=/dev/mhi_LOOPBACK`, `listen_globally=1` (port 2947), `enabled=1`.
 - **Confirmed working (#168):** 3D fix in `cgps`, feed into Home Assistant's GPSD integration.
@@ -98,7 +110,7 @@ Releases 2026-12-20 (7c76235) and 2026-12-21 (2dc4d45, current `main`) are on Gi
 - **Needs:** a Spitz tester (brewie likely). Vincent didn't want the #168 reply draft (Dec 19).
 - **#183 (Dec 22 11:50 AM ET), GPSD Manager proposal (untested code):** a GPSD Manager submenu with source pick, service control, diagnostics and config. gpsd local only by default, LAN access opt in through an explicit firewall rule, never WAN. AT commands go through the modem control path, never to `/dev/mhi_LOOPBACK`. USB GPS later, with only one source active at a time.
 - **Repo:** no GPS code yet (checked Dec 22).
-- **Recommendation (Dec 22):** option A reshaped to his phase 1: Spitz only, local only by default. Still needs a Spitz tester. Reply draft offered at midday Dec 22, not posted.
+- **Recommendation (Dec 22):** option A reshaped to his phase 1: Spitz only, local only by default. Still needs a Spitz tester. Reply draft offered at midday Dec 22, not posted. Vincent put the #183 reply on hold (Dec 23 12:02 AM ET).
 
 ## #166 / #147 / #153 - gfondeur: Celsius or Fahrenheit choice - PLANNED
 
@@ -132,6 +144,7 @@ Releases 2026-12-20 (7c76235) and 2026-12-21 (2dc4d45, current `main`) are on Gi
 
 ## Done
 
+- **#182 release post for 2026-12-21 (Dec 22):** the combined post for 2026-12-20 and 2026-12-21 (Bartman #176, skywizard #174, twistedddx #178/#181). New release baseline.
 - **#180 Vincent (Dec 21):** told Bartman #176 a fix is ready for the next release; delete backups one at a time meanwhile.
 - **#179 Vincent (Dec 21):** answered #178 twistedddx, asked for port info and diagnostics.
 - **#177 skywizard (Dec 21):** switched to the toolkit, prefers Kitty over the Web Terminal. No reply needed.
@@ -145,20 +158,39 @@ Releases 2026-12-20 (7c76235) and 2026-12-21 (2dc4d45, current `main`) are on Gi
 - **#161 bakaran (Dec 18):** load balancing fix works. To like.
 - **#160 release post for 2026-12-18:** answers #157/#158.
 
-## Released in 2026-12-21 (2dc4d45, current `main`, not yet announced)
+## Released in 2026-12-23_19:05 (00d9b14, current `main`, not yet announced)
+
+- **Router Health:** a WAN switched off with the cable still in reads DOWN (it read DOWN (no cable)); the Toolkit and AdGuardHome update rows show the version installed now, and an older one reads UPDATE AVAILABLE.
+- **Bandwidth Limiter:** guest, IoT and LAN limits come back as soon as GL.iNet's own QoS restart removes them (it took up to a minute).
+- **AdGuardHome:** after a firmware downgrade Config reads INCOMPATIBLE (version too new) or ERROR when AdGuardHome is on but not running; with INCOMPATIBLE, item 1 is Update AdGuardHome and the screen names restoring a backup as the other way back.
+- **Remote LAN Access:** shows the router's current LAN in Access Point mode, and a LAN's real size.
+- **VPN MTU Optimizer:** a connected OpenVPN client reads CONNECTED (it read DISCONNECTED).
+- **Toolkit wide:** the Change Log viewer and Remote LAN Access's detection no longer leave a scratch file in RAM; old ones are cleared at startup.
+- **Release post:** combined with 2026-12-23, being drafted, not posted.
+
+## Released in 2026-12-23 (5fd35b1, not yet announced)
+
+- **Router Health:** Router mode check is now Network mode (OK, N TO RESTORE, ERROR), also counts Access Point Support's Turn Back On; WAN failover reads OK / FAILED OVER / UNKNOWN / NOT AVAILABLE; a setting that didn't come back stays offered as NOT RESTORED; Updates rechecked once persistence finishes after a firmware update; AdGuardHome update row uses the AdGuardHome screen's words.
+- **Admin Panel page:** a change whose answer was lost on the way to the browser still ends with its result line (build session low priority bug (1), see Morning Dec 22).
+- **AdGuardHome:** a missing startup script reads ERROR (missing startup script).
+- **Access Point Support:** Tailscale comes back on after a firmware update in Access Point mode.
+- **Zram Swap:** comes back on after a firmware update.
+- **Release post:** combined with 2026-12-23_19:05, being drafted, not posted.
+
+## Released in 2026-12-21 (2dc4d45, announced in #182)
 
 - **#176 Bartman:** Admin Panel no longer fails with "Invalid params" when several rows are ticked or a value has a symbol (Delete Selected, adding an SSH key).
 - **#178 / #181 twistedddx:** the page works when GL's Admin Panel is on other ports (it read service down and enabling it said it failed); a failed enable shows only real web server errors.
 - **Web Terminal:** follows GL's Force HTTPS, uses its own port and opens in its own tab on an https Admin Panel.
 - **Also:** Remote LAN Access counts browser sessions on the Admin Panel's real ports; Router Health reads the Beryl's temperature sensor and the Services row live; Toolkit Management's Update row uses Router Health's check when the toolkit couldn't check; Zram Swap and LibreSpeed Persistence count /etc/config as kept; Access Point Support writes no scratch file into its backup folder.
-- **Release post:** combined with 2026-12-20, drafted Dec 22 morning, waiting on Vincent's yes.
+- **Release post:** combined with 2026-12-20, posted as #182 on Dec 22.
 
-## Released in 2026-12-20 (7c76235, not yet announced)
+## Released in 2026-12-20 (7c76235, announced in #182)
 
 - **Admin Panel "Unknown error occurred" on GL 4.3 (Beryl MT1300):** a retry added to GL's own ubus connect while the toolkit page is on, removed when it's turned off.
 - **Blank Web Terminal on the Flint 4:** uses whichever login the router has (firmware that keeps login only in `/usr/bin`); an existing setup is repaired at startup and by Router Health's check; a missing login shows as down.
 - **README:** Router Health screenshots updated to this release.
-- **Release post:** separate draft B on hold; announced in the combined release post with the next release (Vincent, Dec 21 3:49 PM ET).
+- **Release post:** announced in the combined post #182 on Dec 22.
 
 ## Shipped in 2026-12-19 (announced in #169)
 

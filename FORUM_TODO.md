@@ -5,18 +5,23 @@ These are research notes, not a plan: Vincent decides what gets built.
 Code references point at `glinet_utils.sh` release 2026-12-20 (commit 7c76235) unless noted; current `main` is 2026-12-23_19:05 (00d9b14). Older notes cite 0ed7104 or b0a724d line numbers, which may have moved.
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-24 midday readout (EST)
-Last post read: #186
+Last updated: 2026-12-24 afternoon (EST)
+Last post read: #187
 Release baseline: #186 (2026-12-23_19:05 release post, also covers 2026-12-23, Dec 24 10:14 AM ET). Only posts after it are open items. Older items below are carried backlog.
 No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current `main` and was announced in #186.
 **Vincent's decision (Dec 21 3:49 PM ET):** hold all separate drafts (#174 skywizard, #176 Bartman, the 2026-12-20 release post) and answer everything in one combined release post. That post (2026-12-20 + 2026-12-21 fixes, Bartman #176, skywizard #174, twistedddx #178/#181) was posted as #182 on Dec 22.
 
 ## Open
 
+## Afternoon Dec 24 - #187 brewie answered, GPS to backlog
+
+- **Forum:** #187 Vincent (Dec 24 2:25 PM ET) answered brewie #183: the GPS idea goes on the backlog with no promise of when or if, since it's X3000 specific and he has no X3000 to test on, and he asked whether anyone else would use it. No posts after #187.
+- **GPS:** moved to backlog, not planned. The phase 1 testing ask in the midday draft was never sent. Nothing for the build session.
+
 ## Midday Dec 24 - #185 / #186 posted, brewie reply drafted
 
 - **Forum:** #185 Vincent (Dec 24 10:11 AM ET) said yes to #184 TCDemo777. #186 Vincent (10:14 AM ET) posted the 2026-12-23_19:05 release post, which also covers 2026-12-23. New release baseline. No posts after #186 and no new PMs as of 12:48 PM ET.
-- **#183 brewie:** off hold. A reply is drafted and waits on Vincent's yes; not posted. See the brewie GPS item below.
+- **#183 brewie:** off hold. A reply is drafted and waits on Vincent's yes; not posted. (Dropped; #187 sent instead, see Afternoon Dec 24.)
 - **Build session:** nothing new to start. The brewie GPS work waits on brewie's answers.
 
 ## Morning Dec 24 - #184 TCDemo777, two releases on `main`
@@ -99,22 +104,6 @@ No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current
 - **Reading the result:** if US raises the max, build a Wi-Fi Country option (write `wireless.<radio>.country`, reload, keep via `_glpersist_keep_add`). If not, answer Galenjohn by pointing to GL's TX Power setting.
 - **Reply:** held until the test result.
 
-## #162 / #165 / #168 / #183 - brewie: GPS on X3000 Spitz that survives firmware updates - OPEN (#183 reply DRAFTED, waiting on Vincent)
-
-- **Method (#165):** modem `AT+QGPSCFG="autogps",1` then `AT+QGPS=1` (stored in modem NVRAM, survives reboot; survival across a flash unconfirmed). gpsd with UCI `gpsd.core`: `device=/dev/mhi_LOOPBACK`, `listen_globally=1` (port 2947), `enabled=1`.
-- **Confirmed working (#168):** 3D fix in `cgps`, feed into Home Assistant's GPSD integration.
-- **Persistence helpers (0ed7104 line numbers):** `_glpersist_keep_add` (~line 10379), `_glpersist_pkgs_sync` (~line 10963, reinstalls packages in `/etc/lazarus.list`), `_glpersist_reapply_all` (~line 10537).
-- **Options:**
-  1. A (recommended): a GPS item under Network and VPN Tools that sends the AT commands, installs gpsd, sets the UCI, adds gpsd to `/etc/lazarus.list` and keeps `/etc/config/gpsd` via `_glpersist_keep_add`.
-  2. B: persistence only (lazarus list plus keep `/etc/config/gpsd`) for hand-built setups.
-  3. C: A plus a reapply step in `_glpersist_reapply_all` that reruns `AT+QGPS=1` if the modem setting is lost after a flash.
-- **Needs:** a Spitz tester (brewie likely). Vincent didn't want the #168 reply draft (Dec 19).
-- **#183 (Dec 22 11:50 AM ET), GPSD Manager proposal (untested code):** a GPSD Manager submenu with source pick, service control, diagnostics and config. gpsd local only by default, LAN access opt in through an explicit firewall rule, never WAN. AT commands go through the modem control path, never to `/dev/mhi_LOOPBACK`. USB GPS later, with only one source active at a time.
-- **Repo:** no GPS code yet (checked Dec 22).
-- **Recommendation (Dec 22):** option A reshaped to his phase 1: Spitz only, local only by default. Still needs a Spitz tester. Reply draft offered at midday Dec 22, not posted. Vincent put the #183 reply on hold (Dec 23 12:02 AM ET), then took it off hold Dec 24.
-- **#183 reply (drafted Dec 24, waits on Vincent's yes, not posted):** proposes brewie's phase 1 only: internal GPS, gpsd, local only, survives a firmware update. brewie tests, since Vincent has no X3000. Asks brewie for the output of two read only commands and whether GPS stays on in the modem after a flash.
-- **Build session:** nothing to start until brewie answers.
-
 ## #166 / #147 / #153 - gfondeur: Celsius or Fahrenheit choice - PLANNED
 
 - **Request:** asked three times (#147, #153, #166). Vincent answered in #167 (Dec 19): part of the localization request.
@@ -130,6 +119,21 @@ No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current
 ## #128 / #145 - Bartman: ttyd won't install on Flint 4 4.11 beta 7 - WAITING ON POSTER
 
 - Couldn't reproduce. #145 asked for the exact error and `apk info` output; never supplied.
+
+## #162 / #165 / #168 / #183 - brewie: GPS on X3000 Spitz that survives firmware updates - BACKLOG, NOT PLANNED (Vincent, Dec 24)
+
+- **Method (#165):** modem `AT+QGPSCFG="autogps",1` then `AT+QGPS=1` (stored in modem NVRAM, survives reboot; survival across a flash unconfirmed). gpsd with UCI `gpsd.core`: `device=/dev/mhi_LOOPBACK`, `listen_globally=1` (port 2947), `enabled=1`.
+- **Confirmed working (#168):** 3D fix in `cgps`, feed into Home Assistant's GPSD integration.
+- **Persistence helpers (0ed7104 line numbers):** `_glpersist_keep_add` (~line 10379), `_glpersist_pkgs_sync` (~line 10963, reinstalls packages in `/etc/lazarus.list`), `_glpersist_reapply_all` (~line 10537).
+- **Options:**
+  1. A: a GPS item under Network and VPN Tools that sends the AT commands, installs gpsd, sets the UCI, adds gpsd to `/etc/lazarus.list` and keeps `/etc/config/gpsd` via `_glpersist_keep_add`.
+  2. B: persistence only (lazarus list plus keep `/etc/config/gpsd`) for hand-built setups.
+  3. C: A plus a reapply step in `_glpersist_reapply_all` that reruns `AT+QGPS=1` if the modem setting is lost after a flash.
+- **Needs:** a Spitz tester (brewie likely). Vincent didn't want the #168 reply draft (Dec 19).
+- **#183 (Dec 22 11:50 AM ET), GPSD Manager proposal (untested code):** a GPSD Manager submenu with source pick, service control, diagnostics and config. gpsd local only by default, LAN access opt in through an explicit firewall rule, never WAN. AT commands go through the modem control path, never to `/dev/mhi_LOOPBACK`. USB GPS later, with only one source active at a time.
+- **Repo:** no GPS code yet (checked Dec 22).
+- **Status (Dec 24):** Vincent thinks it doesn't fit the toolkit: X3000 specific, and he has no X3000 to test on. On backlog with no promise of when or if; nothing planned and nothing for the build session.
+- **#187 Vincent (Dec 24 2:25 PM ET):** told brewie the GPS idea goes on the backlog, no promise of when or if, because it's X3000 specific and he has none to test on, and asked whether anyone else would use it. The earlier phase 1 draft (brewie testing, two read only commands) was dropped and never sent.
 
 ## Router stats module with charts - BACKLOG (Vincent, Dec 21 5:04 PM ET)
 
@@ -147,6 +151,7 @@ No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current
 
 ## Done
 
+- **#187 Vincent (Dec 24 2:25 PM ET):** answered brewie #183; GPS goes on the backlog, no promise. Settled.
 - **#186 release post for 2026-12-23_19:05 (Dec 24 10:14 AM ET):** also covers 2026-12-23. New release baseline.
 - **#185 Vincent (Dec 24 10:11 AM ET):** said yes to #184 TCDemo777 reusing the native AdGuardHome updater in RouterPilot. #184 liked. Settled, nothing to build.
 - **#182 release post for 2026-12-21 (Dec 22):** the combined post for 2026-12-20 and 2026-12-21 (Bartman #176, skywizard #174, twistedddx #178/#181). New release baseline.

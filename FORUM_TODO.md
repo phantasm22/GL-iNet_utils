@@ -5,13 +5,18 @@ These are research notes, not a plan: Vincent decides what gets built.
 Code references point at `glinet_utils.sh` release 2026-12-20 (commit 7c76235) unless noted; current `main` is 2026-12-23_19:05 (00d9b14). Older notes cite 0ed7104 or b0a724d line numbers, which may have moved.
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-24 afternoon (EST)
-Last post read: #187
+Last updated: 2026-12-24 bedtime readout (EST)
+Last post read: #188
 Release baseline: #186 (2026-12-23_19:05 release post, also covers 2026-12-23, Dec 24 10:14 AM ET). Only posts after it are open items. Older items below are carried backlog.
 No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current `main` and was announced in #186.
 **Vincent's decision (Dec 21 3:49 PM ET):** hold all separate drafts (#174 skywizard, #176 Bartman, the 2026-12-20 release post) and answer everything in one combined release post. That post (2026-12-20 + 2026-12-21 fixes, Bartman #176, skywizard #174, twistedddx #178/#181) was posted as #182 on Dec 22.
 
 ## Open
+
+## Bedtime Dec 24 - #188 brewie, X2000 has GPS too
+
+- **Forum:** #188 brewie (Dec 24 3:37 PM ET) answers #187 and says the X2000 has GPS too. No reply needed; GPS stays on the backlog, not planned. No posts after #188. **PMs:** none new as of 9:50 PM ET.
+- **Build session (Dec 24 4:39 PM ET):** first 24 hour soak cut on the mesh hub (16.1) found no toolkit leak in 17.5 judged hours; the fleet lost power twice overnight, not from the toolkit or its tools. The MT3000 (192.168.12.248) is down: the Mac's adapter for it (en8) has no link since the power losses. Pushes are blocked until it's back or marked away in `e2e/fleet.list`. Vincent is thinking about relocating routers.
 
 ## Afternoon Dec 24 - #187 brewie answered, GPS to backlog
 
@@ -120,7 +125,7 @@ No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current
 
 - Couldn't reproduce. #145 asked for the exact error and `apk info` output; never supplied.
 
-## #162 / #165 / #168 / #183 - brewie: GPS on X3000 Spitz that survives firmware updates - BACKLOG, NOT PLANNED (Vincent, Dec 24)
+## #162 / #165 / #168 / #183 / #188 - brewie: GPS on X3000 Spitz that survives firmware updates - BACKLOG, NOT PLANNED (Vincent, Dec 24)
 
 - **Method (#165):** modem `AT+QGPSCFG="autogps",1` then `AT+QGPS=1` (stored in modem NVRAM, survives reboot; survival across a flash unconfirmed). gpsd with UCI `gpsd.core`: `device=/dev/mhi_LOOPBACK`, `listen_globally=1` (port 2947), `enabled=1`.
 - **Confirmed working (#168):** 3D fix in `cgps`, feed into Home Assistant's GPSD integration.
@@ -134,6 +139,7 @@ No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current
 - **Repo:** no GPS code yet (checked Dec 22).
 - **Status (Dec 24):** Vincent thinks it doesn't fit the toolkit: X3000 specific, and he has no X3000 to test on. On backlog with no promise of when or if; nothing planned and nothing for the build session.
 - **#187 Vincent (Dec 24 2:25 PM ET):** told brewie the GPS idea goes on the backlog, no promise of when or if, because it's X3000 specific and he has none to test on, and asked whether anyone else would use it. The earlier phase 1 draft (brewie testing, two read only commands) was dropped and never sent.
+- **#188 brewie (Dec 24 3:37 PM ET):** says the X2000 has GPS too. The X2000's modem and GPS device path are unchecked (the method above is for the X3000's `/dev/mhi_LOOPBACK`). No reply needed; still backlog, not planned.
 
 ## Router stats module with charts - BACKLOG (Vincent, Dec 21 5:04 PM ET)
 
@@ -151,6 +157,7 @@ No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current
 
 ## Done
 
+- **#188 brewie (Dec 24 3:37 PM ET):** X2000 has GPS too. No reply needed; added to the GPS backlog item.
 - **#187 Vincent (Dec 24 2:25 PM ET):** answered brewie #183; GPS goes on the backlog, no promise. Settled.
 - **#186 release post for 2026-12-23_19:05 (Dec 24 10:14 AM ET):** also covers 2026-12-23. New release baseline.
 - **#185 Vincent (Dec 24 10:11 AM ET):** said yes to #184 TCDemo777 reusing the native AdGuardHome updater in RouterPilot. #184 liked. Settled, nothing to build.

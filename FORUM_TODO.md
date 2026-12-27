@@ -5,13 +5,18 @@ These are research notes, not a plan: Vincent decides what gets built.
 Code references point at `glinet_utils.sh` release 2026-12-20 (commit 7c76235) unless noted; current `main` is 2026-12-23_19:05 (00d9b14). Older notes cite 0ed7104 or b0a724d line numbers, which may have moved.
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-25 morning readout (EST)
-Last post read: #188
+Last updated: 2026-12-26 bedtime readout (EST)
+Last post read: #189
 Release baseline: #186 (2026-12-23_19:05 release post, also covers 2026-12-23, Dec 24 10:14 AM ET). Only posts after it are open items. Older items below are carried backlog.
 No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current `main` and was announced in #186.
 **Vincent's decision (Dec 21 3:49 PM ET):** hold all separate drafts (#174 skywizard, #176 Bartman, the 2026-12-20 release post) and answer everything in one combined release post. That post (2026-12-20 + 2026-12-21 fixes, Bartman #176, skywizard #174, twistedddx #178/#181) was posted as #182 on Dec 22.
 
 ## Open
+
+## Bedtime Dec 26 - #189 TCDemo777
+
+- **Forum:** #189 TCDemo777 (Dec 26 1:48 PM ET) thanks Vincent and says RouterPilot will credit the toolkit and keep the GPLv3 notice. That settles the #184 reuse question. No reply needed; to like next time a thread is signed in to post. No other posts. **PMs:** none new as of 9:50 PM ET.
+- **Build session:** nothing new since Dec 24 4:39 PM ET (MT3000 still reported down).
 
 ## Morning Dec 25 - quiet
 
@@ -163,6 +168,7 @@ No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current
 
 ## Done
 
+- **#189 TCDemo777 (Dec 26 1:48 PM ET):** RouterPilot will credit the toolkit and keep the GPLv3 notice; settles #184. No reply needed; to like.
 - **#188 brewie (Dec 24 3:37 PM ET):** X2000, XE3000 and X300B have GPS too; persistence across firmware upgrades is the main ask. No reply needed; added to the GPS backlog item.
 - **#187 Vincent (Dec 24 2:25 PM ET):** answered brewie #183; GPS goes on the backlog, no promise. Settled.
 - **#186 release post for 2026-12-23_19:05 (Dec 24 10:14 AM ET):** also covers 2026-12-23. New release baseline.

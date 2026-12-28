@@ -5,13 +5,29 @@ These are research notes, not a plan: Vincent decides what gets built.
 Code references point at `glinet_utils.sh` release 2026-12-20 (commit 7c76235) unless noted; current `main` is 2026-12-23_19:05 (00d9b14). Older notes cite 0ed7104 or b0a724d line numbers, which may have moved.
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-26 bedtime readout (EST)
-Last post read: #189
+Last updated: 2026-12-28 morning readout (EST)
+Last post read: #190
 Release baseline: #186 (2026-12-23_19:05 release post, also covers 2026-12-23, Dec 24 10:14 AM ET). Only posts after it are open items. Older items below are carried backlog.
 No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current `main` and was announced in #186.
 **Vincent's decision (Dec 21 3:49 PM ET):** hold all separate drafts (#174 skywizard, #176 Bartman, the 2026-12-20 release post) and answer everything in one combined release post. That post (2026-12-20 + 2026-12-21 fixes, Bartman #176, skywizard #174, twistedddx #178/#181) was posted as #182 on Dec 22.
 
 ## Open
+
+## Morning Dec 28 - #190 gfondeur, switched off Recommended AdGuardHome lists come back
+
+- **Forum:** one new post, #190 gfondeur (Dec 27 11:13 PM ET), a bug report. See #190 below. **PMs:** none new as of 7:48 AM ET.
+- **Reply:** draft offered in the morning readout, waiting on Vincent's yes. Not posted.
+- **Build session:** nothing new since Dec 24 4:39 PM ET (MT3000 still reported down).
+
+## #190 - gfondeur: Recommended AdGuardHome lists switched off show as on again - OPEN
+
+- **Report (#190, Dec 27 11:13 PM ET):** on the AdGuardHome Lists page, Recommended allow/block lists they switched off show as on again every time the page opens, so the page keeps suggesting them and an Apply would add them back.
+- **Cause (00d9b14):** `_agh_build_lists` (~line 5213) sets `ti=1; te=1` for every Recommended row at line 5227, whatever is installed; other rows use the installed state (`ti=$oi; te=$oe`). Same builder feeds the menu (`manage_agh_lists`) and the Admin Panel (`_ws_agh_lists` / `_wj_agh_lists`). Not reproduced on a router.
+- **Options:**
+  1. A (suggested, not yet confirmed by Vincent): pre-select Recommended only at first setup, when no catalog list is installed in `config.yaml`; otherwise `ti=$oi; te=$oe` like the other rows.
+  2. B: keep a persisted file of rows the user switched off and skip pre-selecting those.
+  3. C: no pre-select at all, plus a Select Recommended button.
+- **Status:** Vincent decides; nothing built.
 
 ## Bedtime Dec 26 - #189 TCDemo777
 

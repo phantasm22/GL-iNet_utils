@@ -5,7 +5,7 @@ These are research notes, not a plan: Vincent decides what gets built.
 Code references point at `glinet_utils.sh` release 2026-12-20 (commit 7c76235) unless noted; current `main` is 2026-12-23_19:05 (00d9b14). Older notes cite 0ed7104 or b0a724d line numbers, which may have moved.
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-28 morning readout (EST)
+Last updated: 2026-12-28 midday readout (EST)
 Last post read: #190
 Release baseline: #186 (2026-12-23_19:05 release post, also covers 2026-12-23, Dec 24 10:14 AM ET). Only posts after it are open items. Older items below are carried backlog.
 No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current `main` and was announced in #186.
@@ -13,10 +13,16 @@ No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current
 
 ## Open
 
+## Midday Dec 28 - Vincent leans to option C for #190
+
+- **Forum:** no posts after #190. **PMs:** none new.
+- **#190:** Vincent leans toward option C (Recommended becomes a button or key). See #190 below. The reply to gfondeur is not posted yet; it's in the AI checker gate.
+- **Build session:** nothing new since Dec 24 4:39 PM ET.
+
 ## Morning Dec 28 - #190 gfondeur, switched off Recommended AdGuardHome lists come back
 
 - **Forum:** one new post, #190 gfondeur (Dec 27 11:13 PM ET), a bug report. See #190 below. **PMs:** none new as of 7:48 AM ET.
-- **Reply:** draft offered in the morning readout, waiting on Vincent's yes. Not posted.
+- **Reply:** draft offered in the morning readout, waiting on Vincent's yes. Not posted. (Midday: in the AI checker gate.)
 - **Build session:** nothing new since Dec 24 4:39 PM ET (MT3000 still reported down).
 
 ## #190 - gfondeur: Recommended AdGuardHome lists switched off show as on again - OPEN
@@ -27,7 +33,14 @@ No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current
   1. A (suggested, not yet confirmed by Vincent): pre-select Recommended only at first setup, when no catalog list is installed in `config.yaml`; otherwise `ti=$oi; te=$oe` like the other rows.
   2. B: keep a persisted file of rows the user switched off and skip pre-selecting those.
   3. C: no pre-select at all, plus a Select Recommended button.
-- **Status:** Vincent decides; nothing built.
+- **Vincent's leaning (Dec 28 12:50 PM ET, his words):** "I'm also thinking that recommended becomes a button/key to set." Option C. A leaning, not a final spec.
+- **Suggested shape for C (the readout's suggestion, not Vincent's):**
+  - In `_agh_build_lists` every row starts at its installed state (`ti=$oi; te=$oe`), with no pre-select for Recommended.
+  - The terminal Lists Manager gets an `[R] Recommended` key. R is unused on that prompt (checked at 00d9b14: P, N, #, C, 0, ? only).
+  - The Admin Panel Lists page gets a Recommended button.
+  - Both only stage install and enable for the Recommended rows; Confirm or Apply still does the work.
+  - A short hint shows when no catalog list is installed yet.
+- **Status:** Vincent decides; nothing built. Not reproduced on a router.
 
 ## Bedtime Dec 26 - #189 TCDemo777
 

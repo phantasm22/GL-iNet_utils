@@ -5,13 +5,46 @@ These are research notes, not a plan: Vincent decides what gets built.
 Code references point at `glinet_utils.sh` release 2026-12-20 (commit 7c76235) unless noted; current `main` is 2026-12-23_19:05 (00d9b14). Older notes cite 0ed7104 or b0a724d line numbers, which may have moved.
 This branch shares no history with `main` and is never merged.
 
-Last updated: 2026-12-28 midday readout (EST)
-Last post read: #190
+Last updated: 2026-12-30 bedtime readout (EST)
+Last post read: #192
 Release baseline: #186 (2026-12-23_19:05 release post, also covers 2026-12-23, Dec 24 10:14 AM ET). Only posts after it are open items. Older items below are carried backlog.
 No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current `main` and was announced in #186.
 **Vincent's decision (Dec 21 3:49 PM ET):** hold all separate drafts (#174 skywizard, #176 Bartman, the 2026-12-20 release post) and answer everything in one combined release post. That post (2026-12-20 + 2026-12-21 fixes, Bartman #176, skywizard #174, twistedddx #178/#181) was posted as #182 on Dec 22.
 
 ## Open
+
+## Dec 30 - GitHub issues added, #191 / #192 on the forum
+
+- **Forum:** #191 Vincent (Dec 28 12:54 PM ET) answered #190 gfondeur; the fix itself is still open (see #190 below). #192 FraPra (Dec 30 1:50 PM ET) asks what happens to the open GitHub issues, some 2 to 3 months old. A question only, no code work.
+- **GitHub issues:** now part of the readout. Issue numbers overlap between Vincent's repo (phantasm22/GL-iNet_utils) and the community mirror (GLiNet-Community-Scripts/GL-iNet_utils), so every entry names its repo. All five open issues got a reply from Vincent on Dec 30; none has been closed.
+- **Build session:** nothing new since Dec 24 4:39 PM ET (MT3000 still reported down).
+
+## GitHub issues
+
+### phantasm22/GL-iNet_utils #1 - lostboy86: zram won't start on X2000 Spitz - OPEN (likely GL firmware)
+
+- **Report (Sep 20):** zram swap won't start on an X2000 on 4.x firmware (kernel 5.4.213).
+- **Finding:** GL's `kmod-zram` / `zsmalloc` package needs `__might_sleep`, which that kernel doesn't export, so the module can't load. Looks like GL's package, not the script.
+- **Script option:** detect the failed module load (for example `modprobe zram` failing, or no `/sys/block/zram0` after it) and say so on the Zram Swap screen instead of a generic failure. Reporter offered remote tests.
+
+### phantasm22/GL-iNet_utils #2 - uDEV2019: show eMMC lifetime - OPEN (feature)
+
+- **Ask (Oct 10):** show the eMMC's wear and lifetime.
+- **Today:** not in the script. Hardware info shows only the `Physical eMMC` size (~line 3281 at 00d9b14).
+- **Option:** read `life_time` and `pre_eol_info` from `/sys/block/mmcblk0/device` and show them beside the `Physical eMMC` line, hidden when those files are absent.
+
+### phantasm22/GL-iNet_utils #3 - Maki711: Slate 7 zram reads SERVICE DOWN while swapping - LIKELY FIXED IN 2026-12-11
+
+- **Report (Dec 11):** Zram Swap shows SERVICE DOWN on a Slate 7 though swap works.
+- **Fix:** 2026-12-11 (CHANGELOG: zram's check reads the swap table directly; `_zram_service_up` greps `/proc/swaps`, ~line 7083 at 00d9b14). Waiting on Maki711 to confirm; keep open until then.
+
+### Community mirror #1 - bakaran: German translation - BACKLOG
+
+- Same as the German language item below (localization backlog).
+
+### Community mirror #2 - bakaran: health checks leave /tmp/.glfw folders - FIXED IN 2026-12-15
+
+- **Fix:** 2026-12-15 (CHANGELOG: scheduled health checks no longer leave a temporary folder in RAM; `_scratch_cleanup` EXIT trap, ~line 1533 at 00d9b14). Not closed.
 
 ## Midday Dec 28 - Vincent leans to option C for #190
 
@@ -22,7 +55,7 @@ No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current
 ## Morning Dec 28 - #190 gfondeur, switched off Recommended AdGuardHome lists come back
 
 - **Forum:** one new post, #190 gfondeur (Dec 27 11:13 PM ET), a bug report. See #190 below. **PMs:** none new as of 7:48 AM ET.
-- **Reply:** draft offered in the morning readout, waiting on Vincent's yes. Not posted. (Midday: in the AI checker gate.)
+- **Reply:** answered in #191 (Dec 28 12:54 PM ET).
 - **Build session:** nothing new since Dec 24 4:39 PM ET (MT3000 still reported down).
 
 ## #190 - gfondeur: Recommended AdGuardHome lists switched off show as on again - OPEN
@@ -84,7 +117,7 @@ No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current
 ## Morning Dec 22 - 2026-12-21 on `main`, combined release post drafted
 
 - **Release:** 2026-12-21 pushed to GitHub `main` (2dc4d45): Admin Panel "Invalid params" fix (Delete Selected, adding an SSH key) for Bartman #176; Admin Panel on custom GL web ports and the Web Terminal following Force HTTPS for twistedddx #178/#181; Beryl temperature sensor and more. See Released in 2026-12-21 below.
-- **Forum:** nothing new after #181. **PMs:** none new since gfondeur Dec 21.
+- **Forum:** nothing new after #181. **PMs:** none new.
 - **Replies:** one combined release post drafted (A), waiting on Vincent's yes. Not posted.
 - **Build session, low priority bugs:** (1) a page shows no result when the job start reply is lost - FIXED IN 2026-12-23 (Admin Panel: a change whose answer was lost on the way to the browser still ends with its result line); (2) AdGuard Home shows not supported for about 4 min after boot. 2026-12-23 rechecks the Updates readings after persistence finishes following a firmware update (AdGuardHome read NOT SUPPORTED until the next hourly check); not marked fixed, since the bug was seen after a plain boot.
 - **Build session, test router:** Flint 2 on 8.1 is stuck on 4.11.5 with no WAN link (firmware side, not the toolkit). Waiting on Vincent in the build session.
@@ -94,7 +127,7 @@ No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current
 - **Forum:** #177 skywizard switched to the toolkit and prefers Kitty over the Web Terminal (no reply needed). #178 twistedddx (6:35 PM ET, Flint 4 4.11.0 beta7): Admin Panel shows down at install and the install fails though the pages load. #179 Vincent asked for port info and diagnostics. #180 Vincent told Bartman a fix for #176 is ready for the next release and to delete backups one at a time meanwhile. #181 twistedddx (8:32 PM ET) confirms GL's web ports moved off 80/443 with Force HTTPS; install still says the page did not come up. See #178 / #181 below.
 - **Build session:** pushing the next release (custom GL web ports + Force HTTPS fix for twistedddx, Admin Panel URL, no 30 s fail wait; both test routers passed suites). Not on `main` at 9:48 PM ET. Its own backlog: lockout guard misses web sessions on custom ports; Web Terminal blank when the panel is opened over HTTPS; failure Details shows routine log lines; installer service port setting.
 - **Replies:** none offered. One combined release post gets drafted once the new release lands (see Vincent's decision above).
-- **PMs:** none new since gfondeur Dec 21.
+- **PMs:** none new.
 - **New backlog (Vincent, Dec 21 5:04 PM ET):** web only router stats module with charts. See Router stats module below.
 
 ## Midday Dec 21 - #176 Bartman can't delete AdGuardHome backups
@@ -106,7 +139,6 @@ No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current
 ## Morning Dec 21 - #174 / #175
 
 - **Forum:** #174 skywizard asked whether the toolkit can run on a Flint 4 mesh node and show the main router's data; the post was later edited to say they installed it on the node and like it (AdGuard Home beta update, backup). Revised draft A offered. #175 avkdm says the downgrade to 4.11.2 OP25 worked with settings kept (to like, no reply needed).
-- **PM (Dec 21 12:17 AM ET):** gfondeur offers to buy Vincent a coffee or beer as thanks. Not a script issue.
 - **Build session overnight:** replaying old bug tests (30 of 47 settled). No Tx power DE vs US results; nothing forum facing.
 
 ## Bedtime Dec 20 - release 2026-12-20 on `main`
@@ -155,9 +187,9 @@ No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current
 - **Recommendation:** display only temperature unit setting in the glutils uci config with one shared `fmt_temp` helper; values, setpoints and thresholds stay in °C. Planned with locale settings after Lock Down, next to the German translation.
 - **Where °C is shown (b0a724d):** `hw_temp_text` ~line 3315; fan menu ~line 7559 and setpoint prompts ~lines 7640-7697; Admin Panel fan rows ~lines 25174-25202; Router Health threshold label ~line 24849. `get_temp` in the CPU stress test (~line 22316) already shows both.
 
-## PM - bakaran: German language support - BACKLOG
+## Community mirror issue #1 - bakaran: German language support - BACKLOG
 
-- **Source:** PM Dec 13 (also a GitHub issue on the community repo). bakaran offers to help translate.
+- **Source:** GitHub issue #1 on the community mirror (GLiNet-Community-Scripts/GL-iNet_utils), Dec 12. bakaran offers to help translate. Part of localization, with #166 below.
 - **Today:** no string table; all text is inline English (`print_*` helpers, `printf`, Admin Panel `ws_field` / `ws_msg`, page heredoc with `lang="en"`). GL keeps its own text in `/www/i18n/*.<lang>.json`.
 - **Options:** 1) Admin Panel first with language files translators can fill (recommended if wanted); 2) full toolkit including terminal menus; 3) English only for now.
 
@@ -197,6 +229,8 @@ No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current
 
 ## Done
 
+- **#192 FraPra (Dec 30 1:50 PM ET):** asks what happens to the open GitHub issues. Question only, no code work.
+- **#191 Vincent (Dec 28 12:54 PM ET):** answered #190 gfondeur. The fix is still open.
 - **#189 TCDemo777 (Dec 26 1:48 PM ET):** RouterPilot will credit the toolkit and keep the GPLv3 notice; settles #184. No reply needed; to like.
 - **#188 brewie (Dec 24 3:37 PM ET):** X2000, XE3000 and X300B have GPS too; persistence across firmware upgrades is the main ask. No reply needed; added to the GPS backlog item.
 - **#187 Vincent (Dec 24 2:25 PM ET):** answered brewie #183; GPS goes on the backlog, no promise. Settled.
@@ -263,7 +297,7 @@ No release is waiting for an announcement: 2026-12-23_19:05 (00d9b14) is current
 
 ## Shipped in 2026-12-15 (announced in #150)
 
-- bakaran PM /tmp/.glfw.* leftovers cleaned; Admin Panel tab click during Apply or Send Test (near #142).
+- community mirror issue #2 (bakaran) /tmp/.glfw.* leftovers cleaned; Admin Panel tab click during Apply or Send Test (near #142).
 
 ## Shipped in 2026-12-13 (announced in #145)
 
